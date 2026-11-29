@@ -45,10 +45,9 @@ EPOCHS=5
 MAX_LENGTH=768
 # runtime
 DATASET=${DATASET:-}
-SAVE_PATH="${BASE_PATH}/results/qwen3/${DOMAIN}/sft_0.6B_${DATA}${DATASET:+_${DATASET}}"
-# seed
-SEED=42
-
+EVAL_MODE=${EVAL_MODE:-every}   # every: test answers after every epoch; best: only when dev improves
+SEED=${SEED:-42}               # another value adds _seed<SEED> to the save dir
+SAVE_PATH="${BASE_PATH}/results/qwen3/${DOMAIN}/sft_0.6B_${DATA}${DATASET:+_${DATASET}}$([ "${SEED}" != 42 ] && echo "_seed${SEED}")"
 
 OPTS=""
 # model
@@ -62,10 +61,10 @@ OPTS+=" --data-dir ${DATA_DIR}"
 OPTS+=" --num-workers 0"
 OPTS+=" --dev-num -1"
 [ -n "${DATASET}" ] && OPTS+=" --datasets ${DATASET}"
-# score each source dataset in its own labels; dev answers every epoch, test answers when the mean of the
-# task scores on dev improves
+# score each source dataset in its own labels; dev answers every epoch, test answers every epoch
+# (EVAL_MODE=every) or when the mean of the task scores on dev improves (best)
 OPTS+=" --label-map ${BASE_PATH}/data/${DOMAIN}/label_map.tsv"
-OPTS+=" --eval-gen-mode best"
+OPTS+=" --eval-gen-mode ${EVAL_MODE}"
 # pad each batch to its longest row
 OPTS+=" --dynamic-pad"
 # hp

@@ -99,6 +99,8 @@ bash scripts/domains/sft_teacher_4B.sh vietnamese ner vlsp2021       # one Qwen3
 bash scripts/domains/sft_student_0.6B.sh vietnamese                  # SFT student on <domain>/all
 bash run10.sh                                                        # per dataset: SFT, single-teacher EventKD, sfkl (after run9.sh)
 bash run11.sh                                                        # per dataset: KD baselines fkl, rkl, srkl, csd, amid (after run9.sh)
+bash train_teachers.sh                                               # only the 14 teachers (general, bio, vn), GPUs 0-7; skips trained ones (FORCE=1: all)
+bash run13.sh                                                        # RAMS reruns of run12.sh, multi-task bam_kd0.5 (+ Nash-MTL, FairGrad on bio/vn), FDD baseline, GPUs 0-7
 DATASET=bkee bash scripts/domains/sft_student_0.6B.sh vietnamese     # SFT student on one dataset of <domain>/all
 DOMAIN=vietnamese KD_TYPE=sfkl W_SPAN=1.0 bash scripts/general_domain/bam_0.6B_4B.sh all   # EventKD, the domain's teachers
 ```
@@ -117,7 +119,7 @@ bash scripts/general_domain/sft_student_0.6B.sh ee_v1 0.5      # square-root bal
 Things that differ from the original EventKD scripts:
 
 - `--label-map`: dev/test are also scored per dataset in its own labels. A predicted label the row's dataset doesn't use is dropped, and RAMS is scored on its 38 level-2 types. `grep RESULT log.txt` gives one line per dataset and split.
-- `--eval-gen-mode best`: dev answers after every epoch, test answers only when the dev score (mean of per-dataset trigger F1) beats the best so far, marked by a `BEST` line. `every` keeps the old schedule.
+- `--eval-gen-mode`: dev answers after every epoch; `every` also scores test after every epoch, `best` only when the dev score (mean of per-dataset trigger F1) beats the best so far. The best dev epoch is marked by a `BEST` line and is the one reported. The student scripts take `EVAL_MODE=every` (default since run13; up to run12 it was `best`) and `SEED=42` (another seed adds `_seed<SEED>` to the save dir).
 - Decoding is greedy (no `--do-sample`). `do_sample` is passed straight to `generate()`, because transformers otherwise fills it from Qwen3's `generation_config.json`, which samples.
 - `process_data.py` drops train/dev rows longer than `--max-prompt-length` / `--max-length` instead of cutting them (10 train rows, 1 dev row). Test rows are never dropped.
 

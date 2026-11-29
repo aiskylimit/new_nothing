@@ -514,6 +514,30 @@ def compute_hidden_span_loss(s_hidden_state, t_hidden_state, All_Indices,
     return span_loss
 
 
+def fdd_loss(args, s_hidden, t_hidden, window, label, student_head, teacher_head):
+    """FDD (Gong et al. 2025), ported from open-ed/fdd_finetune.py get_fdd_loss (the EventKD paper's FDD
+    baseline): at each --student/teacher_layer_mapping pair, the student's and the teacher's hidden states go
+    through their own lm_head (no final norm, as there). Trajectory: KL(teacher || student) of those
+    distributions at --fdd-temperature, mean over the layer pairs. Derivative: 1 - cosine between the
+    change of the student's and of the teacher's log-distribution from one layer pair to the next, mean over
+    the steps. Scored on the answer tokens (label != -100), where the other KD losses look; open-ed used every
+    non-pad token, prompt included. label: the label window [start, end) of the batch, as `window`."""
+    pos = label != -100
+    T = args.fdd_temperature
+    traj, der, prev = 0.0, 0.0, None
+    for s_idx, t_idx in zip(args.student_layer_mapping, args.teacher_layer_mapping):
+        s = student_head(s_hidden[s_idx][:, window][pos]).float()
+        with torch.no_grad():
+            t = teacher_head(t_hidden[t_idx][:, window][pos]).float()
+        traj = traj + F.kl_div(F.log_softmax(s / T, -1), F.softmax(t / T, -1), reduction="none").sum(-1).mean()
+        s_log, t_log = F.log_softmax(s, -1), F.log_softmax(t, -1)
+        if prev is not None:
+            der = der + (1 - F.cosine_similarity(s_log - prev[0], t_log - prev[1], dim=-1, eps=1e-5)).mean()
+        prev = (s_log, t_log)
+    n = len(args.student_layer_mapping)
+    return traj / n + der / (n - 1)
+
+
 def subset_hidden(hidden, rows):
     """a hidden-state list (None at the layers not kept) restricted to some rows"""
     return [None if h is None else h[rows] for h in hidden]
@@ -598,7 +622,8 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
         h_layer = layer.register_forward_hook(capture_hook_fn)
         hook_handles.append(h_layer)
 
-    mto = TaskWeighting(args, {r.get("task") for r in dataset["train"].raw}, device) if args.mto != "none" else None
+    mto = TaskWeighting(args, {r.get("task") for r in dataset["train"].raw}, device,
+                       model.module.parameters()) if args.mto != "none" else None
 
     def famo_rescore():
         """this step's micro-batches scored again with the updated model, with the teacher outputs kept from
@@ -715,17 +740,23 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
                     lm_loss = loss_func(logits.float().reshape(-1, logits.shape[-1]), label_batch["label"].reshape(-1))
             
                 if teacher_model is not None:
-                    # --w-span-loss 0 skips the span loss and the teacher's hidden states
+                    # --w-span-loss 0 and --w-fdd-loss 0 skip the span loss, FDD and the teacher's hidden states
                     use_span = args.w_span_loss > 0
                     with torch.no_grad():
                         teacher_model.eval()
                         teacher_logits, teacher_hidden = teacher_forward(args, teacher_model, model_batch,
-                                                                         no_model_batch["dataset"], window, use_span)
+                                                                         no_model_batch["dataset"], window,
+                                                                         use_span or args.w_fdd_loss > 0)
 
                     token_weight = None
                     if args.kd_token_weight == "teacher":
                         token_weight = teacher_gold_prob(teacher_logits, label_batch["label"])
                     distil_loss = get_distil_loss(args, teacher_logits, label_batch, logits, token_weight)
+                    if args.w_fdd_loss > 0:
+                        # FDD baseline, inside the KD term as in open-ed: (1 - kd) CE + kd (KD + FDD)
+                        distil_loss = distil_loss + args.w_fdd_loss * fdd_loss(
+                            args, student_captured_hidden, teacher_hidden, window, label_batch["label"],
+                            model.module.get_output_embeddings(), teacher_model.get_output_embeddings())
 
                     span_term = 0.0  # --span-schedule constant: the span loss outside the KD weight
                     if use_span:
@@ -950,6 +981,9 @@ def main():
     if args.teacher_model_type is None:
         args.teacher_model_type = args.model_type
     assert args.mto == "none" or args.kd_token_weight == "none", "--mto does not split --kd-token-weight by task"
+    # FDD is a single-teacher baseline: not split by task, and it reads the layer mapping the span loss uses
+    assert args.w_fdd_loss == 0 or (args.mto == "none" and args.w_span_loss == 0), "--w-fdd-loss: no --mto, no span loss"
+    assert args.w_fdd_loss == 0 or len(args.student_layer_mapping) > 1, "--w-fdd-loss needs 2+ mapped layers"
 
     if args.teacher_peft_paths is not None and args.do_train:
         # every train dataset needs its teacher, and a name that matches no dataset is a typo

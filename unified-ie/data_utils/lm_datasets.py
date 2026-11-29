@@ -143,11 +143,14 @@ class LMTrainDataset(Dataset):
         """Rows with "unknown_args" (MAVEN, RAMS: no argument annotation) write every event as
         [trigger, type, []]. That [] means "not annotated", not "no arguments", so the tokens that
         overlap it get no loss (CE and KD both read label != -100). With the Qwen3 tokenizer the
-        slot is the single token ' []'. Returns, per row, the token indices in prompt + response."""
+        slot is the single token ' []'. Returns, per row, the token indices in prompt + response.
+        Only when some EE row here does annotate arguments: with --datasets maven (or rams) alone nothing
+        teaches the student that token, it writes broken JSON and scores 0 (run12), so it keeps its loss."""
+        mask = any(x.get("task", "ee") == "ee" and not x.get("unknown_args") for x in self.raw)
         self.unknown_arg_tokens = []
         for item, full_text, offsets in zip(self.raw, self.full_texts, self.offset_mapping):
             tokens = []
-            if item.get("unknown_args"):
+            if mask and item.get("unknown_args"):
                 start = len(item["prompt"])
                 spans = [(start + m.start(1), start + m.end(1))
                          for m in re.finditer(r'", (\[\])\]', item["response"])]

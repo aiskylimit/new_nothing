@@ -48,10 +48,10 @@ OPTS+=" --data-dir ${DATA_DIR}"
 [ -n "${DATASET}" ] && OPTS+=" --datasets ${DATASET}"
 OPTS+=" --num-workers 0"
 OPTS+=" --dev-num -1"
-# score each source dataset in its own labels; dev answers every epoch, test answers when the mean
-# per-dataset trigger F1 on dev improves
+# score each source dataset in its own labels; dev answers every epoch, test answers after
+# every epoch (EVAL_MODE=every, default) or, with EVAL_MODE=best, when the mean per-dataset trigger F1 on dev improves
 OPTS+=" --label-map ${BASE_PATH}/data/general_domain/ee_label_map.tsv"
-OPTS+=" --eval-gen-mode best"
+OPTS+=" --eval-gen-mode ${EVAL_MODE:-every}"
 # pad each batch to its longest row
 OPTS+=" --dynamic-pad"
 # hp

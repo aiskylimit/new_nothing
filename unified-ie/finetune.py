@@ -286,7 +286,8 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
         prev_avg_loss, _ = evaluate(args, tokenizer, model, dataset["dev"], "dev", 0, device, adaptive_threshold)
     best_dev = float("-inf")
     replay_buffer = ReplayBuffer(args)
-    mto = TaskWeighting(args, {r.get("task") for r in dataset["train"].raw}, device) if args.mto != "none" else None
+    mto = TaskWeighting(args, {r.get("task") for r in dataset["train"].raw}, device,
+                       model.module.parameters()) if args.mto != "none" else None
 
     def famo_rescore():
         """this step's micro-batches scored again with the updated model: {task: [CE per micro-batch]}"""
