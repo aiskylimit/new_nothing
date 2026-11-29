@@ -26,12 +26,16 @@ source "${VENV}/bin/activate"
 # the pod's PET_* rendezvous variables would override --master_port (see run.sh)
 for v in $(compgen -e | grep '^PET_' || true); do unset "${v}"; done
 
-# data: general_domain folders + label maps from processed_data.zip; <domain>.zip holds data/<domain>/label_map.tsv
+# data: general_domain folders + label maps from processed_data.zip, mt_v2 from mt_v2.zip; <domain>.zip holds data/<domain>/label_map.tsv
 # and processed_data/<domain>/*/qwen (all via download.txt). Python's zipfile: the image has no unzip binary.
 if [ ! -f data/general_domain/ner_label_map.tsv ] || [ ! -f processed_data/general_domain/ner_v2/qwen/train_0.bin ]; then
     [ -f processed_data.zip ] || { echo "missing processed_data.zip: fetch it with download.txt first"; exit 1; }
     echo "unpacking processed_data.zip"
     python -c "import zipfile; zipfile.ZipFile('processed_data.zip').extractall('.')" || exit 1
+fi
+# mt_v2 (from mt_v2.zip) is for the students, unpacked here too so one script readies all the data
+if [ ! -f processed_data/general_domain/mt_v2/qwen/train_0.bin ]; then
+    python tools/unpack_data.py mt_v2 || exit 1
 fi
 for d in specific_domain vietnamese; do
     if [ ! -f data/${d}/label_map.tsv ] || [ ! -f processed_data/${d}/all/qwen/train_0.bin ]; then

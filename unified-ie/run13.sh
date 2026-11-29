@@ -39,24 +39,33 @@ source "${VENV}/bin/activate"
 # the pod's PET_* rendezvous variables would override --master_port (see run.sh)
 for v in $(compgen -e | grep '^PET_' || true); do unset "${v}"; done
 
-# data: label maps from run.sh's unpack of processed_data.zip; mt_v2 from mt_v2.zip (download.txt)
-for f in data/general_domain/ee_label_map.tsv data/general_domain/ner_label_map.tsv; do
-    if [ ! -f ${f} ]; then
-        echo "missing ${f}: run run.sh once to unpack processed_data.zip"
-        exit 1
-    fi
-done
+# data (download.txt): processed_data.zip holds the general_domain folders and label maps, mt_v2.zip mt_v2,
+# <domain>.zip data/<domain>/label_map.tsv and processed_data/<domain>/*/qwen. Unpacked here on a fresh server
+# (as train_teachers.sh does). Python's zipfile: the image has no unzip binary.
+if [ ! -f data/general_domain/ner_label_map.tsv ] || [ ! -f processed_data/general_domain/ner_v2/qwen/train_0.bin ]; then
+    [ -f processed_data.zip ] || { echo "missing processed_data.zip: fetch it with download.txt first"; exit 1; }
+    echo "unpacking processed_data.zip"
+    python -c "import zipfile; zipfile.ZipFile('processed_data.zip').extractall('.')" || exit 1
+fi
 if [ ! -f processed_data/general_domain/mt_v2/qwen/train_0.bin ]; then
     python tools/unpack_data.py mt_v2 || exit 1
 fi
+for d in specific_domain vietnamese; do
+    if [ ! -f data/${d}/label_map.tsv ] || [ ! -f processed_data/${d}/all/qwen/train_0.bin ]; then
+        [ -f ${d}.zip ] || { echo "missing ${d}.zip: fetch it with download.txt first"; exit 1; }
+        echo "unpacking ${d}.zip"
+        python -c "import zipfile; zipfile.ZipFile('${d}.zip').extractall('.')" || exit 1
+    fi
+done
+for f in data/general_domain/ee_label_map.tsv data/general_domain/ner_label_map.tsv \
+         processed_data/{specific_domain,vietnamese}/all/qwen/train_0.bin; do
+    [ -f ${f} ] || { echo "missing ${f} after unpacking"; exit 1; }
+done
 
 echo "teachers (best dev checkpoint, from train_teachers.sh / run7.sh / run9.sh):"
 for t in general_domain/sft_4B_ee_v2_{ace,geneva,maven,rams} general_domain/sft_4B_ner_v2_{conll03,ontonotes}          general_domain/sft_4B_re_{tacred,fewrel} specific_domain/sft_4B_{ner_bc5cdr,re_ddi,ee_phee}          vietnamese/sft_4B_{ner_vlsp2021,re_vlsp2020,ee_bkee}; do
     lora=$(python tools/best_lora.py results/qwen3/${t}) || { echo "missing teacher ${t}: run train_teachers.sh"; exit 1; }
     echo "  ${t}: ${lora}"
-done
-for d in specific_domain vietnamese; do
-    [ -f processed_data/${d}/all/qwen/train_0.bin ] || { echo "missing processed_data/${d}/all: run train_teachers.sh"; exit 1; }
 done
 
 PREFIX="" PORT_OFFSET=0
