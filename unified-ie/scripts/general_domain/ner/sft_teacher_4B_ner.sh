@@ -48,9 +48,10 @@ OPTS+=" --data-dir ${DATA_DIR}"
 [ -n "${DATASET}" ] && OPTS+=" --datasets ${DATASET}"
 OPTS+=" --num-workers 0"
 OPTS+=" --dev-num -1"
-# score CoNLL and OntoNotes each in its own labels; dev answers every epoch, test answers when dev entity F1 improves
+# score CoNLL and OntoNotes each in its own labels; dev answers every epoch, test answers after every epoch (EVAL_MODE=every, default)
+# or, with EVAL_MODE=best, when dev entity F1 improves
 OPTS+=" --label-map ${BASE_PATH}/data/general_domain/ner_label_map.tsv"
-OPTS+=" --eval-gen-mode best"
+OPTS+=" --eval-gen-mode ${EVAL_MODE:-every}"
 # pad each batch to its longest row
 OPTS+=" --dynamic-pad"
 # hp

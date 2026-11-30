@@ -46,8 +46,9 @@ OPTS+=" --n-gpu ${GPUS_PER_NODE}"
 OPTS+=" --data-dir ${DATA_DIR}"
 OPTS+=" --num-workers 0"
 OPTS+=" --dev-num -1"
-# dev answers every epoch, test answers when dev triple F1 improves
-OPTS+=" --eval-gen-mode best"
+# dev answers every epoch, test answers after every epoch (EVAL_MODE=every, default)
+# or, with EVAL_MODE=best, when dev triple F1 improves
+OPTS+=" --eval-gen-mode ${EVAL_MODE:-every}"
 # pad each batch to its longest row
 OPTS+=" --dynamic-pad"
 # hp

@@ -61,9 +61,9 @@ OPTS+=" --datasets ${DATASET}"
 OPTS+=" --num-workers 0"
 OPTS+=" --dev-num -1"
 # score in the dataset's own labels (NER and EE; RE needs no map); dev answers every epoch, test answers
-# when the dev score improves
+# after every epoch (EVAL_MODE=every, default) or, with EVAL_MODE=best, when the dev score improves
 OPTS+=" --label-map ${BASE_PATH}/data/${DOMAIN}/label_map.tsv"
-OPTS+=" --eval-gen-mode best"
+OPTS+=" --eval-gen-mode ${EVAL_MODE:-every}"
 # pad each batch to its longest row
 OPTS+=" --dynamic-pad"
 # hp

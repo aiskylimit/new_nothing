@@ -24,8 +24,13 @@
 #                         l1 = absolute difference, as the EventKD paper writes it (adds _l1 to the run dir)
 #   KD_TOKEN_WEIGHT=none  teacher = each label token's KD weight times the teacher's probability of the gold
 #                         token, its CE gets the rest (learn the gold label where the teacher is wrong or unsure)
-#   MTO=none              one token mean over the batch; equal = mean of the EE, NER, RE losses; famo = FAMO
-#                         task weights (mto.py). Each task's loss is CE, KD and span loss of its rows
+#   MTO=none              one token mean over the batch; equal = mean of the EE, NER, RE losses; famo = FAMO;
+#                         nashmtl = Nash-MTL; fairgrad = FairGrad (FAIRGRAD_ALPHA=2.0) task weights (mto.py).
+#                         Each task's loss is CE, KD and span loss of its rows. nashmtl and fairgrad compute
+#                         every task's gradient: one extra backward pass per task, so 2 to 4x slower
+#   W_FDD=0               FDD baseline (Gong et al. 2025, from open-ed/fdd_finetune.py) off; 1.0 = its loss
+#                         added to the KD term on the S_LAYERS / T_LAYERS pairs (open-ed: S_LAYERS="9 18"
+#                         T_LAYERS="11 23", KD_TYPE=sfkl); adds _fdd<W_FDD> to the run dir
 #   S_LAYERS="25 28"      student layers of the span loss; T_LAYERS="33 36" the teacher layers they pair with
 #   T_LAYERS="33 36"      (index as in HF hidden_states). Other values add _L<student>to<teacher> to the run dir
 #   DATASET=              all source datasets of DATA; one name (ace, conll03, fewrel, ...) = only its rows and
@@ -33,6 +38,9 @@
 #                         single-teacher KD, as in the EventKD paper. Saved under bam_0.6B_4B_<DATA>_<DATASET>/
 #   SUBSET=               all train rows; 0.5 = fixed square-root subset (same rows as the SFT student's SUBSET=0.5)
 #   TEACHERS=             name=lora_dir,...; empty = best dev epoch of each teacher run in results/ below
+#   EVAL_MODE=every       test answers after every epoch (the table takes the epoch with the best dev);
+#                         best = only when the dev score improves (faster, the setting up to run13)
+#   SEED=42               training seed; another value adds _seed<SEED> to the run dir
 # e.g. KD_SCHEDULE=constant KD_TYPE=sfkl W_SPAN=1.0 bash scripts/general_domain/bam_0.6B_4B.sh ee_v1
 # Standalone; run.sh-style GPU and PORT (defaults below).
 
@@ -85,10 +93,14 @@ SPAN_SCHEDULE=${SPAN_SCHEDULE:-kd}
 SPAN_DIST=${SPAN_DIST:-mse}
 KD_TOKEN_WEIGHT=${KD_TOKEN_WEIGHT:-none}
 MTO=${MTO:-none}
+FAIRGRAD_ALPHA=${FAIRGRAD_ALPHA:-2.0}
+W_FDD=${W_FDD:-0}
 SUBSET=${SUBSET:-}
 S_LAYERS=${S_LAYERS:-25 28}
 T_LAYERS=${T_LAYERS:-33 36}
 DATASET=${DATASET:-}
+EVAL_MODE=${EVAL_MODE:-every}
+SEED=${SEED:-42}
 if [ -n "${DATASET}" ]; then
     run=$(for t in ${TEACHER_RUNS}; do [ "${t%%=*}" = "${DATASET}" ] && echo ${t}; done)
     if [ -z "${run}" ]; then
@@ -128,12 +140,10 @@ EPOCHS=5
 # length
 MAX_LENGTH=768
 # runtime
-RUN=${KD_TYPE}_${KD_SCHEDULE}$([ "${KD_SCHEDULE}" = constant ] && echo "_kd${KD_RATIO}")$([ "${KD_TOKEN_WEIGHT}" = teacher ] && echo "_tw")_span${W_SPAN}$([ "${W_SPAN}" != 0 ] && echo "_${SPAN_LOCATE}")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_SCHEDULE}" = constant ] && echo "_spanconst")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_DIST}" != mse ] && echo "_${SPAN_DIST}")${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")
+RUN=${KD_TYPE}_${KD_SCHEDULE}$([ "${KD_SCHEDULE}" = constant ] && echo "_kd${KD_RATIO}")$([ "${KD_TOKEN_WEIGHT}" = teacher ] && echo "_tw")_span${W_SPAN}$([ "${W_SPAN}" != 0 ] && echo "_${SPAN_LOCATE}")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_SCHEDULE}" = constant ] && echo "_spanconst")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_DIST}" != mse ] && echo "_${SPAN_DIST}")${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")$([ "${MTO}" = fairgrad ] && echo "${FAIRGRAD_ALPHA}")$([ "${W_FDD}" != 0 ] && echo "_fdd${W_FDD}")
 [ "${S_LAYERS}" != "25 28" ] || [ "${T_LAYERS}" != "33 36" ] && RUN+="_L${S_LAYERS// /-}to${T_LAYERS// /-}"
+[ "${SEED}" != 42 ] && RUN+="_seed${SEED}"
 SAVE_PATH="${BASE_PATH}/results/qwen3/${DOMAIN}/bam_0.6B_4B_${DATA}${DATASET:+_${DATASET}}/${RUN}"
-# seed
-SEED=42
-
 
 OPTS=""
 # model
@@ -151,10 +161,10 @@ OPTS+=" --num-workers 0"
 OPTS+=" --dev-num -1"
 [ -n "${SUBSET}" ] && OPTS+=" --subset-alpha ${SUBSET}"
 [ -n "${DATASET}" ] && OPTS+=" --datasets ${DATASET}"
-# score each source dataset in its own labels; dev answers every epoch, test answers when the dev score
-# (mean per-dataset F1; for mt_v2 the mean of the EE, NER and RE scores) improves
+# score each source dataset in its own labels; dev answers every epoch, test answers every epoch (EVAL_MODE=every)
+# or when the dev score (mean per-dataset F1; for mt_v2 the mean of the EE, NER and RE scores) improves (best)
 OPTS+=" --label-map ${LABEL_MAP}"
-OPTS+=" --eval-gen-mode best"
+OPTS+=" --eval-gen-mode ${EVAL_MODE}"
 # pad each batch to its longest row
 OPTS+=" --dynamic-pad"
 # hp
@@ -172,6 +182,7 @@ OPTS+=" --kd-schedule ${KD_SCHEDULE}"
 OPTS+=" --kd-ratio ${KD_RATIO}"
 OPTS+=" --kd-token-weight ${KD_TOKEN_WEIGHT}"
 OPTS+=" --mto ${MTO}"
+OPTS+=" --fairgrad-alpha ${FAIRGRAD_ALPHA}"
 # length
 OPTS+=" --max-length ${MAX_LENGTH}"
 OPTS+=" --max-prompt-length ${MAX_PROMPT}"
@@ -196,6 +207,7 @@ OPTS+=" --w-span-loss ${W_SPAN}"
 OPTS+=" --span-locate ${SPAN_LOCATE}"
 OPTS+=" --span-schedule ${SPAN_SCHEDULE}"
 OPTS+=" --span-dist ${SPAN_DIST}"
+OPTS+=" --w-fdd-loss ${W_FDD}"
 OPTS+=" --teacher_layer_mapping ${T_LAYERS}"
 OPTS+=" --student_layer_mapping ${S_LAYERS}"
 # gen: greedy (no --do-sample)

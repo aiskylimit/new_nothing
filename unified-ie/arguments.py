@@ -164,9 +164,13 @@ def add_hp_args(parser: argparse.ArgumentParser):
                        help="none: every label token gets the KD weight; teacher: token t gets kd_ratio * w_t with "
                             "w_t = the teacher's probability of the gold token, and its CE gets the rest, "
                             "(1 - kd_ratio * w_t) CE_t + kd_ratio * w_t KD_t (fkl and sfkl only)")
-    group.add_argument("--mto", type=str, default="none", choices=["none", "equal", "famo"],
+    group.add_argument("--mto", type=str, default="none", choices=["none", "equal", "famo", "nashmtl", "fairgrad"],
                        help="task weighting (mto.py): none = one token mean over the batch (as before); equal = "
-                            "mean of the per-task losses (ee, ner, re); famo = FAMO (Liu et al. 2023) weights")
+                            "mean of the per-task losses (ee, ner, re); famo = FAMO (Liu et al. 2023) weights; "
+                            "nashmtl = Nash-MTL (Navon et al. 2022), fairgrad = FairGrad (Ban and Ji 2024): "
+                            "weights from the task gradients, one extra backward pass per task")
+    group.add_argument("--fairgrad-alpha", type=float, default=2.0,
+                       help="FairGrad: alpha of the alpha-fair utility (1 = the Nash-MTL condition)")
     group.add_argument("--famo-lr", type=float, default=0.025, help="FAMO: Adam LR of the task logits")
     group.add_argument("--famo-gamma", type=float, default=0.01, help="FAMO: weight decay of the task logits")
 
@@ -194,6 +198,11 @@ def add_hp_args(parser: argparse.ArgumentParser):
     group.add_argument("--span-dist", type=str, default="mse", choices=["mse", "l1"],
                        help="how the span loss compares the student's and the teacher's span cosine similarities: "
                             "mse = squared difference (the EventKD code); l1 = absolute difference (the EventKD paper)")
+    group.add_argument("--w-fdd-loss", type=float, default=0.0,
+                       help="FDD (Gong et al. 2025) baseline: weight of its feature-dynamics loss, added to the KD "
+                            "term on the --student/teacher_layer_mapping layers; 0 = off")
+    group.add_argument("--fdd-temperature", type=float, default=2.0,
+                       help="FDD: temperature of its trajectory KL (2.0 in open-ed/fdd_finetune.py)")
 
     return parser
 
