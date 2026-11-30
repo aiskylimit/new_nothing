@@ -259,8 +259,12 @@ def re_evaluate_by_dataset(pred_list, rows):
     triple_gold_pair: triple, but a predicted triple whose (subject, object) is not a gold pair of the sentence
     is ignored instead of counted as a false positive. TACRED and FewRel label only one or a few pairs per
     sentence, so a correct triple on an unlabeled pair would otherwise count as wrong. Recall is the same as
-    triple's; precision is an upper bound (made-up pairs are ignored too). Dev selection stays on triple."""
-    counts = defaultdict(lambda: {k: {"tp": 0, "fp": 0, "fn": 0} for k in ("triple", "pair", "triple_gold_pair")})
+    triple's; precision is an upper bound (made-up pairs are ignored too). Dev selection stays on triple.
+    entity: the entity mentions alone, as OpenED/ed_eval.py extract_entities scores CRE: the set of subject and
+    object strings of the sentence (lowercased, deduplicated, no subject/object distinction, no relation), exact
+    match. Here they come from the parsed triples, so a malformed triple adds no entity."""
+    counts = defaultdict(lambda: {k: {"tp": 0, "fp": 0, "fn": 0}
+                                  for k in ("triple", "pair", "triple_gold_pair", "entity")})
 
     def triples(x):
         out = set()
@@ -278,10 +282,12 @@ def re_evaluate_by_dataset(pred_list, rows):
         gold_pairs = {(h, t) for h, _, t in gold}
         update_counts(list({(h, t) for h, _, t in pred}), list(gold_pairs), c["pair"])
         update_counts([x for x in pred if (x[0], x[2]) in gold_pairs], list(gold), c["triple_gold_pair"])
+        mentions = lambda ts: list({e for h, _, t in ts for e in (h, t)} - {""})
+        update_counts(mentions(pred), mentions(gold), c["entity"])
     out = {}
     for ds, c in sorted(counts.items()):
         out[ds] = {}
-        for k in ("triple", "pair", "triple_gold_pair"):
+        for k in ("triple", "pair", "triple_gold_pair", "entity"):
             p, r, f1 = compute_f1(c[k])
             out[ds][k] = {"precision": p, "recall": r, "f1": f1, "counts": dict(c[k])}
     out["macro_triple_f1"] = sum(out[ds]["triple"]["f1"] for ds in counts) / max(1, len(counts))

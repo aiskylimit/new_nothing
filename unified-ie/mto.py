@@ -17,8 +17,20 @@ those rows only, and the task losses are combined:
          least_squares from w = 1/K (alpha = --fairgrad-alpha; alpha 1 is the Nash-MTL condition).
   nashmtl and fairgrad take one backward pass per task present in the micro-batch on top of the usual one,
   and set new weights every micro-batch (the authors: every batch).
+  amtl:  Achievement-based MTL (Yun and Cho, ICCV 2023), after the authors' code (github.com/samsung/
+         Achievement-based-MTL, core/losses/multi_task/accuracy_based.py, AMTLG = their "amtl"): potential
+         P_k = the single-task (here: teacher) dev score of task k times 1 + margin; after every dev
+         evaluation the task's dev score goes into an EMA a_k (momentum 0.1, the first score taken as is),
+         w = softmax_k((1 - a_k / P_k) ** focusing) over all tasks, uniform before the first evaluation;
+         loss = prod_k L_k ** w_k, a weighted geometric mean. Two changes: the authors take the score of
+         the test loader, here the dev split; and 1 - a_k / P_k is clamped at 0 (the authors square a
+         negative base once a task beats P_k, so that task would get a larger weight). The product runs
+         over the tasks present in the micro-batch, with their weights rescaled to sum to 1.
 --mto none (default) leaves the old loss alone: one token mean over the whole batch, so a task's weight is
 its share of the batch's answer tokens."""
+import os
+import re
+
 import numpy as np
 import torch
 import torch.distributed as dist
@@ -48,10 +60,36 @@ def gram(losses, params):
     return G
 
 
+def teacher_potential(args, task_of):
+    """amtl potentials {task: teacher dev score in [0, 1]}: --amtl-potential "ee=76.2,ner=89.4,re=45.0"
+    (dev scores in %, as the logs print them), else read from the teachers' logs: each --teacher-peft-paths
+    LoRA dir is <settings>/<step>, and the last "BEST dev ... | score s" line of <settings>/log.txt (after
+    its last "EXP at" header) is the score tools/best_lora.py picked that LoRA by. A task with several
+    teachers (general_domain) gets their mean, as the task's dev score is the mean of its datasets' scores.
+    task_of: {source dataset: task} of the train rows."""
+    if args.amtl_potential is not None:
+        pot = {}
+        for item in args.amtl_potential.split(","):
+            t, s = item.split("=", 1)
+            pot[t.strip()] = float(s) / 100
+        return pot
+    assert args.teacher_peft_paths is not None, "--mto amtl without teachers needs --amtl-potential"
+    scores = {}
+    for name, path in (item.split("=", 1) for item in args.teacher_peft_paths.split(",")):
+        log = os.path.join(os.path.dirname(path.strip().rstrip("/")), "log.txt")
+        text = open(log, encoding="utf-8").read()
+        text = text[text.rfind(" EXP at "):]
+        best = re.findall(r"^BEST dev epoch \d+ \| score ([\d.]+)", text, re.M)
+        assert best, f"{log}: no BEST dev line, give --amtl-potential"
+        scores.setdefault(task_of[name.strip()], []).append(float(best[-1]) / 100)
+    return {t: sum(s) / len(s) for t, s in scores.items()}
+
+
 class TaskWeighting:
-    def __init__(self, args, tasks, device, params=None):
-        """params: the trained parameters, for the task gradients of nashmtl and fairgrad"""
-        assert args.mto in ("equal", "famo") + GRAD_MODES, args.mto
+    def __init__(self, args, tasks, device, params=None, potential=None):
+        """params: the trained parameters, for the task gradients of nashmtl and fairgrad;
+        potential: {task: teacher dev score in [0, 1]}, for amtl"""
+        assert args.mto in ("equal", "famo", "amtl") + GRAD_MODES, args.mto
         assert len(tasks) > 1, f"--mto {args.mto} needs rows of several tasks, the train rows have {tasks}"
         self.mode = args.mto
         self.tasks = sorted(tasks)
@@ -70,6 +108,15 @@ class TaskWeighting:
             self.fair_alpha = args.fairgrad_alpha
             self.last = {t: 1.0 for t in self.tasks}   # Nash-MTL warm start (the authors start at 1)
             self.wlog = {}                              # weights since the last log line
+        if self.mode == "amtl":
+            # the dev scores come from rank 0's scoring only: every run here uses one GPU
+            assert dist.get_world_size() == 1, "--mto amtl runs on one GPU"
+            assert potential is not None, "--mto amtl is in span_finetune.py only"
+            assert set(potential) == set(self.tasks), f"amtl potentials {potential} for tasks {self.tasks}"
+            self.potential = {t: potential[t] * (1 + args.amtl_margin) for t in self.tasks}
+            self.focusing = args.amtl_focusing
+            self.kpi = {}                                       # EMA of each task's dev score
+            self.w = {t: 1 / len(self.tasks) for t in self.tasks}
 
     def solve(self, G, present):
         """task weights from the Gram matrix of the present tasks' gradients"""
@@ -92,6 +139,9 @@ class TaskWeighting:
         fairgrad: the mean weight of each task since the last log line"""
         if self.mode == "equal":
             return {t: 1 / len(present) for t in present}
+        if self.mode == "amtl":
+            s = sum(self.w[t] for t in present)
+            return {t: self.w[t] / s for t in present}
         if self.mode in GRAD_MODES:
             return {t: float(np.mean(self.wlog[t])) if self.wlog.get(t) else float("nan") for t in present}
         idx = torch.tensor([self.tasks.index(t) for t in present], device=self.logits.device)
@@ -112,6 +162,11 @@ class TaskWeighting:
         z = self.weights(sorted(losses))
         if self.mode == "equal":
             return sum(z[t] * losses[t] for t in losses)
+        if self.mode == "amtl":
+            loss = 1.0
+            for t in losses:
+                loss = loss * losses[t] ** z[t]
+            return loss
         D = {t: losses[t] + 1e-8 for t in losses}
         c = sum(z[t] / D[t].detach() for t in losses)
         return sum(z[t] * D[t].log() for t in losses) / c
@@ -131,8 +186,21 @@ class TaskWeighting:
         self.prev = {}
 
     def end_step(self):
-        """equal, nashmtl, fairgrad: nothing to learn after the step, only drop the step's losses"""
+        """equal, nashmtl, fairgrad, amtl: nothing to learn after the step, only drop the step's losses"""
         self.prev = {}
+
+    def update_achievement(self, scores):
+        """amtl, after a dev evaluation: scores = {task: dev score in [0, 1]}; returns a log line. A dev split
+        cut to a few rows (SMOKE=1, --dev-num 16) can miss tasks: their EMA stays, and the weights stay until
+        every task has a score."""
+        for t in scores:
+            self.kpi[t] = scores[t] if t not in self.kpi else 0.1 * scores[t] + 0.9 * self.kpi[t]
+        if set(self.kpi) != set(self.tasks):
+            return f"amtl | dev scores only for {sorted(scores)}, weights unchanged"
+        raw = torch.tensor([max(0.0, 1 - self.kpi[t] / self.potential[t]) ** self.focusing for t in self.tasks])
+        self.w = dict(zip(self.tasks, F.softmax(raw, -1).tolist()))
+        return "amtl | " + " | ".join(f"{t} dev {100 * scores.get(t, float('nan')):.2f} ema {100 * self.kpi[t]:.2f} "
+                                      f"potential {100 * self.potential[t]:.2f} w {self.w[t]:.3f}" for t in self.tasks)
 
     def log_line(self):
         """mean task losses since the last call and the current weights over all tasks"""

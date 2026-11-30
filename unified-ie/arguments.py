@@ -164,11 +164,20 @@ def add_hp_args(parser: argparse.ArgumentParser):
                        help="none: every label token gets the KD weight; teacher: token t gets kd_ratio * w_t with "
                             "w_t = the teacher's probability of the gold token, and its CE gets the rest, "
                             "(1 - kd_ratio * w_t) CE_t + kd_ratio * w_t KD_t (fkl and sfkl only)")
-    group.add_argument("--mto", type=str, default="none", choices=["none", "equal", "famo", "nashmtl", "fairgrad"],
+    group.add_argument("--mto", type=str, default="none",
+                       choices=["none", "equal", "famo", "nashmtl", "fairgrad", "amtl"],
                        help="task weighting (mto.py): none = one token mean over the batch (as before); equal = "
                             "mean of the per-task losses (ee, ner, re); famo = FAMO (Liu et al. 2023) weights; "
                             "nashmtl = Nash-MTL (Navon et al. 2022), fairgrad = FairGrad (Ban and Ji 2024): "
-                            "weights from the task gradients, one extra backward pass per task")
+                            "weights from the task gradients, one extra backward pass per task; amtl = "
+                            "Achievement-based MTL (Yun and Cho 2023): weights from each task's dev score over its "
+                            "teacher's, set after every dev evaluation, weighted geometric mean of the task losses")
+    group.add_argument("--amtl-potential", type=str, default=None,
+                       help="amtl: task potentials as dev scores in %%, e.g. \"ee=76.2,ner=89.4,re=45.0\"; default: "
+                            "read from the --teacher-peft-paths teachers' log.txt (mean over a task's teachers)")
+    group.add_argument("--amtl-focusing", type=float, default=2.0, help="amtl: focusing factor (authors' default 2)")
+    group.add_argument("--amtl-margin", type=float, default=0.05,
+                       help="amtl: potential = teacher score x (1 + margin) (authors' default 0.05)")
     group.add_argument("--fairgrad-alpha", type=float, default=2.0,
                        help="FairGrad: alpha of the alpha-fair utility (1 = the Nash-MTL condition)")
     group.add_argument("--famo-lr", type=float, default=0.025, help="FAMO: Adam LR of the task logits")
