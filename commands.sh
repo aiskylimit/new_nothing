@@ -1,5 +1,5 @@
-#i unified-ie.txt
-#log
+#1 +60
+#unified
 #v1
 
 
@@ -35,8 +35,8 @@ export NCCL_DEBUG=WARN
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
 
-# cd ./unified-ie
-# bash ./project_commands.sh
+cd ./unified-ie
+bash ./project_commands.sh
 
 # cd VLM_Distillation-main
 # bash ./script_train/benchmark_qwen2_teacher_7b_fastvlm_student_05b_4gpu.sh
@@ -51,8 +51,8 @@ export NCCL_DEBUG=WARN
 # cd ./MRL-text
 # bash ./project_commands.sh
 
-cd ./talas_vlm_embed
-bash ./project_commands.sh
+# cd ./talas_vlm_embed
+# bash ./project_commands.sh
 
 # cd ./OpenED
 # bash ./project_commands_26.sh
