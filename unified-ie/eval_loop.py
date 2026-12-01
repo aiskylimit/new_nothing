@@ -118,6 +118,7 @@ def score_responses(args, responses, references, rows, split, epoch):
             res[task], scores[task] = score_responses(args, [responses[i] for i in idx], [references[i] for i in idx],
                                                       [rows[i] for i in idx], split, epoch)
         res["mean_task_score"] = sum(scores.values()) / len(scores)
+        res["task_scores"] = scores
         line = (f"RESULT {split} epoch {epoch} | tasks   | " + " | ".join(f"{t} {100 * s:.2f}" for t, s in scores.items())
                 + f" | mean {100 * res['mean_task_score']:.2f}")
         print_rank(line)
@@ -148,7 +149,8 @@ def score_responses(args, responses, references, rows, split, epoch):
     return res, score
 
 
-def evaluate(args, tokenizer, model, dataset, split, epoch, device, adaptive_threshold=None):
+def evaluate(args, tokenizer, model, dataset, split, epoch, device, adaptive_threshold=None, task_scores=None):
+    """task_scores: a dict that gets {task: score} of a split with several tasks (rank 0 only, --mto amtl)"""
     dp_world_size = dist.get_world_size()
     loss_func = nn.CrossEntropyLoss()
     print_rank("dp size", dp_world_size)
@@ -184,6 +186,8 @@ def evaluate(args, tokenizer, model, dataset, split, epoch, device, adaptive_thr
             references = dataset.answers[:len(dataset)]
             responses = responses[:len(references)]
             res, score[0] = score_responses(args, responses, references, dataset.raw[:len(dataset)], split, epoch)
+            if task_scores is not None:
+                task_scores.update(res.get("task_scores", {}))
             eval_dir = os.path.join(args.save, "eval", str(epoch))
             os.makedirs(eval_dir, exist_ok=True)
             with open(os.path.join(eval_dir, f"{split}_answers.jsonl"), "w") as f:
@@ -200,10 +204,12 @@ def evaluate(args, tokenizer, model, dataset, split, epoch, device, adaptive_thr
     return all_loss / step, score.item()
 
 
-def evaluate_dev_and_test(args, tokenizer, model, dataset, epoch, device, best, adaptive_threshold=None):
+def evaluate_dev_and_test(args, tokenizer, model, dataset, epoch, device, best, adaptive_threshold=None,
+                          task_scores=None):
     """Dev every time; test every time (--eval-gen-mode every) or only when the dev score beats the best
-    so far (best). Returns (dev loss, new best score)."""
-    dev_loss, dev_score = evaluate(args, tokenizer, model, dataset["dev"], "dev", epoch, device, adaptive_threshold)
+    so far (best). Returns (dev loss, new best score). task_scores: filled with the dev {task: score}."""
+    dev_loss, dev_score = evaluate(args, tokenizer, model, dataset["dev"], "dev", epoch, device, adaptive_threshold,
+                                   task_scores)
     improved = dev_score > best
     if improved:
         best = dev_score

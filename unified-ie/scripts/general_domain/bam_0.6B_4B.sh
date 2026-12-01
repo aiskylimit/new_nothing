@@ -27,8 +27,11 @@
 #   MTO=none              one token mean over the batch; equal = mean of the EE, NER, RE losses; famo = FAMO;
 #                         nashmtl = Nash-MTL; fairgrad = FairGrad (FAIRGRAD_ALPHA=2.0) task weights (mto.py).
 #                         Each task's loss is CE, KD and span loss of its rows. nashmtl and fairgrad compute
-#                         every task's gradient: one extra backward pass per task, so 2 to 4x slower
-#   W_FDD=0               FDD baseline (Gong et al. 2025, from open-ed/fdd_finetune.py) off; 1.0 = its loss
+#                         every task's gradient: one extra backward pass per task, so 2 to 4x slower.
+#                         amtl = Achievement-based MTL: weights from each task's dev score over its teacher's
+#                         (read from the teachers' log.txt), set after every dev evaluation; AMTL_POTENTIAL=
+#                         "ee=76.2,ner=89.4,re=45.0" (dev %) overrides the teacher scores
+#   W_FDD=0              FDD baseline (Gong et al. 2025, from open-ed/fdd_finetune.py) off; 1.0 = its loss
 #                         added to the KD term on the S_LAYERS / T_LAYERS pairs (open-ed: S_LAYERS="9 18"
 #                         T_LAYERS="11 23", KD_TYPE=sfkl); adds _fdd<W_FDD> to the run dir
 #   S_LAYERS="25 28"      student layers of the span loss; T_LAYERS="33 36" the teacher layers they pair with
@@ -41,6 +44,10 @@
 #   EVAL_MODE=every       test answers after every epoch (the table takes the epoch with the best dev);
 #                         best = only when the dev score improves (faster, the setting up to run13)
 #   SEED=42               training seed; another value adds _seed<SEED> to the run dir
+#   STUDENT_LORA=0        full fine-tuning of the student; 8 = LoRA rank 8, alpha 16, dropout 0.1, lr 1e-4, the
+#                         student of the EventKD paper; adds _lora<r> to the run dir
+#   STUDENT_LR=           the lr above; a value (e.g. 0.0002) overrides it and adds _lr<value> to the run dir
+#   EPOCHS=5              training epochs; another value adds _e<EPOCHS> to the run dir
 # e.g. KD_SCHEDULE=constant KD_TYPE=sfkl W_SPAN=1.0 bash scripts/general_domain/bam_0.6B_4B.sh ee_v1
 # Standalone; run.sh-style GPU and PORT (defaults below).
 
@@ -94,6 +101,7 @@ SPAN_DIST=${SPAN_DIST:-mse}
 KD_TOKEN_WEIGHT=${KD_TOKEN_WEIGHT:-none}
 MTO=${MTO:-none}
 FAIRGRAD_ALPHA=${FAIRGRAD_ALPHA:-2.0}
+AMTL_POTENTIAL=${AMTL_POTENTIAL:-}
 W_FDD=${W_FDD:-0}
 SUBSET=${SUBSET:-}
 S_LAYERS=${S_LAYERS:-25 28}
@@ -101,6 +109,7 @@ T_LAYERS=${T_LAYERS:-33 36}
 DATASET=${DATASET:-}
 EVAL_MODE=${EVAL_MODE:-every}
 SEED=${SEED:-42}
+STUDENT_LORA=${STUDENT_LORA:-0}
 if [ -n "${DATASET}" ]; then
     run=$(for t in ${TEACHER_RUNS}; do [ "${t%%=*}" = "${DATASET}" ] && echo ${t}; done)
     if [ -z "${run}" ]; then
@@ -134,14 +143,19 @@ fi
 # 16 x 2: the teacher forward and the full-vocabulary KL need room on one 80GB GPU
 BATCH_SIZE=8
 LR=0.00005
+[ "${STUDENT_LORA}" != 0 ] && LR=0.0001   # the EventKD paper's LoRA student
+LR=${STUDENT_LR:-${LR}}
 GRAD_ACC=4
 EVAL_BATCH_SIZE=128
-EPOCHS=5
+EPOCHS=${EPOCHS:-5}
 # length
 MAX_LENGTH=768
 # runtime
 RUN=${KD_TYPE}_${KD_SCHEDULE}$([ "${KD_SCHEDULE}" = constant ] && echo "_kd${KD_RATIO}")$([ "${KD_TOKEN_WEIGHT}" = teacher ] && echo "_tw")_span${W_SPAN}$([ "${W_SPAN}" != 0 ] && echo "_${SPAN_LOCATE}")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_SCHEDULE}" = constant ] && echo "_spanconst")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_DIST}" != mse ] && echo "_${SPAN_DIST}")${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")$([ "${MTO}" = fairgrad ] && echo "${FAIRGRAD_ALPHA}")$([ "${W_FDD}" != 0 ] && echo "_fdd${W_FDD}")
 [ "${S_LAYERS}" != "25 28" ] || [ "${T_LAYERS}" != "33 36" ] && RUN+="_L${S_LAYERS// /-}to${T_LAYERS// /-}"
+[ "${STUDENT_LORA}" != 0 ] && RUN+="_lora${STUDENT_LORA}"
+[ -n "${STUDENT_LR:-}" ] && RUN+="_lr${STUDENT_LR}"
+[ "${EPOCHS}" != 5 ] && RUN+="_e${EPOCHS}"
 [ "${SEED}" != 42 ] && RUN+="_seed${SEED}"
 SAVE_PATH="${BASE_PATH}/results/qwen3/${DOMAIN}/bam_0.6B_4B_${DATA}${DATASET:+_${DATASET}}/${RUN}"
 
@@ -183,6 +197,7 @@ OPTS+=" --kd-ratio ${KD_RATIO}"
 OPTS+=" --kd-token-weight ${KD_TOKEN_WEIGHT}"
 OPTS+=" --mto ${MTO}"
 OPTS+=" --fairgrad-alpha ${FAIRGRAD_ALPHA}"
+[ -n "${AMTL_POTENTIAL}" ] && OPTS+=" --amtl-potential ${AMTL_POTENTIAL}"
 # length
 OPTS+=" --max-length ${MAX_LENGTH}"
 OPTS+=" --max-prompt-length ${MAX_PROMPT}"
@@ -202,6 +217,9 @@ OPTS+=" --deepspeed"
 OPTS+=" --deepspeed_config ${BASE_PATH}/configs/deepspeed/ds_config_bf16.json"
 # type: KD loss on the logits (no student generation)
 OPTS+=" --type ${KD_TYPE}"
+# STUDENT_LORA > 0: LoRA student as in the EventKD paper (rank STUDENT_LORA, alpha 16, dropout 0.1, every
+# projection), lr 1e-4; 0 = full fine-tuning
+[ "${STUDENT_LORA}" != 0 ] && OPTS+=" --peft lora --peft-lora-r ${STUDENT_LORA} --peft-lora-alpha 16 --peft-lora-dropout 0.1"
 # span loss
 OPTS+=" --w-span-loss ${W_SPAN}"
 OPTS+=" --span-locate ${SPAN_LOCATE}"

@@ -40,6 +40,8 @@ DATA_DIR="${BASE_PATH}/processed_data/general_domain/${DATA}/qwen/"
 # hp: one 80GB GPU (B200): micro-batch 16 x GRAD_ACC 2 = effective batch 32, as the per-task students
 BATCH_SIZE=16
 LR=0.00005
+STUDENT_LORA=${STUDENT_LORA:-0}           # 8 = LoRA student of the EventKD paper (see below), adds _lora8
+[ "${STUDENT_LORA}" != 0 ] && LR=0.0001
 GRAD_ACC=2
 EVAL_BATCH_SIZE=128
 EPOCHS=5
@@ -48,7 +50,7 @@ MAX_LENGTH=768
 # runtime
 EVAL_MODE=${EVAL_MODE:-every}   # every: test answers after every epoch; best: only when dev improves
 SEED=${SEED:-42}               # another value adds _seed<SEED> to the save dir
-SAVE_PATH="${BASE_PATH}/results/qwen3/general_domain/sft_0.6B_${DATA}${DATASET:+_${DATASET}}${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")$([ "${SEED}" != 42 ] && echo "_seed${SEED}")"
+SAVE_PATH="${BASE_PATH}/results/qwen3/general_domain/sft_0.6B_${DATA}${DATASET:+_${DATASET}}${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")$([ "${STUDENT_LORA}" != 0 ] && echo "_lora${STUDENT_LORA}")$([ "${SEED}" != 42 ] && echo "_seed${SEED}")"
 
 OPTS=""
 # model
@@ -100,6 +102,9 @@ OPTS+=" --deepspeed"
 OPTS+=" --deepspeed_config ${BASE_PATH}/configs/deepspeed/ds_config_bf16.json"
 # type
 OPTS+=" --type lm"
+# STUDENT_LORA > 0: LoRA student as in the EventKD paper (rank STUDENT_LORA, alpha 16, dropout 0.1, every
+# projection), lr 1e-4; 0 = full fine-tuning
+[ "${STUDENT_LORA}" != 0 ] && OPTS+=" --peft lora --peft-lora-r ${STUDENT_LORA} --peft-lora-alpha 16 --peft-lora-dropout 0.1"
 # gen: greedy (no --do-sample)
 
 

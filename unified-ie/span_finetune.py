@@ -45,7 +45,7 @@ from rouge_metric import compute_metrics
 
 from peft import PeftModel
 from eval_loop import check_gen_backend, evaluate, evaluate_dev_and_test
-from mto import TaskWeighting, task_rows
+from mto import TaskWeighting, task_rows, teacher_potential
 
 torch.set_num_threads(4)
 
@@ -622,8 +622,12 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
         h_layer = layer.register_forward_hook(capture_hook_fn)
         hook_handles.append(h_layer)
 
+    potential = None
+    if args.mto == "amtl":
+        potential = teacher_potential(args, {r["dataset"]: r.get("task") for r in dataset["train"].raw})
+        print_rank(f"amtl potentials (teacher dev): {potential}")
     mto = TaskWeighting(args, {r.get("task") for r in dataset["train"].raw}, device,
-                       model.module.parameters()) if args.mto != "none" else None
+                       model.module.parameters(), potential) if args.mto != "none" else None
 
     def famo_rescore():
         """this step's micro-batches scored again with the updated model, with the teacher outputs kept from
@@ -888,8 +892,13 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
 
             # Evaluation
             if args.eval_interval and global_step % args.eval_interval == 0 and step % args.gradient_accumulation_steps == 0:
+                dev_task_scores = {}
                 curr_avg_loss, best_dev = evaluate_dev_and_test(args, tokenizer, model, dataset, epoch, device,
-                                                                best_dev, adaptive_threshold)
+                                                                best_dev, adaptive_threshold, dev_task_scores)
+                if mto is not None and mto.mode == "amtl":
+                    amtl_line = mto.update_achievement(dev_task_scores)
+                    print_rank(amtl_line)
+                    save_rank(amtl_line, os.path.join(args.save, "log.txt"))
                 if "adaptive" in args.type:
                     if curr_avg_loss >= prev_avg_loss + args.loss_eps:
                         adaptive_threshold += 0.1
