@@ -1,5 +1,5 @@
-#1 +10
-#log
+#1 +120
+#unified
 #v2
 
 
@@ -36,8 +36,7 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 
 cd ./unified-ie
-p=$(pgrep -f 'bash ./project_commands.sh' | head -n 1); [ -n "$p" ] && pstree -p "$p" | grep -oE '\([0-9]+\)' | tr -d '()' | xargs -r kill -9
-# bash ./project_commands.sh
+bash ./project_commands.sh
 
 # cd VLM_Distillation-main
 # bash ./script_train/benchmark_qwen2_teacher_7b_fastvlm_student_05b_4gpu.sh
