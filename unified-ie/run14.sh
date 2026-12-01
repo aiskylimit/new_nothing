@@ -11,9 +11,8 @@
 # 5) The same 9 baselines as 1), LoRA student, on every other dataset the EventKD paper has no number for:
 #    CoNLL03, OntoNotes, TACRED, FewRel, PHEE, BC5CDR, DDI, BKEE, VLSP2021, VLSP2020; 90 runs, ~110 GPU-hours
 #    (full fine-tuning times of run10-13; OntoNotes ~4.3 h per KD run, a third of the total).
-# All 8 GPUs, spread so they end together: ~18 h (+-30%). Each GPU's queue first waits until that GPU is free
-# (under 2 GB used, checked every 5 min), so run13's jobs (general bam_kd0.5 on GPU 0) can finish first; GPU 0
-# got ~9 h less work for that.
+# All 8 GPUs, ~18 h (+-30%). Every queue starts at once (no wait for a free GPU: the server's GPU guard keeps
+# idle GPUs busy, so such a wait never ends); GPU 0 has ~9 h less work, planned when it waited for run13.
 # Console output: logs/{general,bio,vn}_<method>_<dataset>_lora8.log, logs/general_bam_kd0.5_ee_v2_lora8*.log,
 # logs/{bio,vn}_bam_kd0.5_amtl.log; training logs: results/qwen3/general_domain/{sft_0.6B_mt_v2_<dataset>_lora8,
 # bam_0.6B_4B_mt_v2_<dataset>/<settings>_lora8, bam_0.6B_4B_ee_v2/fkl_constant_kd0.5_span0_lora8*}/log.txt,
@@ -99,8 +98,6 @@ start () {  # $1 = GPU, then pairs: <log name> "<env and command>", run one afte
     local gpu=$1; shift
     local mark=logs/.${PREFIX}run14_gpu${gpu}_started
     local cmd=": > ${mark}; " names=""
-    # wait until nothing else (run13) holds this GPU; a failing nvidia-smi ends the wait
-    [ "${SMOKE:-0}" = 1 ] || cmd+="while [ \$(nvidia-smi -i ${gpu} --query-gpu=memory.used --format=csv,noheader,nounits) -gt 2000 ]; do sleep 300; done; "
     while [ $# -gt 0 ]; do
         local log=logs/${PREFIX}$1.log
         cmd+="GPU=${gpu} PORT=$((29600 + 10 * gpu + PORT_OFFSET)) $2 > ${log} 2>&1; "
@@ -157,7 +154,7 @@ jobs () {  # $1 = GPU, then <method>:<dataset> ... (LoRA student), run in that o
 # why RE pair recall is low (missed gold pairs by kind), same runs, logs/re_errors.log
 [ "${SMOKE:-0}" = 1 ] || { python tools/re_error_breakdown.py --all results/qwen3 > logs/re_errors.log 2>&1 & }
 
-# hours per GPU (full fine-tuning times; GPU 0 also waits ~9 h for run13's general bam_kd0.5): ~18 each
+# hours per GPU (full fine-tuning times): ~18 each, GPU 0 ~9
 jobs 0 sft:ddi sfkl:phee sfkl:vlsp2020 eventkd:vlsp2020 rkl:ddi eventkd:bc5cdr csd:bkee fdd:conll03 fdd:vlsp2021 \
        eventkd:fewrel
 jobs 1 eventkd:phee fkl:vlsp2020 amid:vlsp2020 csd:ddi sft:bkee srkl:bc5cdr rkl:bkee rkl:conll03 rkl:vlsp2021 \
