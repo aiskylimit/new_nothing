@@ -1,4 +1,4 @@
-#2 -0-5
+#1 +10
 #log
 #v2
 
@@ -35,7 +35,8 @@ export NCCL_DEBUG=WARN
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
 
-# cd ./unified-ie
+cd ./unified-ie
+p=$(pgrep -f 'bash ./project_commands.sh' | head -n 1); [ -n "$p" ] && pstree -p "$p" | grep -oE '\([0-9]+\)' | tr -d '()' | xargs -r kill -9
 # bash ./project_commands.sh
 
 # cd VLM_Distillation-main
