@@ -41,8 +41,9 @@ source /mnt/local/uvenvs/vlm-gvendi/bin/activate
 # tar -xzf ./datasets/Qwen3VL_8B_grounding.tar.gz -C .
 
 
-CUDA_VISIBLE_DEVICES=2 bash ./scripts/pga2/train_distill_pga2_B3-Qwen2-2B_Qwen2.5-VL-3B-Instruct_cls.sh & 
-CUDA_VISIBLE_DEVICES=3 bash ./scripts/pga2/train_distill_pga2_B3-Qwen2-2B_Qwen2.5-VL-3B-Instruct_vqa.sh &
+CUDA_VISIBLE_DEVICES=2 bash ./scripts/gvendi/train_distill_gvendi_B3-Qwen2-2B_FastVLM-0.5B_cls.sh 1 1 1.0 0.5 1 12340 & 
+CUDA_VISIBLE_DEVICES=3 bash ./scripts/gvendi/train_distill_gvendi_B3-Qwen2-2B_FastVLM-0.5B_vqa.sh 1 1 1.0 0.5 1 12341 &
+CUDA_VISIBLE_DEVICES=3 bash ./scripts/gvendi/train_distill_gvendi_B3-Qwen2-2B_FastVLM-0.5B_grounding.sh 1 1 1.0 0.5 1 12342 &
 
 
 wait
