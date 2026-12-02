@@ -168,7 +168,8 @@ def train(args):
                     break
                 q, p, ids = encode(batch)
                 projector.step(q, p, torch.arange(q.size(0), device=device), ids,
-                               args.flag_far_mode, args.flag_far_tau, objective=criterion.flag_objective)
+                               args.flag_far_mode, args.flag_far_tau, objective=criterion.flag_objective,
+                               temperature=criterion.temperature)
 
     configuration = {**vars(args), "training_data": loader.dataset.metadata, "model_name": model_name, "matryoshka_dims": projector.dims,
                      "pooling": model.embedding_pooling,
@@ -223,10 +224,10 @@ def train(args):
             model.save_pretrained(output_dir, tokenizer)
             logger.info("Epoch %d complete | mean_loss=%.6f | skipped optimizer steps=%d | saved %s",
                         epoch + 1, loss_sum / max(batches, 1), skipped_steps, output_dir)
-            if args.run_eval:
+            if args.run_eval and epoch + 1 == args.epochs:
                 from FlagMRL.eval import evaluate_model
                 optimizer.zero_grad(set_to_none=True)
-                logger.info("Evaluating epoch %d", epoch + 1)
+                logger.info("Evaluating final epoch %d", epoch + 1)
                 evaluate_model(model, tokenizer, projector.dims, output_dir, epoch=epoch + 1,
                                eval_tasks=args.eval_tasks, eval_splits=args.eval_splits,
                                eval_languages=args.eval_languages, batch_size=args.eval_batch_size,
@@ -252,14 +253,15 @@ def parse_args(argv=None):
     parser.add_argument("--max_grad_norm", type=float, default=1.0)
     parser.add_argument("--matryoshka_dims", type=int, nargs="+", default=None,
                         help="Ascending level weights order; hidden_size is always included")
-    parser.add_argument("--temperature", type=float, default=0.07)
+    parser.add_argument("--temperature", type=float, default=0.07,
+                        help="Temperature for encoder InfoNCE and the infonce flag objective")
     parser.add_argument("--flag_init", choices=["random", "identity", "warmup"], default="identity",
                         help="identity starts at U=I; warmup trains a random basis with the selected flag objective")
     parser.add_argument("--flag_init_batches", type=int, default=8)
     parser.add_argument("--flag_lr", type=float, default=0.1)
     parser.add_argument("--flag_eps", type=float, default=1e-4)
     parser.add_argument("--flag_lambda_neg", type=float, default=1.0,
-                        help="Negative cosine weight for spherical; unused by trace_ratio")
+                        help="Negative cosine weight for spherical; unused by trace_ratio and infonce")
     parser.add_argument("--flag_retraction", choices=["svd", "newton_schulz"], default="svd")
     parser.add_argument("--flag_update_every", type=int, default=1)
     parser.add_argument("--flag_lambda_cross", type=float, default=0.0)

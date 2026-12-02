@@ -73,7 +73,7 @@ class FlagProjector(nn.Module):
 
     @torch.no_grad()
     def step(self, q, p, target, pos_ids=None, far_mode="uniform", far_tau=0.1,
-             *, objective="trace_ratio"):
+             *, objective="trace_ratio", temperature=0.07):
         objective_fn = get_flag_objective(objective)
         with torch.autocast(device_type=q.device.type, enabled=False):
             q, p = F.normalize(q.detach().float(), dim=-1), F.normalize(p.detach().float(), dim=-1)
@@ -82,7 +82,8 @@ class FlagProjector(nn.Module):
                 return {"flag_skipped": 1.0}
             loss, gradient, metrics = objective_fn(
                 self.U, self.a_col, (q, p, near), (q, p, far),
-                eps=self.eps, lambda_neg=self.lambda_neg)
+                eps=self.eps, lambda_neg=self.lambda_neg,
+                **({"temperature": temperature} if objective == "infonce" else {}))
             if not torch.isfinite(loss) or not torch.isfinite(gradient).all():
                 raise FloatingPointError(f"Non-finite {objective} flag loss or gradient.")
             basis, norm = stiefel_step(self.U, gradient, self.lr, self.retraction)
@@ -126,7 +127,7 @@ class FlagMRLLoss(nn.Module):
         metrics = {"flag_skipped": 1.0}
         if self.training and int(self.step_idx) % self.update_every == 0:
             metrics = self.projector.step(q, p, target, pos_ids, self.far_mode, self.far_tau,
-                                          objective=self.flag_objective)
+                                          objective=self.flag_objective, temperature=self.temperature)
         with torch.autocast(device_type=q.device.type, enabled=False):
             basis = self.projector.U.detach().clone()
             loss, encoder_metrics = encoder_losses(

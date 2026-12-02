@@ -1,9 +1,10 @@
-from . import spherical, trace_ratio
+from . import infonce, spherical, trace_ratio
 
 
 FLAG_OBJECTIVES = {
     "trace_ratio": trace_ratio.loss_and_grad,
     "spherical": spherical.loss_and_grad,
+    "infonce": infonce.loss_and_grad,
 }
 
 

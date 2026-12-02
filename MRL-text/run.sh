@@ -11,6 +11,7 @@ export CUDA_VISIBLE_DEVICES="$CUDA_DEVICE"
 #   bash sweep_flag_lr.sh
 #   BATCH_SIZE=64 LR=1e-5 EPOCHS=3 bash sweep_flag_lr.sh
 #   CUDA_DEVICE=3 PRECISION=fp32 bash sweep_flag_lr.sh
+#   FLAG_OBJECTIVE=infonce bash sweep_flag_lr.sh
 
 # Training parameters
 PYTHON_BIN="${PYTHON_BIN:-python}"
@@ -32,7 +33,7 @@ MAX_TRAIN_SAMPLES="${MAX_TRAIN_SAMPLES:-150000}"
 MODEL_NAME="${MODEL_NAME:-${MRL_MODELS_DIR:-$PWD/models}/bert-base-uncased}"
 
 # FlagMRL parameters
-FLAG_OBJECTIVE="${FLAG_OBJECTIVE:-trace_ratio}"
+FLAG_OBJECTIVE="${FLAG_OBJECTIVE:-infonce}"
 FLAG_INIT="${FLAG_INIT:-identity}"
 FLAG_EPS="${FLAG_EPS:-1e-4}"
 FLAG_LAMBDA_NEG="${FLAG_LAMBDA_NEG:-1.0}"
@@ -84,10 +85,10 @@ TRAIN_ARGS=(
 # Sweep only --flag_lr; model is fixed to BERT and method to FlagMRL.
 for FLAG_LR in 0.01 0.03 0.05 0.1; do
     FLR_TAG="${FLAG_LR//./p}"
-    OUTPUT_DIR="checkpoints/flag_mrl/${MODEL_NAME##*/}/bs${BATCH_SIZE}_lr${LR}_t${TEMPERATURE}_ep${EPOCHS}_s${SEED}_flr${FLR_TAG}"
+    OUTPUT_DIR="checkpoints/flag_mrl/${FLAG_OBJECTIVE}/${MODEL_NAME##*/}/bs${BATCH_SIZE}_lr${LR}_t${TEMPERATURE}_ep${EPOCHS}_s${SEED}_flr${FLR_TAG}"
 
     echo "================================================"
-    echo "FlagMRL | model=bert | flag_lr=$FLAG_LR"
+    echo "FlagMRL | model=bert | objective=$FLAG_OBJECTIVE | flag_lr=$FLAG_LR"
     echo "Output: $OUTPUT_DIR"
     echo "================================================"
 

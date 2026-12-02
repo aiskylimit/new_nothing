@@ -2,6 +2,7 @@
 set -euo pipefail
 
 # Example: FLAG_OBJECTIVE=trace_ratio bash FlagMRL/run_all.sh
+# Example: FLAG_OBJECTIVE=infonce TEMPERATURE=0.05 bash FlagMRL/run_all.sh
 # Available objectives are registered in FlagMRL/objectives.py.
 FLAG_OBJECTIVE="${FLAG_OBJECTIVE:-trace_ratio}"
 
@@ -42,6 +43,7 @@ fi
     --output_dir "$OUTPUT_DIR" \
     --device "$DEVICE" --precision "${PRECISION:-auto}" \
     --epochs "${EPOCHS:-5}" --batch_size "${BATCH_SIZE:-32}" --lr "${LR:-2e-5}" \
+    --temperature "${TEMPERATURE:-0.07}" \
     --num_workers "${NUM_WORKERS:-2}" \
     --run_eval "$RUN_EVAL" "${EVAL_ARGS[@]}" \
     --max_length "${MAX_LENGTH:-256}" \
