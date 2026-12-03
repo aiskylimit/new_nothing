@@ -40,6 +40,7 @@ BATCH_SIZE=16
 LR=0.00005
 STUDENT_LORA=${STUDENT_LORA:-0}           # 8 = LoRA student of the EventKD paper (see below), adds _lora8
 [ "${STUDENT_LORA}" != 0 ] && LR=0.0001
+LR=${STUDENT_LR:-${LR}}                   # STUDENT_LR=0.0002 overrides the lr, adds _lr<value>
 GRAD_ACC=2
 EVAL_BATCH_SIZE=128
 EPOCHS=5
@@ -49,7 +50,7 @@ MAX_LENGTH=768
 DATASET=${DATASET:-}
 EVAL_MODE=${EVAL_MODE:-every}   # every: test answers after every epoch; best: only when dev improves
 SEED=${SEED:-42}               # another value adds _seed<SEED> to the save dir
-SAVE_PATH="${BASE_PATH}/results/qwen3/${DOMAIN}/sft_0.6B_${DATA}${DATASET:+_${DATASET}}$([ "${STUDENT_LORA}" != 0 ] && echo "_lora${STUDENT_LORA}")$([ "${SEED}" != 42 ] && echo "_seed${SEED}")"
+SAVE_PATH="${BASE_PATH}/results/qwen3/${DOMAIN}/sft_0.6B_${DATA}${DATASET:+_${DATASET}}$([ "${STUDENT_LORA}" != 0 ] && echo "_lora${STUDENT_LORA}")${STUDENT_LR:+_lr${STUDENT_LR}}$([ "${SEED}" != 42 ] && echo "_seed${SEED}")"
 
 OPTS=""
 # model
