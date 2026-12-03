@@ -90,8 +90,8 @@ TRAIN_SCRIPT="train_distill_ddp.py"
 # Dùng torchrun để khởi chạy
 # =========================================================================
 torchrun --master_port=$PORT --nproc_per_node=$NUM_GPUS_PER_NODE $TRAIN_SCRIPT \
-    --model_name "apple/FastVLM-0.5B" \
-    --teacher_model_name "raghavlite/B3_Qwen2_2B" \
+    --model_name "models/FastVLM-0.5B" \
+    --teacher_model_name "models/B3_Qwen2_2B" \
     --lora True \
     --teacher_lora True \
     --lora_r 64 \
