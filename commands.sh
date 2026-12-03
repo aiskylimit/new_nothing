@@ -56,3 +56,6 @@ bash ./project_commands.sh
 
 # cd ./OpenED
 # bash ./project_commands_26.sh
+
+# cd ./OS_VDKL
+# bash ./project_commands.sh

@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.DS_Store
+*.log
+results/
+logs/
+data/
+processed_data/
+checkpoints/
+cost_matrix/
+.cache/
