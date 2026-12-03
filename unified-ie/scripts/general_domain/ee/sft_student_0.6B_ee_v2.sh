@@ -1,6 +1,9 @@
 #! /bin/bash
 # SFT of the Qwen3-0.6B student (full fine-tuning, CE only) on event extraction with arguments (ACE, MAVEN, RAMS, GENEVA; ee_v2 labels; MAVEN/RAMS have no arguments, their [] is not trained)
 # Standalone: data and hyperparameters are fixed here; run.sh starts it with GPU and PORT set (defaults below).
+# STUDENT_LORA=8: LoRA student of the EventKD paper (rank 8, alpha 16, dropout 0.1, lr 1e-4), adds _lora8;
+# STUDENT_LR=<lr> overrides the lr, adds _lr<lr>; EVAL_MODE=every scores test after every epoch (default best:
+# only when dev improves). The SFT baseline of Ours on ee_v2 (bam_0.6B_4B.sh ee_v2, same data and prompt length).
 
 GPUS=(${GPU:-7})
 export CUDA_VISIBLE_DEVICES=$(IFS=,; echo "${GPUS[*]}")
@@ -24,13 +27,17 @@ DATA_DIR="${BASE_PATH}/processed_data/general_domain/${DATA}/qwen/"
 # hp: one 80GB GPU (B200): micro-batch 16 x GRAD_ACC 2 = effective batch 32, as 4 x 4 x 2 GPUs before
 BATCH_SIZE=16
 LR=0.00005
+STUDENT_LORA=${STUDENT_LORA:-0}
+[ "${STUDENT_LORA}" != 0 ] && LR=0.0001
+LR=${STUDENT_LR:-${LR}}                   # STUDENT_LR=0.0002 overrides the lr, adds _lr<value>
 GRAD_ACC=2
 EVAL_BATCH_SIZE=128
 EPOCHS=5
 # length
 MAX_LENGTH=768
 # runtime
-SAVE_PATH="${BASE_PATH}/results/qwen3/general_domain/sft_0.6B_${DATA}"
+EVAL_MODE=${EVAL_MODE:-best}
+SAVE_PATH="${BASE_PATH}/results/qwen3/general_domain/sft_0.6B_${DATA}$([ "${STUDENT_LORA}" != 0 ] && echo "_lora${STUDENT_LORA}")${STUDENT_LR:+_lr${STUDENT_LR}}"
 # seed
 SEED=42
 
@@ -46,10 +53,10 @@ OPTS+=" --n-gpu ${GPUS_PER_NODE}"
 OPTS+=" --data-dir ${DATA_DIR}"
 OPTS+=" --num-workers 0"
 OPTS+=" --dev-num -1"
-# score each source dataset in its own labels; dev answers every epoch, test answers when the mean
-# per-dataset trigger F1 on dev improves
+# score each source dataset in its own labels; dev answers every epoch, test answers every epoch (EVAL_MODE=every)
+# or when the mean per-dataset trigger F1 on dev improves (best)
 OPTS+=" --label-map ${BASE_PATH}/data/general_domain/ee_label_map.tsv"
-OPTS+=" --eval-gen-mode best"
+OPTS+=" --eval-gen-mode ${EVAL_MODE}"
 # pad each batch to its longest row
 OPTS+=" --dynamic-pad"
 # hp
@@ -82,6 +89,7 @@ OPTS+=" --deepspeed"
 OPTS+=" --deepspeed_config ${BASE_PATH}/configs/deepspeed/ds_config_bf16.json"
 # type
 OPTS+=" --type lm"
+[ "${STUDENT_LORA}" != 0 ] && OPTS+=" --peft lora --peft-lora-r ${STUDENT_LORA} --peft-lora-alpha 16 --peft-lora-dropout 0.1"
 # gen: greedy (no --do-sample)
 
 

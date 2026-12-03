@@ -103,6 +103,7 @@ bash train_teachers.sh                                               # only the 
 bash run13.sh                                                        # RAMS reruns of run12.sh, multi-task bam_kd0.5 (+ Nash-MTL, FairGrad on bio/vn), FDD baseline, GPUs 0-7
 bash run14.sh                                                        # LoRA student (STUDENT_LORA=8, as the EventKD paper): all 9 baselines on the 11 datasets without paper numbers, Ours on ee_v2, amtl bio/vn; 8 GPUs, ~18 h
 bash run15.sh                                                        # the 18 run14 jobs not finished at the 2026-12-02 crash (FewRel x4, OntoNotes x9, Ours EE x3, amtl x2); skips any that did finish; 8 GPUs, ~9 h
+bash run16.sh                                                        # tuning, picked by dev: EventKD at lr 2e-4 / 3e-4 on the 11 run14 datasets, Ours EE (rkl, srkl, sfkl + span, KD ratio 0.9, lr 3e-4), Ours bio / vn LoRA, SFT LoRA on the same merged data; waits for run15 per GPU; 8 GPUs, ~12 h
 DATASET=bkee bash scripts/domains/sft_student_0.6B.sh vietnamese     # SFT student on one dataset of <domain>/all
 DOMAIN=vietnamese KD_TYPE=sfkl W_SPAN=1.0 bash scripts/general_domain/bam_0.6B_4B.sh all   # EventKD, the domain's teachers
 ```
