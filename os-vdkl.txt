@@ -6,7 +6,7 @@
 # PyTorch 2.9.1 PyPI wheels ship with CUDA 12.8 (supports B200 sm_100).
 # transformers==4.57.6 avoids v5 tied-weight loading issues on MiniLLM GPT-2 checkpoints.
 torch==2.9.1
-transformers==4.57.6
+transformers==4.57.3
 tokenizers==0.22.2
 safetensors==0.7.0
 huggingface-hub==0.36.0
