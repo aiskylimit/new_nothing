@@ -17,3 +17,4 @@ transformers>=4.50.0
 trl>=0.16.0
 typer>=0.15.2
 yq>=3.4.3
+vllm

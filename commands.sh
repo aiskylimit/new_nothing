@@ -1,4 +1,4 @@
-#1 +10
+#i adfp.txt
 #log
 #v1
 
@@ -7,7 +7,6 @@
 #2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/logs/ +a
 
 # sleep 2
-kill -9 77345 77343 76385
 # kill -9 $(nvidia-smi -i 0,1,2,3 --query-compute-apps=pid --format=csv,noheader)
 nvidia-smi
 
