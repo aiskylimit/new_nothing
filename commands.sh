@@ -1,4 +1,4 @@
-#i os-vdkl.txt
+#1 +120
 #OS_VDKL
 #v1
 
@@ -38,8 +38,8 @@ export NCCL_DEBUG=WARN
 # cd ./adfp
 # bash ./project_commands.sh
 
-# cd ./OS_VDKL
-# bash ./project_commands.sh
+cd ./OS_VDKL
+bash ./project_commands.sh
 
 # cd ./MRL-text
 # bash ./project_commands.sh
