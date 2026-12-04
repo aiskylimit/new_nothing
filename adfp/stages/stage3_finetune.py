@@ -147,7 +147,6 @@ def run_stage3(cfg: FinetuneConfig) -> Path:
         learning_rate=cfg.learning_rate,
         num_train_epochs=cfg.epochs,
         max_steps=-1,
-        warmup_ratio=0.0,
         logging_steps=10,
         save_strategy="no",
         dataset_text_field=None,
