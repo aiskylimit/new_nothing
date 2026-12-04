@@ -13,7 +13,7 @@ Only local models, evaluation results, and logs are saved.
 #v1
 ```
 
-This builds `/mnt/local/uvenvs/os_vdkl` from the root `os_vdkl.txt` (Python 3.11, matching `OS_VDKL/requirements.txt`).
+This builds `/mnt/local/uvenvs/os-vdkl` from the root `os_vdkl.txt` (Python 3.11, matching `OS_VDKL/requirements.txt`).
 
 ## Job 2: download models and datasets (once)
 

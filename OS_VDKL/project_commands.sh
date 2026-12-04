@@ -22,7 +22,7 @@ ROOT="$(pwd)"
 # Must match @PROJECT@ expanded by the provisioner in OS_VDKL/download.txt.
 PROJECT_NAME="${PROJECT_NAME:-aiskylimit_new_nothing}"
 BASE_DIR="${OS_VDKL_BASE:-${BASE_DIR:-/mnt/local/${PROJECT_NAME}/os_vdkl}}"
-VENV="${OS_VDKL_VENV:-${ENV_DIR:-/mnt/local/uvenvs/os_vdkl}}"
+VENV="${OS_VDKL_VENV:-${ENV_DIR:-/mnt/local/uvenvs/os-vdkl}}"
 RESULTS_ROOT="${OS_VDKL_RESULTS_ROOT:-${ROOT}/results}"
 
 # GPU assignment on the shared server (edit here if another GPU is assigned).
