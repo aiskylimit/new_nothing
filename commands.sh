@@ -1,5 +1,5 @@
-#1 +120
-#unified
+#1 +60
+#adfp
 #v1
 
 
@@ -35,11 +35,11 @@ export NCCL_DEBUG=WARN
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
 
-cd ./unified-ie
-bash ./project_commands.sh
-
-# cd ./adfp
+# cd ./unified-ie
 # bash ./project_commands.sh
+
+cd ./adfp
+bash ./project_commands.sh
 
 # cd ./SElOT
 # bash ./project_commands.sh
