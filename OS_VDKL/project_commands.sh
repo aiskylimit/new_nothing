@@ -26,7 +26,7 @@ VENV="${OS_VDKL_VENV:-${ENV_DIR:-/mnt/local/uvenvs/os_vdkl}}"
 RESULTS_ROOT="${OS_VDKL_RESULTS_ROOT:-${ROOT}/results}"
 
 # GPU assignment on the shared server (edit here if another GPU is assigned).
-GPU_IDS="${OS_VDKL_GPU_IDS:-0}"
+GPU_IDS="${OS_VDKL_GPU_IDS:-6,7}"
 MIN_FREE_MB="${OS_VDKL_MIN_FREE_MB:-20000}"
 
 # Pipeline defaults (Protocol B = WASD Table 3 main setting; Protocol A = WASD Table 2).
