@@ -183,6 +183,14 @@ def _isolate_gpu_for_vllm_worker(local_rank: int) -> str | None:
     os.environ["CUDA_VISIBLE_DEVICES"] = target
     return prev
 
+def _ensure_project_root_in_pythonpath() -> None:
+    """Ensure spawned vLLM worker processes can import `models.vllm_logits`."""
+    project_root = str(Path(__file__).resolve().parent.parent)
+    existing = os.environ.get("PYTHONPATH", "")
+    parts = [p for p in existing.split(os.pathsep) if p]
+    if project_root not in parts:
+        os.environ["PYTHONPATH"] = os.pathsep.join([project_root, *parts])
+
 
 def _generate_with_vllm(
     cfg: GenerationConfig,
@@ -201,12 +209,20 @@ def _generate_with_vllm(
     from vllm.inputs import TokensPrompt
 
     from models.vllm_logits import (
-        has_vllm_v1_logits_processor,
+        detect_vllm_logits_processor_mode,
         make_v0_radioactive_logits_processor,
     )
 
     if cfg.method == "radioactive" and cfg.delta is None:
         raise ValueError("delta must be specified for radioactive watermarking")
+
+    _ensure_project_root_in_pythonpath()
+    lp_mode = detect_vllm_logits_processor_mode()
+    if cfg.method == "radioactive" and lp_mode == "none":
+        raise RuntimeError(
+            "Installed vLLM does not expose a recognized custom LogitsProcessor API. "
+            "Re-run with --backend hf."
+        )
 
     # Under accelerate multi-process DP, each rank gets 1 isolated GPU with tp=1.
     prev_cuda_visible = None
@@ -215,15 +231,11 @@ def _generate_with_vllm(
         if vllm_tp_size != 1:
             raise ValueError(
                 "Do not combine accelerate multi-process launch with --vllm-tp-size > 1. "
-                "Either launch with `python stage1.py --vllm-tp-size N` (TP) or "
-                "`accelerate launch --num_processes N stage1.py --vllm-tp-size 1` (DP)."
+                "Either launch with `python stages/stage1_generate.py --vllm-tp-size N` (TP) or "
+                "`accelerate launch --num_processes N stages/stage1_generate.py --vllm-tp-size 1` (DP)."
             )
         tp_size = 1
         prev_cuda_visible = _isolate_gpu_for_vllm_worker(accelerator.local_process_index)
-
-    use_v1_lp = (
-        os.environ.get("VLLM_USE_V1", "1") != "0" and has_vllm_v1_logits_processor()
-    )
 
     llm_kwargs = dict(
         model=cfg.teacher.name,
@@ -235,10 +247,16 @@ def _generate_with_vllm(
     )
     if vllm_max_model_len is not None:
         llm_kwargs["max_model_len"] = vllm_max_model_len
-    if cfg.method == "radioactive" and use_v1_lp:
-        llm_kwargs["logits_processors"] = [
-            "models.vllm_logits:VLLMRadioactiveLogitsProcessor"
-        ]
+
+    if cfg.method == "radioactive":
+        if lp_mode == "v2":
+            llm_kwargs["logits_processors"] = [
+                "models.vllm_logits:VLLMRadioactiveLogitsProcessorV2"
+            ]
+        elif lp_mode == "v1":
+            llm_kwargs["logits_processors"] = [
+                "models.vllm_logits:VLLMRadioactiveLogitsProcessorV1"
+            ]
 
     try:
         llm = LLM(**llm_kwargs)
@@ -269,7 +287,7 @@ def _generate_with_vllm(
         excluded_ids = sorted(
             {int(i) for i in (getattr(teacher_tokenizer, "all_special_ids", None) or [])}
         )
-        if use_v1_lp:
+        if lp_mode in ("v2", "v1"):
             sp_kwargs["extra_args"] = {
                 "radioactive_enabled": True,
                 "radioactive_delta": float(cfg.delta),
@@ -277,7 +295,7 @@ def _generate_with_vllm(
                 "radioactive_gamma": float(hash_cfg.gamma),
                 "radioactive_vocab_size": int(len(teacher_tokenizer)),
                 "radioactive_excluded": excluded_ids,
-                "radioactive_eos_token_id": None,  # matches HF RadioactiveLogitsProcessor default
+                "radioactive_eos_token_id": None,
             }
         else:
             hash_fn = BigramHash(
@@ -320,7 +338,6 @@ def _generate_with_vllm(
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
     return rows
-
 
 def _generate_with_hf(
     cfg: GenerationConfig,
