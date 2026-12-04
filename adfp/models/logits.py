@@ -1,8 +1,8 @@
-"""Radioactive and ADS logits processors (aligned with comparison implementation)."""
+"""Radioactive and ADS logits processors (vectorized, GPU-only, KV-cached)."""
 
 from __future__ import annotations
 
-from typing import Tuple
+import inspect
 
 import torch
 import torch.nn.functional as F
@@ -11,129 +11,138 @@ from transformers import LogitsProcessor
 from hashing import BigramHash
 
 
-def _extract_bigram(row: torch.LongTensor) -> Tuple[int, int]:
-    """Return the last two token ids (or -1 placeholders).
+def _extract_bigrams_tensor(input_ids: torch.LongTensor) -> torch.LongTensor:
+    """Return [B, 2] tensor of the last two token ids on GPU without CPU sync."""
+    batch_size, seq_len = input_ids.shape
+    if seq_len >= 2:
+        return input_ids[:, -2:]
+    neg_ones = torch.full(
+        (batch_size, 1), -1, dtype=input_ids.dtype, device=input_ids.device
+    )
+    if seq_len == 1:
+        return torch.cat((neg_ones, input_ids[:, -1:]), dim=1)
+    return torch.cat((neg_ones, neg_ones), dim=1)
 
-    Args:
-        row: 1D tensor of token ids.
 
-    Returns:
-        Tuple of (prev_id, next_id), using -1 for missing positions.
-    """
-    length = row.shape[0]
-    if length >= 2:
-        return int(row[-2].item()), int(row[-1].item())
-    if length == 1:
-        return -1, int(row[-1].item())
-    return -1, -1
+def _detect_logits_to_keep_kwargs(model, logits_to_keep: int | None) -> dict:
+    """Detect whether model.forward supports logits_to_keep / num_logits_to_keep."""
+    if logits_to_keep is None:
+        return {}
+    target = getattr(model, "_orig_mod", model)
+    if hasattr(target, "get_base_model"):
+        target = target.get_base_model()
+    try:
+        params = inspect.signature(target.forward).parameters
+    except (TypeError, ValueError):
+        return {}
+    if "logits_to_keep" in params:
+        return {"logits_to_keep": logits_to_keep}
+    if "num_logits_to_keep" in params:
+        return {"num_logits_to_keep": logits_to_keep}
+    return {}
 
 
 class RadioactiveLogitsProcessor(LogitsProcessor):
     """Increase logits for every token that satisfies the hash predicate."""
 
     def __init__(self, hash_fn: BigramHash, delta: float):
-        """Create a radioactive logits processor.
-
-        Args:
-            hash_fn: BigramHash used to compute green lists.
-            delta: Additive logit boost for green-list tokens.
-
-        Returns:
-            None.
-        """
         super().__init__()
         self.hash_fn = hash_fn
         self.delta = float(delta)
         self.eos_token_id: int | None = None
 
-    def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor) -> torch.FloatTensor:
-        """Apply radioactive perturbation to a batch of logits.
-
-        Args:
-            input_ids: Tensor of token ids for the current batch.
-            scores: Logits tensor to be modified in-place.
-
-        Returns:
-            Updated logits tensor.
-        """
+    @torch.inference_mode()
+    def __call__(
+        self, input_ids: torch.LongTensor, scores: torch.FloatTensor
+    ) -> torch.FloatTensor:
         if self.delta == 0:
             return scores
-        batch_size = input_ids.shape[0]
-        for idx in range(batch_size):
-            if self.eos_token_id is not None and self.eos_token_id < scores.shape[-1]:
-                top = torch.argmax(scores[idx]).item()
-                if top == self.eos_token_id:
-                    continue
-            bigram = _extract_bigram(input_ids[idx])
-            mask = self.hash_fn.mask(
-                bigram,
-                device=scores.device,
-                dtype=scores.dtype,
-            )
-            scores[idx] = scores[idx] + mask * self.delta
+
+        bigrams = _extract_bigrams_tensor(input_ids)
+        masks = self.hash_fn.mask_batch(bigrams, device=scores.device, dtype=torch.bool)
+
+        vocab = min(scores.shape[-1], masks.shape[-1])
+        if masks.shape[-1] != vocab:
+            masks = masks[:, :vocab]
+
+        if self.eos_token_id is not None and self.eos_token_id < scores.shape[-1]:
+            active = scores.argmax(dim=-1).ne(self.eos_token_id)
+            masks.logical_and_(active.unsqueeze(-1))
+
+        scores[:, :vocab].add_(masks.to(scores.dtype), alpha=self.delta)
         return scores
 
 
 class CachedProxyModel:
     """KV-cache helper for proxy forward passes (assumes shared tokenizer)."""
 
-    def __init__(self, model, *, pad_token_id: int):
-        """Wrap a model to reuse KV-cache across incremental calls.
-
-        Args:
-            model: Causal LM model to forward.
-            pad_token_id: Token id used for padding attention masks.
-
-        Returns:
-            None.
-        """
+    def __init__(self, model, *, pad_token_id: int, logits_to_keep: int | None = 1):
         self.model = model
         self.pad_token_id = int(pad_token_id)
         self.past_key_values = None
         self.cached_length = 0
+        self._batch_size: int | None = None
+        self._attention_mask: torch.Tensor | None = None
+        self._keep_kwargs = _detect_logits_to_keep_kwargs(model, logits_to_keep)
 
-    def reset(self) -> None:
-        """Clear cached KV state.
-
-        Returns:
-            None.
-        """
+    def reset(self, attention_mask: torch.Tensor | None = None) -> None:
+        """Clear cached KV state and optionally register prompt attention_mask."""
         self.past_key_values = None
         self.cached_length = 0
+        self._batch_size = None
+        self._attention_mask = attention_mask
 
-    @torch.no_grad()
+    @torch.inference_mode()
     def __call__(self, input_ids: torch.LongTensor) -> torch.FloatTensor:
-        """Forward pass with caching to avoid recomputing prefix states.
-
-        Args:
-            input_ids: Token ids for the current sequence batch.
-
-        Returns:
-            Logits tensor for the provided input ids.
-        """
-        attention_mask = input_ids.ne(self.pad_token_id).long()
+        batch_size, seq_len = input_ids.shape
         needs_full_pass = (
-            self.past_key_values is None or input_ids.shape[1] <= self.cached_length
+            self.past_key_values is None
+            or seq_len <= self.cached_length
+            or self._batch_size != batch_size
         )
 
         if needs_full_pass:
+            if (
+                self._attention_mask is not None
+                and self._attention_mask.shape == input_ids.shape
+            ):
+                attention_mask = self._attention_mask.to(device=input_ids.device)
+            else:
+                attention_mask = input_ids.ne(self.pad_token_id).long()
+            self._attention_mask = attention_mask
+
             outputs = self.model(
                 input_ids=input_ids,
                 attention_mask=attention_mask,
                 use_cache=True,
                 return_dict=True,
+                **self._keep_kwargs,
             )
-            self.cached_length = input_ids.shape[1]
+            self.cached_length = seq_len
+            self._batch_size = batch_size
         else:
-            new_token = input_ids[:, -1:]
+            step_delta = seq_len - self.cached_length
+            new_tokens = input_ids[:, -step_delta:]
+            if self._attention_mask is not None:
+                ones = torch.ones(
+                    (batch_size, step_delta),
+                    dtype=self._attention_mask.dtype,
+                    device=self._attention_mask.device,
+                )
+                self._attention_mask = torch.cat((self._attention_mask, ones), dim=1)
+                attention_mask = self._attention_mask
+            else:
+                attention_mask = input_ids.ne(self.pad_token_id).long()
+
             outputs = self.model(
-                input_ids=new_token,
+                input_ids=new_tokens,
                 attention_mask=attention_mask,
                 use_cache=True,
                 past_key_values=self.past_key_values,
                 return_dict=True,
+                **self._keep_kwargs,
             )
-            self.cached_length += 1
+            self.cached_length = seq_len
 
         self.past_key_values = outputs.past_key_values
         return outputs.logits
@@ -151,18 +160,6 @@ class ADSLogitsProcessor(LogitsProcessor):
         pad_token_id: int,
         eos_token_id: int | None = None,
     ):
-        """Create an ADS logits processor.
-
-        Args:
-            hash_fn: BigramHash used to compute green lists.
-            lam: ADS strength parameter.
-            proxy_model: Proxy model or CachedProxyModel instance.
-            pad_token_id: Padding token id for attention masks.
-            eos_token_id: Optional EOS id used to skip perturbations.
-
-        Returns:
-            None.
-        """
         super().__init__()
         self.hash_fn = hash_fn
         self.lam = float(lam)
@@ -174,38 +171,41 @@ class ADSLogitsProcessor(LogitsProcessor):
         self.pad_token_id = int(pad_token_id)
         self.eos_token_id = int(eos_token_id) if eos_token_id is not None else None
 
-    def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor) -> torch.FloatTensor:
-        """Apply ADS perturbation using the proxy distribution.
+    def reset(self, attention_mask: torch.Tensor | None = None) -> None:
+        """Reset underlying proxy KV-cache between batches."""
+        self.proxy.reset(attention_mask=attention_mask)
 
-        Args:
-            input_ids: Tensor of token ids for the current batch.
-            scores: Logits tensor to be modified in-place.
-
-        Returns:
-            Updated logits tensor.
-        """
+    @torch.inference_mode()
+    def __call__(
+        self, input_ids: torch.LongTensor, scores: torch.FloatTensor
+    ) -> torch.FloatTensor:
         if self.lam == 0:
             return scores
 
         proxy_logits = self.proxy(input_ids)[:, -1, :]
+        if proxy_logits.device != scores.device:
+            proxy_logits = proxy_logits.to(scores.device, non_blocking=True)
+
+        vocab = min(scores.shape[-1], proxy_logits.shape[-1])
+        if proxy_logits.shape[-1] != vocab:
+            proxy_logits = proxy_logits[:, :vocab]
+
         proxy_probs = F.softmax(proxy_logits, dim=-1)
 
-        batch_size = input_ids.shape[0]
-        for idx in range(batch_size):
-            if self.eos_token_id is not None and self.eos_token_id < scores.shape[-1]:
-                top = torch.argmax(scores[idx]).item()
-                if top == self.eos_token_id:
-                    continue
-            bigram = _extract_bigram(input_ids[idx])
-            mask = self.hash_fn.mask(
-                bigram,
-                device=scores.device,
-                dtype=proxy_probs.dtype,
-            )
-            mask_prob = torch.dot(proxy_probs[idx], mask)
-            ad_term = proxy_probs[idx] * (mask - mask_prob)
-            scores[idx] = scores[idx] + (self.lam * ad_term.to(scores.dtype))
+        bigrams = _extract_bigrams_tensor(input_ids)
+        masks = self.hash_fn.mask_batch(bigrams, device=scores.device, dtype=torch.bool)
+        if masks.shape[-1] != vocab:
+            masks = masks[:, :vocab]
 
+        # Vectorized ADS: ad_term = p * (mask - E_p[mask])
+        mask_prob = proxy_probs.masked_fill(~masks, 0.0).sum(dim=-1, keepdim=True)
+        ad_term = proxy_probs * torch.where(masks, 1.0 - mask_prob, -mask_prob)
+
+        if self.eos_token_id is not None and self.eos_token_id < scores.shape[-1]:
+            active = scores.argmax(dim=-1).ne(self.eos_token_id).to(ad_term.dtype)
+            ad_term.mul_(active.unsqueeze(-1))
+
+        scores[:, :vocab].add_(ad_term.to(scores.dtype), alpha=self.lam)
         return scores
 
 
