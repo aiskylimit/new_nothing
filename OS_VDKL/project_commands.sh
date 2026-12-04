@@ -92,4 +92,12 @@ if command -v nvidia-smi >/dev/null 2>&1 && [ "${MIN_FREE_MB}" -gt 0 ]; then
     done
 fi
 
+python -c '
+import torch, transformers
+print(f"env: torch={torch.__version__} cuda={torch.version.cuda} transformers={transformers.__version__}")
+if torch.cuda.is_available():
+    _ = torch.empty(1, device="cuda").normal_()
+    print(f"cuda kernel ok: {torch.cuda.get_device_name(0)} cap={torch.cuda.get_device_capability(0)}")
+'
+
 bash "${ROOT}/scripts/gpt2/os_vdkl/run_os_block_pipeline.sh"
