@@ -1,4 +1,4 @@
-#1 +120
+#i os-vdkl.txt
 #OS_VDKL
 #v1
 
