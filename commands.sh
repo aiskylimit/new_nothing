@@ -1,5 +1,5 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/logs/ +a
-#log
+#1 +120
+#unified
 #v1
 
 
@@ -35,8 +35,8 @@ export NCCL_DEBUG=WARN
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
 
-# cd ./unified-ie
-# bash ./project_commands.sh
+cd ./unified-ie
+bash ./project_commands.sh
 
 # cd ./adfp
 # bash ./project_commands.sh
