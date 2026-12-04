@@ -130,6 +130,7 @@ def get_model(args, device):
     else:
         config.is_model_parallel = False
         dtype = torch.float32 if args.fp32 else torch.float16
+        model = AutoModelForCausalLM.from_pretrained(args.model_path, config=config, device_map={"": device}, torch_dtype=dtype)
         try:
             model = AutoModelForCausalLM.from_pretrained(args.model_path, config=config, device_map={"": device}, torch_dtype=dtype)
         except:
