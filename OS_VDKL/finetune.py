@@ -35,7 +35,7 @@ from utils import print_rank, get_rank
 from utils import save_rank
 from utils import all_gather
 from utils import load_parallel, save_parallel
-from utils import get_tokenizer, get_model
+from utils import get_tokenizer, get_model, load_causal_lm_checkpoint
 
 from distillm import forward_kl, reverse_kl, js_distance, tv_distance, ab_div, AKL, alphanet, bdkd
 from distillm import skewed_forward_kl, skewed_reverse_kl
@@ -188,11 +188,9 @@ def get_teacher_model(args, device):
         raise NotImplementedError
     else:
         config.is_model_parallel = False
-        try:
-            model = AutoModelForCausalLM.from_pretrained(args.teacher_model_path, config=config, device_map={"": device}, torch_dtype=torch.float16)
-        except:
-            model = AutoModelForCausalLM.from_pretrained(args.teacher_model_path, config=config, device_map={"": device}, torch_dtype=torch.float32)
-            model = model.half()
+        model = load_causal_lm_checkpoint(
+            args.teacher_model_path, config=config, torch_dtype=torch.float16, device=device
+        )
 
         if args.peft is not None and args.teacher_peft_path is not None:
             if args.peft == "lora":
@@ -217,7 +215,7 @@ def get_expert_model(args, device):
             f"{args.expert_model_path} still has LoRA sidecars; pass a merged expert from tools/os_block_merge.py"
         )
     dtype = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16
-    model = AutoModelForCausalLM.from_pretrained(args.expert_model_path, device_map={"": device}, torch_dtype=dtype)
+    model = load_causal_lm_checkpoint(args.expert_model_path, torch_dtype=dtype, device=device)
     model.eval()
     for param in model.parameters():
         param.requires_grad_(False)
@@ -619,7 +617,11 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
 
                 # data generation
                 if args.student_gen:
-                    r = np.random.uniform(0, 1)
+                    r = float(np.random.uniform(0, 1))
+                    if dist.is_initialized() and dist.get_world_size() > 1:
+                        r_tensor = torch.tensor([r], dtype=torch.float64, device=device)
+                        dist.broadcast(r_tensor, src=0)
+                        r = float(r_tensor.item())
                     if "mixed" in args.type and r < args.mixed_alpha:
                         model_batch = student_generator.run_sample(model, gen_data)
                         no_model_batch["label"] = model_batch.pop("no_model_batch")

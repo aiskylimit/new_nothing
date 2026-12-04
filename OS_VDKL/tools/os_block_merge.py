@@ -54,7 +54,9 @@ def flat_ties(vectors, names, density, lam):
 
 
 def load_plain(path, device):
-    model = AutoModelForCausalLM.from_pretrained(path, torch_dtype=torch.float32).to(device)
+    model = AutoModelForCausalLM.from_pretrained(
+        path, torch_dtype=torch.float32, low_cpu_mem_usage=False
+    ).to(device)
     model.eval()
     return model
 

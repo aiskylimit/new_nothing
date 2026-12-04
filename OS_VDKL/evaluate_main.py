@@ -136,6 +136,8 @@ def evaluate_main(args, tokenizer, model, dataset: PromptDataset, split, epoch, 
         return
 
     lm_loss, query_ids, response_ids = run_model(args, tokenizer, model, dataset, epoch, device)
+    if dist.is_initialized() and dist.get_rank() != 0:
+        return
     query_strs = tokenizer.batch_decode(query_ids, skip_special_tokens=True)
     response_strs = tokenizer.batch_decode(response_ids, skip_special_tokens=True)
     
