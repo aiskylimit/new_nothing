@@ -130,12 +130,13 @@ def get_model(args, device):
     else:
         config.is_model_parallel = False
         dtype = torch.float32 if args.fp32 else torch.float16
-        model = AutoModelForCausalLM.from_pretrained(args.model_path, config=config, device_map={"": device}, torch_dtype=dtype)
-        try:
-            model = AutoModelForCausalLM.from_pretrained(args.model_path, config=config, device_map={"": device}, torch_dtype=dtype)
-        except:
-            model = AutoModelForCausalLM.from_pretrained(args.model_path, config=config, device_map={"": device}, torch_dtype=torch.float32)
-            model = model.half()
+        model = AutoModelForCausalLM.from_pretrained(args.model_path, config=config, torch_dtype=dtype)
+        model = model.to(device)
+        # try:
+        #     model = AutoModelForCausalLM.from_pretrained(args.model_path, config=config, device_map={"": device}, torch_dtype=dtype)
+        # except:
+        #     model = AutoModelForCausalLM.from_pretrained(args.model_path, config=config, device_map={"": device}, torch_dtype=torch.float32)
+        #     model = model.half()
         
         if args.peft is not None:
             if args.peft == "lora":
