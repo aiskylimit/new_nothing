@@ -11,6 +11,7 @@ from datetime import timedelta
 import deepspeed
 from accelerate import load_checkpoint_and_dispatch, init_empty_weights
 from peft import get_peft_model, LoraConfig, TaskType, PeftModel
+import json
 
 
 from transformers import (
@@ -120,51 +121,56 @@ def initialize(args):
         os.makedirs(args.save, exist_ok=True)
 
 
-# Load and save model
-def load_causal_lm_checkpoint(model_path, config=None, torch_dtype=None, device=None):
-    """Load a local CausalLM checkpoint safely without meta-tensor crashes or corrupted tied weights.
-
-    Some legacy HF checkpoints (notably MiniLLM/init-gpt2-120M) have a model.safetensors
-    that stores lm_head.weight while omitting the tied transformer.wte.weight key.
-    With low_cpu_mem_usage=True / device_map, transformer.wte.weight stays on the meta
-    device (crashing .to(device)); with plain loading, tie_weights() would overwrite
-    lm_head.weight with randomly initialized embeddings. We detect that case, recover the
-    original embedding matrix from lm_head.weight, and re-tie before moving to device.
-    """
-    recovered_wte = None
+def _gpt2_missing_wte(model_path, config):
+    """True nếu là GPT-2 và model.safetensors chỉ có lm_head.weight, thiếu transformer.wte.weight."""
+    if getattr(config, "model_type", None) != "gpt2":
+        return False
     sf_path = os.path.join(model_path, "model.safetensors")
-    if os.path.isfile(sf_path):
-        from safetensors import safe_open
-        with safe_open(sf_path, framework="pt", device="cpu") as sf:
-            keys = set(sf.keys())
-            if "lm_head.weight" in keys and "transformer.wte.weight" not in keys:
-                recovered_wte = sf.get_tensor("lm_head.weight").clone()
+    if not os.path.isfile(sf_path):
+        return False
+    from safetensors import safe_open
+    with safe_open(sf_path, framework="pt", device="cpu") as sf:
+        keys = set(sf.keys())
+    return "lm_head.weight" in keys and "transformer.wte.weight" not in keys
 
-    load_kwargs = {"low_cpu_mem_usage": False}
-    if config is not None:
-        load_kwargs["config"] = config
+
+def _load_gpt2_from_dict(model_path, config, torch_dtype):
+    """Tạo GPT-2 thật trên CPU (không meta), tự nạp state dict và khôi phục wte từ lm_head."""
+    from safetensors.torch import load_file
+    model = AutoModelForCausalLM.from_config(config)
+    sd = load_file(os.path.join(model_path, "model.safetensors"), device="cpu")
+    sd = {(k[len("module."):] if k.startswith("module.") else k): v for k, v in sd.items()}
+    sd["transformer.wte.weight"] = sd["lm_head.weight"]
+    print_rank(f"[load] restored transformer.wte.weight from lm_head.weight in {model_path}")
+
+    missing, unexpected = model.load_state_dict(sd, strict=False)
+    model.tie_weights()
+    real_missing = [k for k in missing if not k.endswith((".attn.bias", ".attn.masked_bias"))]
+    if real_missing:
+        raise RuntimeError(f"Missing keys after loading {model_path}: {real_missing[:5]}")
     if torch_dtype is not None:
-        load_kwargs["torch_dtype"] = torch_dtype
-
-    model = AutoModelForCausalLM.from_pretrained(model_path, **load_kwargs)
-
-    if recovered_wte is not None and hasattr(model, "transformer") and hasattr(model.transformer, "wte"):
-        with torch.no_grad():
-            model.transformer.wte.weight.copy_(recovered_wte.to(dtype=model.transformer.wte.weight.dtype))
-        model.tie_weights()
-        if hasattr(model, "lm_head") and model.lm_head.weight.data_ptr() != model.transformer.wte.weight.data_ptr():
-            raise RuntimeError(f"Failed to re-tie lm_head.weight and transformer.wte.weight for {model_path}")
-        print_rank(
-            f"[load] restored missing tied transformer.wte.weight from lm_head.weight in {sf_path}"
-        )
-
-    meta_params = [n for n, p in model.named_parameters() if p.is_meta]
-    if meta_params:
-        raise RuntimeError(f"Meta tensors remain after loading {model_path}: {meta_params[:5]}")
-
-    if device is not None:
-        model = model.to(device)
+        model = model.to(torch_dtype)
     return model
+
+
+def load_causal_lm_checkpoint(model_path, config=None, torch_dtype=None, device=None):
+    if config is None:
+        from transformers import AutoConfig
+        config = AutoConfig.from_pretrained(model_path)
+
+    if _gpt2_missing_wte(model_path, config):
+        model = _load_gpt2_from_dict(model_path, config, torch_dtype)
+    else:
+        kw = {"config": config}
+        if torch_dtype is not None:
+            kw["torch_dtype"] = torch_dtype
+        model = AutoModelForCausalLM.from_pretrained(model_path, **kw)
+
+    meta = [n for n, t in list(model.named_parameters()) + list(model.named_buffers()) if t.is_meta]
+    if meta:
+        raise RuntimeError(f"Meta tensors remain after loading {model_path}: {meta[:5]}")
+
+    return model.to(device) if device is not None else model
 
 
 def get_model(args, device):
