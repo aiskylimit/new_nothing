@@ -1,8 +1,8 @@
 #d
-#datasets: the whole HF repo (zips + the 14 H200 teachers under <domain>/teachers/h200_qwen3-4b, every epoch + log.txt)
-#into hf_data/; run18.sh links the zips and points the scripts at the teachers (TEACHER_HOME). Not --url: it makes
+#datasets: the whole HF repo into this folder: the zips, processed_data/ and the 14 H200 teachers under
+#<domain>/teachers/h200_qwen3-4b (every epoch + log.txt; run18.sh passes them as TEACHER_HOME). Not --url: it makes
 #<dest> a directory and puts the file inside it (log.txt/log.txt), so tools/best_lora.py found no log
---hf-dataset datht/unified-ie /mnt/local/@PROJECT@/unified-ie/hf_data
+--hf-dataset datht/unified-ie /mnt/local/@PROJECT@/unified-ie
 #models
 --hf Qwen/Qwen3-0.6B /mnt/local/@PROJECT@/unified-ie/models/Qwen3-0.6B
 --hf Qwen/Qwen3-4B-Instruct-2507 /mnt/local/@PROJECT@/unified-ie/models/Qwen3-4B-Instruct-2507
