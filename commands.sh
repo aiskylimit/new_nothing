@@ -1,5 +1,5 @@
-#2 -0-10 +a
-#unified
+#1 +120
+#log
 #v1
 
 
@@ -32,12 +32,12 @@ export NCCL_DEBUG=WARN
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
 
-cd ./unified-ie
-bash ./project_commands.sh
+# cd ./unified-ie
+# bash ./project_commands.sh
 
-# cd ./adfp
-# python collect_eval_results.py
-# python collect_traces.py
+cd ./adfp
+python collect_eval_results.py
+python collect_traces.py
 # bash ./project_commands.sh
 
 # cd ./OS_VDKL
