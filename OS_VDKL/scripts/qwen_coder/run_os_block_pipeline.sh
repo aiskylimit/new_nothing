@@ -25,7 +25,6 @@ RESULTS_ROOT=${RESULTS_ROOT:-"${ROOT}/results_qwen_coder"}
 
 RUN_NAME=${RUN_NAME:-qwen25_coder_k3_r16_last4}
 GPUS=${GPUS:-2}
-PORT=${PORT:-2140}
 BATCH=${BATCH:-32}
 MICRO_BS_TARGET=${MICRO_BS_TARGET:-2}
 if [ -z "${GRAD_ACC:-}" ]; then
@@ -159,11 +158,10 @@ on_exit() {
 trap on_exit EXIT
 trap 'exit 143' TERM INT
 
-launch() {  # launch <port> <log> finetune options...
-    local port=$1 log=$2
-    shift 2
-    torchrun --nproc_per_node "${GPUS}" --nnodes 1 --node_rank 0 \
-        --master_addr localhost --master_port "${port}" \
+launch() {  # launch <log> finetune options...
+    local log=$1
+    shift 1
+    torchrun --standalone --nproc_per_node "${GPUS}" \
         "${ROOT}/finetune.py" "$@" 2>&1 | tee -a "${log}"
 }
 
@@ -196,7 +194,7 @@ python tools/prepare_wizardcoder.py --base-dir "${BASE_DIR}" --dev-num "${DEV_NU
 # ------------------------------------------------------------------ 1. phase 1
 if [ ! -f "${P1_DIR}/.done" ]; then
     stage "1/6 phase 1: K=${K} block experts on Qwen2.5-Coder-1.5B (${P1_EPOCHS} epoch, resumable)"
-    launch "${PORT}" "${LOG_DIR}/1_phase1.log" "${COMMON[@]}" \
+    launch "${LOG_DIR}/1_phase1.log" "${COMMON[@]}" \
         --model-path "${STUDENT_INIT}" --save "${P1_DIR}" --epochs "${P1_EPOCHS}" \
         --eval-batch-size "${P1_EVAL_BS}" --type os-block \
         --os-block --os-num-branches "${K}" --os-lora-rank "${RANK}" --os-lora-alpha "${ALPHA}" \
@@ -230,7 +228,6 @@ sync_small_results
 # ------------------------------------------------------------------ 3. validate candidates (loss) & select
 stage "3/6 validation NLL of each candidate (WizardCoder valid, ${DEV_NUM} examples)"
 CANDIDATES=$(python -c "import json;m=json.load(open('${CACHE}/manifest.json'));print(' '.join(list(m['experts'])+['merged_ties']))")
-port=$((PORT + 1))
 for name in ${CANDIDATES}; do
     out="${CACHE}/val/${name}"
     if [ -f "${out}/log.txt" ] && grep -q "test | avg_loss:" "${out}/log.txt"; then
@@ -238,13 +235,12 @@ for name in ${CANDIDATES}; do
         continue
     fi
     mkdir -p "${out}"
-    launch "${port}" "${LOG_DIR}/3_val_${name}.log" \
+    launch "${LOG_DIR}/3_val_${name}.log" \
         --base-path "${ROOT}" --model-path "${CACHE}/${name}" --ckpt-name qwen25-coder-1.5b --n-gpu "${GPUS}" \
         --model-type qwen2 --json-data --data-dir "${DATA_DIR}" --num-workers 2 --dev-num "${DEV_NUM}" \
         --eval-batch-size "${EVAL_BS}" --max-length "${MAX_LENGTH}" --max-prompt-length "${MAX_PROMPT_LENGTH}" \
         --do-eval --save "${out}" --seed "${SEED}" --type os-val \
         --deepspeed --deepspeed_config "${DS_CONFIG}"
-    port=$((port + 1))
 done
 python tools/os_block_select.py --cache "${CACHE}" --pool "${RKL_POOL}" --student-init "${P2_INIT}" \
     --sft-init "${STUDENT_INIT}" --metric loss 2>&1 | tee -a "${LOG_DIR}/3_select.log"
@@ -255,7 +251,7 @@ sync_small_results
 # ------------------------------------------------------------------ 4. phase 2
 if [ ! -f "${P2_DIR}/.done" ]; then
     stage "4/6 phase 2: FKL(teacher) + beta RKL(${RKL_TARGET##*/}) (${P2_EPOCHS} epoch, resumable)"
-    launch "$((PORT + 20))" "${LOG_DIR}/4_phase2.log" "${COMMON[@]}" \
+    launch "${LOG_DIR}/4_phase2.log" "${COMMON[@]}" \
         --model-path "${P2_MODEL}" --save "${P2_DIR}" --epochs "${P2_EPOCHS}" \
         --eval-batch-size "${EVAL_BS}" --type os-p2 \
         --expert-model-path "${RKL_TARGET}" --expert-rkl-coef "${RKL_BETA}" \
