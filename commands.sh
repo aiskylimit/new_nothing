@@ -1,4 +1,4 @@
-#i adfp.txt
+#i os-vdkl.txt
 #OS_VDKL
 #v1
 
