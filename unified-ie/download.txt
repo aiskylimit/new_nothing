@@ -4,11 +4,6 @@
 --url https://huggingface.co/datasets/datht/unified-ie/resolve/main/mt_v2.zip /mnt/local/@PROJECT@/unified-ie
 --url https://huggingface.co/datasets/datht/unified-ie/resolve/main/specific_domain.zip /mnt/local/@PROJECT@/unified-ie
 --url https://huggingface.co/datasets/datht/unified-ie/resolve/main/vietnamese.zip /mnt/local/@PROJECT@/unified-ie
-#models
---hf Qwen/Qwen3-0.6B /mnt/local/@PROJECT@/unified-ie/models/Qwen3-0.6B
---hf Qwen/Qwen3-4B-Instruct-2507 /mnt/local/@PROJECT@/unified-ie/models/Qwen3-4B-Instruct-2507
-#teachers: the 14 H200 teachers (2026-12-03), best dev epoch + log.txt; the other epochs only adapter_config.json
-#so tools/best_lora.py finds the right step dir
 --url https://huggingface.co/datasets/datht/unified-ie/resolve/main/general_domain/teachers/h200_qwen3-4b/sft_4B_ee_v2_ace/e5-bs8-lr0.0001-G4-N1-NN1-lora-32-64-0.1/log.txt /mnt/local/@PROJECT@/unified-ie/results/qwen3/general_domain/sft_4B_ee_v2_ace/e5-bs8-lr0.0001-G4-N1-NN1-lora-32-64-0.1/log.txt
 --url https://huggingface.co/datasets/datht/unified-ie/resolve/main/general_domain/teachers/h200_qwen3-4b/sft_4B_ee_v2_ace/e5-bs8-lr0.0001-G4-N1-NN1-lora-32-64-0.1/96/adapter_config.json /mnt/local/@PROJECT@/unified-ie/results/qwen3/general_domain/sft_4B_ee_v2_ace/e5-bs8-lr0.0001-G4-N1-NN1-lora-32-64-0.1/96/adapter_config.json
 --url https://huggingface.co/datasets/datht/unified-ie/resolve/main/general_domain/teachers/h200_qwen3-4b/sft_4B_ee_v2_ace/e5-bs8-lr0.0001-G4-N1-NN1-lora-32-64-0.1/192/adapter_config.json /mnt/local/@PROJECT@/unified-ie/results/qwen3/general_domain/sft_4B_ee_v2_ace/e5-bs8-lr0.0001-G4-N1-NN1-lora-32-64-0.1/192/adapter_config.json
@@ -219,3 +214,6 @@
 --url https://huggingface.co/datasets/datht/unified-ie/resolve/main/vietnamese/teachers/h200_qwen3-4b/sft_4B_re_vlsp2020/e5-bs8-lr0.0001-G4-N1-NN1-lora-32-64-0.1/222/vocab.json /mnt/local/@PROJECT@/unified-ie/results/qwen3/vietnamese/sft_4B_re_vlsp2020/e5-bs8-lr0.0001-G4-N1-NN1-lora-32-64-0.1/222/vocab.json
 --url https://huggingface.co/datasets/datht/unified-ie/resolve/main/vietnamese/teachers/h200_qwen3-4b/sft_4B_re_vlsp2020/e5-bs8-lr0.0001-G4-N1-NN1-lora-32-64-0.1/296/adapter_config.json /mnt/local/@PROJECT@/unified-ie/results/qwen3/vietnamese/sft_4B_re_vlsp2020/e5-bs8-lr0.0001-G4-N1-NN1-lora-32-64-0.1/296/adapter_config.json
 --url https://huggingface.co/datasets/datht/unified-ie/resolve/main/vietnamese/teachers/h200_qwen3-4b/sft_4B_re_vlsp2020/e5-bs8-lr0.0001-G4-N1-NN1-lora-32-64-0.1/370/adapter_config.json /mnt/local/@PROJECT@/unified-ie/results/qwen3/vietnamese/sft_4B_re_vlsp2020/e5-bs8-lr0.0001-G4-N1-NN1-lora-32-64-0.1/370/adapter_config.json
+#models
+--hf Qwen/Qwen3-0.6B /mnt/local/@PROJECT@/unified-ie/models/Qwen3-0.6B
+--hf Qwen/Qwen3-4B-Instruct-2507 /mnt/local/@PROJECT@/unified-ie/models/Qwen3-4B-Instruct-2507
