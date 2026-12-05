@@ -40,6 +40,7 @@ export NCCL_DEBUG=WARN
 
 cd ./OS_VDKL
 bash ./project_commands.sh
+# bash ./project_commands_qwen_coder.sh
 
 # cd ./MRL-text
 # bash ./project_commands.sh

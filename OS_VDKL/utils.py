@@ -175,7 +175,12 @@ def get_model(args, device):
         raise NotImplementedError
     else:
         config.is_model_parallel = False
-        dtype = torch.float32 if args.fp32 else torch.float16
+        if args.fp32:
+            dtype = torch.float32
+        elif args.model_type in ["qwen2", "qwen"] and torch.cuda.is_available() and torch.cuda.is_bf16_supported():
+            dtype = torch.bfloat16
+        else:
+            dtype = torch.float16
         model = load_causal_lm_checkpoint(args.model_path, config=config, torch_dtype=dtype, device=device)
         
         if args.peft is not None:
@@ -210,7 +215,10 @@ def get_model(args, device):
         # model = DDP(model)
         # NOTE: no need for DDP since deepspeed has done
     if args.gradient_checkpointing:
-        model.gradient_checkpointing_enable()
+        try:
+            model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        except TypeError:
+            model.gradient_checkpointing_enable()
     
     ed_time = time.time()
     
@@ -283,6 +291,9 @@ def get_tokenizer(args):
         tokenizer.pad_token_id = 151646
         tokenizer.eos_token_id = 151643
         tokenizer.pad_token_id = tokenizer.eos_token_id
+    elif args.model_type == "qwen2":
+        if tokenizer.pad_token_id is None:
+            tokenizer.pad_token_id = tokenizer.eos_token_id
     
     return tokenizer
 

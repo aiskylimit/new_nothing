@@ -61,15 +61,21 @@ def load_plain(path, device):
     return model
 
 
-def save_plain(model, tokenizer, path):
+def save_plain(model, tokenizer, path, save_dtype="fp32"):
     os.makedirs(path, exist_ok=True)
+    if save_dtype == "bf16":
+        model = model.to(dtype=torch.bfloat16)
     model.save_pretrained(path, safe_serialization=False)
     tokenizer.save_pretrained(path)
     assert not os.path.exists(os.path.join(path, "os_block_lora.pt"))
 
 
 def tied(model):
-    return model.lm_head.weight.data_ptr() == model.transformer.wte.weight.data_ptr()
+    if hasattr(model, "transformer") and hasattr(model.transformer, "wte"):
+        return model.lm_head.weight.data_ptr() == model.transformer.wte.weight.data_ptr()
+    if hasattr(model, "model") and hasattr(model.model, "embed_tokens"):
+        return model.lm_head.weight.data_ptr() == model.model.embed_tokens.weight.data_ptr()
+    return False
 
 
 def main():
@@ -79,6 +85,7 @@ def main():
     parser.add_argument("--ties-density", type=float, default=0.2)
     parser.add_argument("--ties-lambda", type=float, default=1.0)
     parser.add_argument("--verify-tokens", type=int, default=64)
+    parser.add_argument("--save-dtype", choices=["fp32", "bf16"], default="fp32")
     args = parser.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -113,7 +120,7 @@ def main():
             got = model(input_ids=probe).logits
         diff = (ref - got).abs().max().item()
         path = os.path.join(args.out, f"expert{k}")
-        save_plain(model, tokenizer, path)
+        save_plain(model, tokenizer, path, save_dtype=args.save_dtype)
         reloaded = load_plain(path, "cpu")
         manifest["experts"][f"expert{k}"] = {
             "path": os.path.abspath(path),
@@ -130,7 +137,7 @@ def main():
     model = load_plain(args.phase1_ckpt, device)
     fold_into_model(model, merged)
     path = os.path.join(args.out, "merged_ties")
-    save_plain(model, tokenizer, path)
+    save_plain(model, tokenizer, path, save_dtype=args.save_dtype)
     reloaded = load_plain(path, "cpu")
     manifest["merged_ties"] = {
         "path": os.path.abspath(path),

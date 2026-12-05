@@ -74,7 +74,11 @@ def block_token_losses(h_exp, h_loc, teacher_logits, head, temp, teacher_temp, t
     head = head.float()
     teacher = teacher_logits.detach().float()
     num_experts = h_exp.size(1)
-    vocab = teacher.size(-1)
+    vocab = min(teacher.size(-1), head.size(0))
+    if teacher.size(-1) != vocab:
+        teacher = teacher[..., :vocab]
+    if head.size(0) != vocab:
+        head = head[:vocab]
     tau = temp if temp > 0 else 1.0
     t_tau = teacher_temp if teacher_temp > 0 else 1.0
 
@@ -125,21 +129,39 @@ def block_token_losses(h_exp, h_loc, teacher_logits, head, temp, teacher_temp, t
     return global_sum, local_sum, gain_sum, tv_sum
 
 
+def _backbone(core):
+    if hasattr(core, "transformer"):
+        return core.transformer
+    if hasattr(core, "model"):
+        return core.model
+    raise RuntimeError("Unsupported model architecture: expected .transformer (GPT-2) or .model (Qwen2/Llama).")
+
+
 def _expert_hidden(core, batch, num_experts, detach_base=False):
     """Final hidden states ``[K, B, L, d]`` for every expert on ``batch``."""
     batch_size = batch["input_ids"].size(0)
     rep = repeat_batch(batch, num_experts)
     ids = stacked_ids(num_experts, batch_size, batch["input_ids"].device)
-    transformer = core.transformer
-    with route(core, ids):
-        if detach_base:
-            params = {
-                name: (p if "os_lora_" in name else p.detach())
-                for name, p in transformer.named_parameters()
-            }
-            out = functional_call(transformer, params, args=(), kwargs=dict(rep, use_cache=False))
-        else:
-            out = transformer(**rep, use_cache=False)
+    backbone = _backbone(core)
+    # Activation checkpointing recomputes layers during backward after route() and
+    # functional_call() have exited, causing a saved-tensor mismatch on hooked blocks.
+    # Toggle off on backbone and all GradientCheckpointingLayer submodules cleanly.
+    gc_modules = [m for m in backbone.modules() if getattr(m, "gradient_checkpointing", False)]
+    for m in gc_modules:
+        m.gradient_checkpointing = False
+    try:
+        with route(core, ids):
+            if detach_base:
+                params = {
+                    name: (p if "os_lora_" in name else p.detach())
+                    for name, p in backbone.named_parameters()
+                }
+                out = functional_call(backbone, params, args=(), kwargs=dict(rep, use_cache=False))
+            else:
+                out = backbone(**rep, use_cache=False)
+    finally:
+        for m in gc_modules:
+            m.gradient_checkpointing = True
     hidden = out.last_hidden_state
     return hidden.view(num_experts, batch_size, *hidden.shape[1:])
 
@@ -251,9 +273,10 @@ def fkl_rkl_expert_loss(args, logits, teacher_logits, expert_logits, no_model_ba
     labels = no_model_batch["label"]
     length = min(logits.size(1), teacher_logits.size(1), expert_logits.size(1), labels.size(1))
     mask = labels[:, :length] != -100
-    student = logits[:, :length][mask].float()
-    teacher = teacher_logits[:, :length][mask].float()
-    expert = expert_logits[:, :length][mask].float()
+    vocab = min(logits.size(-1), teacher_logits.size(-1), expert_logits.size(-1))
+    student = logits[:, :length, :vocab][mask].float()
+    teacher = teacher_logits[:, :length, :vocab][mask].float()
+    expert = expert_logits[:, :length, :vocab][mask].float()
     num_tokens = max(1, student.size(0))
 
     tau = float(getattr(args, "student_temp", 1.0)) or 1.0

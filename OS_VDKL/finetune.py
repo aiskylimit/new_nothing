@@ -30,6 +30,7 @@ from torch.optim.lr_scheduler import CosineAnnealingLR
 from arguments import get_args
 
 from data_utils.lm_datasets import LMTrainDataset
+from data_utils.chat_datasets import ChatJSONLDataset
 from utils import get_optimizer_params, get_optimizer_params_peft, print_args, initialize
 from utils import print_rank, get_rank
 from utils import save_rank
@@ -188,8 +189,15 @@ def get_teacher_model(args, device):
         raise NotImplementedError
     else:
         config.is_model_parallel = False
+        t_dtype = (
+            torch.bfloat16
+            if getattr(args, "model_type", None) in ["qwen2", "qwen"]
+            and torch.cuda.is_available()
+            and torch.cuda.is_bf16_supported()
+            else torch.float16
+        )
         model = load_causal_lm_checkpoint(
-            args.teacher_model_path, config=config, torch_dtype=torch.float16, device=device
+            args.teacher_model_path, config=config, torch_dtype=t_dtype, device=device
         )
 
         if args.peft is not None and args.teacher_peft_path is not None:
@@ -277,12 +285,24 @@ def setup_model_and_optimizer(args, ds_config, device, set_optim=True):
 def prepare_dataset(args, tokenizer):
     data = {}
     rng_sample = random.Random(args.seed)
+    use_chat_jsonl = bool(getattr(args, "json_data", False)) or (
+        os.path.isfile(os.path.join(args.data_dir, "train.jsonl"))
+        and not os.path.isfile(os.path.join(args.data_dir, "train_0.bin"))
+    )
     if args.do_train:
-        data["train"] = LMTrainDataset(args, tokenizer, args.data_dir, "train", args.train_num, args.train_ratio, rng_sample)
-        print_rank("train num", len(data["train"]))
-        data["dev"] = LMTrainDataset(args, tokenizer, args.data_dir, "valid", args.dev_num, args.dev_ratio, rng_sample)
+        if use_chat_jsonl:
+            data["train"] = ChatJSONLDataset(args, tokenizer, args.data_dir, "train", args.train_num)
+            print_rank("train num", len(data["train"]))
+            data["dev"] = ChatJSONLDataset(args, tokenizer, args.data_dir, "valid", args.dev_num)
+        else:
+            data["train"] = LMTrainDataset(args, tokenizer, args.data_dir, "train", args.train_num, args.train_ratio, rng_sample)
+            print_rank("train num", len(data["train"]))
+            data["dev"] = LMTrainDataset(args, tokenizer, args.data_dir, "valid", args.dev_num, args.dev_ratio, rng_sample)
     elif args.do_eval:
-        data["test"] = LMTrainDataset(args, tokenizer, args.data_dir, "valid", args.dev_num, args.dev_ratio, rng_sample)
+        if use_chat_jsonl:
+            data["test"] = ChatJSONLDataset(args, tokenizer, args.data_dir, "valid", args.dev_num)
+        else:
+            data["test"] = LMTrainDataset(args, tokenizer, args.data_dir, "valid", args.dev_num, args.dev_ratio, rng_sample)
     else:
         raise ValueError("Do train and do eval must set one")
 
@@ -981,6 +1001,8 @@ def evaluate(args, tokenizer, model, dataset: LMTrainDataset, split, epoch, devi
                 _record_val_score(args, step_tag, dict(res, avg_loss=avg_loss))
         else:
             res = {}
+            if split == "dev" and step_tag is not None:
+                _record_val_score(args, step_tag, {"avg_loss": avg_loss})
 
         if "adaptive" in args.type:
             log_str = f"{split} | avg_loss: {avg_loss} | {res} | threshold: {adaptive_threshold}"

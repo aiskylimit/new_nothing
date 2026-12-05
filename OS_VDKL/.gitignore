@@ -6,6 +6,7 @@ venv/
 .DS_Store
 *.log
 results/
+results_qwen_coder/
 logs/
 data/
 processed_data/
