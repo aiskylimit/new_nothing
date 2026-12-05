@@ -36,6 +36,8 @@ cd ./unified-ie
 bash ./project_commands.sh
 
 # cd ./adfp
+# python collect_eval_results.py
+# python collect_traces.py
 # bash ./project_commands.sh
 
 # cd ./OS_VDKL
