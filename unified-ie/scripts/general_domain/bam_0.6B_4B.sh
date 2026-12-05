@@ -24,6 +24,10 @@
 #                         l1 = absolute difference, as the EventKD paper writes it (adds _l1 to the run dir)
 #   KD_TOKEN_WEIGHT=none  teacher = each label token's KD weight times the teacher's probability of the gold
 #                         token, its CE gets the rest (learn the gold label where the teacher is wrong or unsure)
+#   KD_GAP=none           dev / test = one KD ratio per teacher instead of KD_RATIO (KD_RATIO until the first
+#                         evaluation, then 0.5 to 0.9 from the student's F1 gap to that teacher on dev or test;
+#                         mto.GapKD). test is an oracle, not a result. Needs KD_SCHEDULE=constant, W_SPAN=0;
+#                         adds _kdgap<split> to the run dir
 #   MTO=none              one token mean over the batch; equal = mean of the EE, NER, RE losses; famo = FAMO;
 #                         nashmtl = Nash-MTL; fairgrad = FairGrad (FAIRGRAD_ALPHA=2.0) task weights (mto.py).
 #                         Each task's loss is CE, KD and span loss of its rows. nashmtl and fairgrad compute
@@ -99,6 +103,7 @@ SPAN_LOCATE=${SPAN_LOCATE:-response}
 SPAN_SCHEDULE=${SPAN_SCHEDULE:-kd}
 SPAN_DIST=${SPAN_DIST:-mse}
 KD_TOKEN_WEIGHT=${KD_TOKEN_WEIGHT:-none}
+KD_GAP=${KD_GAP:-none}
 MTO=${MTO:-none}
 FAIRGRAD_ALPHA=${FAIRGRAD_ALPHA:-2.0}
 AMTL_POTENTIAL=${AMTL_POTENTIAL:-}
@@ -151,7 +156,7 @@ EPOCHS=${EPOCHS:-5}
 # length
 MAX_LENGTH=768
 # runtime
-RUN=${KD_TYPE}_${KD_SCHEDULE}$([ "${KD_SCHEDULE}" = constant ] && echo "_kd${KD_RATIO}")$([ "${KD_TOKEN_WEIGHT}" = teacher ] && echo "_tw")_span${W_SPAN}$([ "${W_SPAN}" != 0 ] && echo "_${SPAN_LOCATE}")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_SCHEDULE}" = constant ] && echo "_spanconst")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_DIST}" != mse ] && echo "_${SPAN_DIST}")${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")$([ "${MTO}" = fairgrad ] && echo "${FAIRGRAD_ALPHA}")$([ "${W_FDD}" != 0 ] && echo "_fdd${W_FDD}")
+RUN=${KD_TYPE}_${KD_SCHEDULE}$([ "${KD_SCHEDULE}" = constant ] && echo "_kd${KD_RATIO}")$([ "${KD_TOKEN_WEIGHT}" = teacher ] && echo "_tw")$([ "${KD_GAP}" != none ] && echo "_kdgap${KD_GAP}")_span${W_SPAN}$([ "${W_SPAN}" != 0 ] && echo "_${SPAN_LOCATE}")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_SCHEDULE}" = constant ] && echo "_spanconst")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_DIST}" != mse ] && echo "_${SPAN_DIST}")${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")$([ "${MTO}" = fairgrad ] && echo "${FAIRGRAD_ALPHA}")$([ "${W_FDD}" != 0 ] && echo "_fdd${W_FDD}")
 [ "${S_LAYERS}" != "25 28" ] || [ "${T_LAYERS}" != "33 36" ] && RUN+="_L${S_LAYERS// /-}to${T_LAYERS// /-}"
 [ "${STUDENT_LORA}" != 0 ] && RUN+="_lora${STUDENT_LORA}"
 [ -n "${STUDENT_LR:-}" ] && RUN+="_lr${STUDENT_LR}"
@@ -195,6 +200,7 @@ OPTS+=" --epochs ${EPOCHS}"
 OPTS+=" --kd-schedule ${KD_SCHEDULE}"
 OPTS+=" --kd-ratio ${KD_RATIO}"
 OPTS+=" --kd-token-weight ${KD_TOKEN_WEIGHT}"
+OPTS+=" --kd-gap ${KD_GAP}"
 OPTS+=" --mto ${MTO}"
 OPTS+=" --fairgrad-alpha ${FAIRGRAD_ALPHA}"
 [ -n "${AMTL_POTENTIAL}" ] && OPTS+=" --amtl-potential ${AMTL_POTENTIAL}"

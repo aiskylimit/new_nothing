@@ -85,6 +85,60 @@ def teacher_potential(args, task_of):
     return {t: sum(s) / len(s) for t, s in scores.items()}
 
 
+def teacher_dataset_scores(args, split):
+    """{source dataset: its teacher's F1 on split (dev or test), in [0, 1]}, for --kd-gap. Each --teacher-peft-paths
+    LoRA dir is <settings>/<step>; in <settings>/log.txt (after its last "EXP at" header) the epoch of the last
+    "BEST dev" line is the one tools/best_lora.py picked, and that epoch's "RESULT <split> epoch e | <dataset> |"
+    line holds the score. Its first metric is the one the dev score uses: trigger (EE), entity (NER), triple (RE)."""
+    scores = {}
+    for name, path in (item.split("=", 1) for item in args.teacher_peft_paths.split(",")):
+        name = name.strip()
+        log = os.path.join(os.path.dirname(path.strip().rstrip("/")), "log.txt")
+        text = open(log, encoding="utf-8").read()
+        text = text[text.rfind(" EXP at "):]
+        best = re.findall(r"^BEST dev epoch (\d+) \|", text, re.M)
+        assert best, f"{log}: no BEST dev line"
+        f1 = re.findall(rf"^RESULT {split} epoch {best[-1]} \| {re.escape(name)}\s*\| \w+ P [\d.]+ R [\d.]+ F1 ([\d.]+)",
+                        text, re.M)
+        assert f1, f"{log}: no {split} result of {name} at epoch {best[-1]}"
+        scores[name] = float(f1[-1]) / 100
+    return scores
+
+
+class GapKD:
+    """--kd-gap: one KD ratio per source dataset (= per teacher) instead of --kd-ratio for every row. Until the first
+    evaluation every dataset has --kd-ratio. After each evaluation, with S_k the student's F1 on dataset k and T_k
+    its teacher's, both on the --kd-gap split:
+        g_k = max(0, (T_k - S_k) / T_k),   kd_k = min + (max - min) * min(1, g_k / ref)
+    so a dataset the student is still far from gets the teacher's distribution more, one it has caught up with
+    leans on the gold labels. Row i's loss is (1 - kd_k) CE + kd_k KD (span_finetune.py, as token weights)."""
+
+    def __init__(self, args, datasets):
+        self.split = args.kd_gap
+        self.lo, self.hi, self.ref = args.kd_gap_min, args.kd_gap_max, args.kd_gap_ref
+        self.teacher = teacher_dataset_scores(args, self.split)
+        self.kd = {d: args.kd_ratio for d in sorted(datasets)}
+
+    def update(self, scores):
+        """scores = {dataset: the student's F1 in [0, 1]} on the --kd-gap split; returns a log line. A split cut
+        to a few rows (SMOKE=1) can miss datasets: their KD ratio stays."""
+        parts = []
+        for d in self.kd:
+            if d not in scores:
+                parts.append(f"{d} no score, kd {self.kd[d]:.3f}")
+                continue
+            gap = max(0.0, (self.teacher[d] - scores[d]) / self.teacher[d])
+            self.kd[d] = self.lo + (self.hi - self.lo) * min(1.0, gap / self.ref)
+            parts.append(f"{d} {self.split} {100 * scores[d]:.2f} teacher {100 * self.teacher[d]:.2f} "
+                         f"gap {gap:.3f} kd {self.kd[d]:.3f}")
+        return "kd gap | " + " | ".join(parts)
+
+    def token_weights(self, datasets, label):
+        """each label token's KD weight: the KD ratio of its row's dataset, 0 where the label is -100"""
+        w = torch.tensor([self.kd[d] for d in datasets], device=label.device, dtype=torch.float)
+        return w.unsqueeze(1) * (label != -100)
+
+
 class TaskWeighting:
     def __init__(self, args, tasks, device, params=None, potential=None):
         """params: the trained parameters, for the task gradients of nashmtl and fairgrad;

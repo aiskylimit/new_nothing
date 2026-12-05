@@ -164,6 +164,16 @@ def add_hp_args(parser: argparse.ArgumentParser):
                        help="none: every label token gets the KD weight; teacher: token t gets kd_ratio * w_t with "
                             "w_t = the teacher's probability of the gold token, and its CE gets the rest, "
                             "(1 - kd_ratio * w_t) CE_t + kd_ratio * w_t KD_t (fkl and sfkl only)")
+    group.add_argument("--kd-gap", type=str, default="none", choices=["none", "dev", "test"],
+                       help="none: one --kd-ratio for every row; dev / test: one KD ratio per source dataset (= per "
+                            "teacher), --kd-ratio until the first evaluation, then set after every evaluation from the "
+                            "student's F1 gap to that dataset's teacher on that split (mto.GapKD). test is an oracle: "
+                            "the student sees test scores while training, a go / no-go check, not a result")
+    group.add_argument("--kd-gap-min", type=float, default=0.5, help="--kd-gap: KD ratio of a dataset with no gap")
+    group.add_argument("--kd-gap-max", type=float, default=0.9,
+                       help="--kd-gap: KD ratio of a dataset whose relative gap is --kd-gap-ref or more")
+    group.add_argument("--kd-gap-ref", type=float, default=0.1,
+                       help="--kd-gap: relative gap (teacher F1 - student F1) / teacher F1 that gets --kd-gap-max")
     group.add_argument("--mto", type=str, default="none",
                        choices=["none", "equal", "famo", "nashmtl", "fairgrad", "amtl"],
                        help="task weighting (mto.py): none = one token mean over the batch (as before); equal = "

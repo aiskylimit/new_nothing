@@ -45,7 +45,7 @@ from rouge_metric import compute_metrics
 
 from peft import PeftModel
 from eval_loop import check_gen_backend, evaluate, evaluate_dev_and_test
-from mto import TaskWeighting, task_rows, teacher_potential
+from mto import GapKD, TaskWeighting, task_rows, teacher_potential
 
 torch.set_num_threads(4)
 
@@ -628,6 +628,10 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
         print_rank(f"amtl potentials (teacher dev): {potential}")
     mto = TaskWeighting(args, {r.get("task") for r in dataset["train"].raw}, device,
                        model.module.parameters(), potential) if args.mto != "none" else None
+    gap_kd = None
+    if args.kd_gap != "none":
+        gap_kd = GapKD(args, {r["dataset"] for r in dataset["train"].raw})
+        print_rank(f"kd gap: teacher {args.kd_gap} F1 {gap_kd.teacher}, KD ratio {args.kd_ratio} until the first evaluation")
 
     def famo_rescore():
         """this step's micro-batches scored again with the updated model, with the teacher outputs kept from
@@ -755,6 +759,10 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
                     token_weight = None
                     if args.kd_token_weight == "teacher":
                         token_weight = teacher_gold_prob(teacher_logits, label_batch["label"])
+                    elif gap_kd is not None:
+                        # --kd-gap: the KD ratio of each row's dataset as token weights, with kd_ratio 1 below,
+                        # so token t of a dataset-k row gets (1 - kd_k) CE_t + kd_k KD_t
+                        token_weight = gap_kd.token_weights(no_model_batch["dataset"], label_batch["label"])
                     distil_loss = get_distil_loss(args, teacher_logits, label_batch, logits, token_weight)
                     if args.w_fdd_loss > 0:
                         # FDD baseline, inside the KD term as in open-ed: (1 - kd) CE + kd (KD + FDD)
@@ -779,6 +787,8 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
                     # loss = (1 - args.kd_ratio) * lm_loss + args.kd_ratio * (distil_loss + span_loss)
                     # BAM teacher annealing: the target moves from the teacher to the gold labels as training goes
                     kd_ratio = 1 - global_step / args.total_iters if args.kd_schedule == "anneal" else args.kd_ratio
+                    if gap_kd is not None:
+                        kd_ratio = 1.0
                     if token_weight is None:
                         lm_term = (1 - kd_ratio) * lm_loss
                     else:
@@ -893,12 +903,18 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
             # Evaluation
             if args.eval_interval and global_step % args.eval_interval == 0 and step % args.gradient_accumulation_steps == 0:
                 dev_task_scores = {}
+                split_scores = {"dev": {}, "test": {}}
                 curr_avg_loss, best_dev = evaluate_dev_and_test(args, tokenizer, model, dataset, epoch, device,
-                                                                best_dev, adaptive_threshold, dev_task_scores)
+                                                                best_dev, adaptive_threshold, dev_task_scores,
+                                                                split_scores)
                 if mto is not None and mto.mode == "amtl":
                     amtl_line = mto.update_achievement(dev_task_scores)
                     print_rank(amtl_line)
                     save_rank(amtl_line, os.path.join(args.save, "log.txt"))
+                if gap_kd is not None:
+                    gap_line = gap_kd.update(split_scores[args.kd_gap])
+                    print_rank(gap_line)
+                    save_rank(gap_line, os.path.join(args.save, "log.txt"))
                 if "adaptive" in args.type:
                     if curr_avg_loss >= prev_avg_loss + args.loss_eps:
                         adaptive_threshold += 0.1
@@ -993,6 +1009,14 @@ def main():
     # FDD is a single-teacher baseline: not split by task, and it reads the layer mapping the span loss uses
     assert args.w_fdd_loss == 0 or (args.mto == "none" and args.w_span_loss == 0), "--w-fdd-loss: no --mto, no span loss"
     assert args.w_fdd_loss == 0 or len(args.student_layer_mapping) > 1, "--w-fdd-loss needs 2+ mapped layers"
+    # --kd-gap: per-dataset KD ratios as token weights on the plain BAM loss (fkl / sfkl, no span loss or FDD,
+    # which would keep weight 1); the scores come from rank 0's scoring only
+    assert args.kd_gap == "none" or (
+        args.teacher_peft_paths is not None and args.mto == "none" and args.kd_token_weight == "none"
+        and args.kd_schedule == "constant" and args.w_span_loss == 0 and args.w_fdd_loss == 0
+        and dist.get_world_size() == 1), \
+        "--kd-gap: multi-teacher, constant KD, no --mto / --kd-token-weight / span loss / FDD, one GPU"
+    assert args.kd_gap != "test" or args.eval_gen_mode == "every", "--kd-gap test needs test answers every epoch"
 
     if args.teacher_peft_paths is not None and args.do_train:
         # every train dataset needs its teacher, and a name that matches no dataset is a typo
