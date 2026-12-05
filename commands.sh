@@ -1,8 +1,5 @@
-#d
-#datasets
---hf-dataset datht/unified-ie /mnt/local/@PROJECT@/unified-ie
-
-#unified
+#1 +10
+#unified-log
 #v1
 
 
@@ -36,7 +33,8 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 
 cd ./unified-ie
-bash ./project_commands.sh
+ls
+# bash ./project_commands.sh
 
 # cd ./adfp
 # python collect_eval_results.py
