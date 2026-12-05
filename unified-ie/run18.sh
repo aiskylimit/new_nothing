@@ -11,7 +11,8 @@
 #    bio: PHEE + BC5CDR + DDI          vn: BKEE + VLSP2021 + VLSP2020
 #    general: ee_v2 (ACE, GENEVA, MAVEN, RAMS) for the EE columns, mt_v2 (the 8 datasets) for NER and RE
 # The server was reset on 2026-12-05 (every checkpoint lost), so the teachers are the 14 H200 teachers (same script and
-# seed, 2026-12-03), fetched by download.txt (best dev epoch) into results/qwen3/<domain>/sft_4B_*; their test F1 is
+# seed, 2026-12-03), fetched by download.txt (--hf-dataset datht/unified-ie) into hf_data/<domain>/teachers/h200_qwen3-4b/
+# sft_4B_* and passed to the scripts with TEACHER_HOME (best dev epoch, tools/best_lora.py); their test F1 is
 # within ~1 point of the run15 teachers that the run15-17 students used. Each GPU queue first waits for the run17
 # queue of the same GPU to end (if still running). A job whose console log already holds a finished run
 # (WorkerState.SUCCEEDED) is skipped; FORCE=1 runs it again.
@@ -45,6 +46,12 @@ source "${VENV}/bin/activate"
 # the pod's PET_* rendezvous variables would override --master_port (see run.sh)
 for v in $(compgen -e | grep '^PET_' || true); do unset "${v}"; done
 
+# the HF repo snapshot of download.txt: the zips below and the teachers
+HF_DATA=hf_data
+for z in processed_data mt_v2 specific_domain vietnamese; do
+    [ -f ${z}.zip ] || [ ! -f ${HF_DATA}/${z}.zip ] || ln -s ${HF_DATA}/${z}.zip ${z}.zip
+done
+
 # data (download.txt): processed_data.zip holds the general_domain folders (ee_v2 too) and label maps, mt_v2.zip
 # mt_v2. Python's zipfile: the image has no unzip binary.
 if [ ! -f data/general_domain/ner_label_map.tsv ] || [ ! -f processed_data/general_domain/ee_v2/qwen/train_0.bin ]; then
@@ -73,9 +80,10 @@ TEACHERS="general_domain/sft_4B_ee_v2_ace general_domain/sft_4B_ee_v2_geneva gen
           general_domain/sft_4B_re_tacred general_domain/sft_4B_re_fewrel specific_domain/sft_4B_ner_bc5cdr
           specific_domain/sft_4B_re_ddi specific_domain/sft_4B_ee_phee vietnamese/sft_4B_ner_vlsp2021
           vietnamese/sft_4B_re_vlsp2020 vietnamese/sft_4B_ee_bkee"
+teacher_home () { echo ${HF_DATA}/$1/teachers/h200_qwen3-4b; }   # $1 = domain
 check_teachers () {
     for t in ${TEACHERS}; do
-        python tools/best_lora.py results/qwen3/${t} > /dev/null 2>&1 || return 1
+        python tools/best_lora.py $(teacher_home ${t%%/*})/${t#*/} > /dev/null 2>&1 || return 1
     done
 }
 if [ "${SMOKE:-0}" != 1 ] && ! check_teachers; then
@@ -84,14 +92,14 @@ if [ "${SMOKE:-0}" != 1 ] && ! check_teachers; then
 fi
 echo "teachers (best dev checkpoint, from download.txt):"
 for t in ${TEACHERS}; do
-    lora=$(python tools/best_lora.py results/qwen3/${t}) || { echo "missing teacher ${t}: run train_teachers.sh"; exit 1; }
+    lora=$(python tools/best_lora.py $(teacher_home ${t%%/*})/${t#*/}) || { echo "missing teacher ${t}: fetch download.txt"; exit 1; }
     echo "  ${t}: ${lora}"
 done
 
 PREFIX="" PORT_OFFSET=0
 if [ "${SMOKE:-0}" = 1 ]; then
     # a torchrun wrapper appends the smoke flags (argparse keeps the last value) and moves only the --save
-    # dir to results_smoke/ (the teacher paths also contain results/qwen3 and must stay)
+    # dir to results_smoke/
     PREFIX="smoke_" PORT_OFFSET=1
     mkdir -p logs/smoke_bin
     cat > logs/smoke_bin/torchrun <<EOF
@@ -110,6 +118,9 @@ fi
 # the SFT-all setting (LoRA r8, lr 2e-4) + constant KD 0.9 of the single-dataset baselines
 BASE="STUDENT_LORA=8 STUDENT_LR=0.0002 KD_SCHEDULE=constant KD_RATIO=0.9"
 BAM="bash scripts/general_domain/bam_0.6B_4B.sh"
+BIO="DOMAIN=specific_domain TEACHER_HOME=$(teacher_home specific_domain)"
+VN="DOMAIN=vietnamese TEACHER_HOME=$(teacher_home vietnamese)"
+GEN="TEACHER_HOME=$(teacher_home general_domain)"
 declare -A LOSS=(
     [fkl]="KD_TYPE=fkl" [rkl]="KD_TYPE=rkl" [sfkl]="KD_TYPE=sfkl" [srkl]="KD_TYPE=srkl"
     [csd]="KD_TYPE=csd" [amid]="KD_TYPE=amid"
@@ -125,9 +136,9 @@ declare -A ORACLE_LOG=(
     [2]=general_bam_kd0.5_kdgaptest_ee_v2_lora8_lr3e-4
 )
 declare -A ORACLE_CMD=(
-    [0]="${ORACLE} STUDENT_LR=0.0002 DOMAIN=specific_domain ${BAM} all"
-    [1]="${ORACLE} STUDENT_LR=0.0002 DOMAIN=vietnamese ${BAM} all"
-    [2]="${ORACLE} STUDENT_LR=0.0003 ${BAM} ee_v2"
+    [0]="${ORACLE} STUDENT_LR=0.0002 ${BIO} ${BAM} all"
+    [1]="${ORACLE} STUDENT_LR=0.0002 ${VN} ${BAM} all"
+    [2]="${ORACLE} STUDENT_LR=0.0003 ${GEN} ${BAM} ee_v2"
 )
 
 QUEUE_LOGS=() QUEUE_PIDS=()
@@ -170,12 +181,12 @@ queue () {  # $1 = GPU, then the baselines it runs: the GPU's oracle job, bio, v
     local args=() m
     [ -n "${ORACLE_LOG[$gpu]:-}" ] && args+=("${ORACLE_LOG[$gpu]}" "${ORACLE_CMD[$gpu]}")
     for m in "$@"; do
-        args+=(bio_${m}_all_lora8_lr2e-4 "${BASE} ${LOSS[$m]} DOMAIN=specific_domain ${BAM} all"
-               vn_${m}_all_lora8_lr2e-4 "${BASE} ${LOSS[$m]} DOMAIN=vietnamese ${BAM} all"
-               general_${m}_ee_v2_lora8_lr2e-4 "${BASE} ${LOSS[$m]} ${BAM} ee_v2")
+        args+=(bio_${m}_all_lora8_lr2e-4 "${BASE} ${LOSS[$m]} ${BIO} ${BAM} all"
+               vn_${m}_all_lora8_lr2e-4 "${BASE} ${LOSS[$m]} ${VN} ${BAM} all"
+               general_${m}_ee_v2_lora8_lr2e-4 "${BASE} ${LOSS[$m]} ${GEN} ${BAM} ee_v2")
     done
     for m in "$@"; do
-        args+=(general_${m}_mt_v2_lora8_lr2e-4 "${BASE} ${LOSS[$m]} ${BAM} mt_v2")
+        args+=(general_${m}_mt_v2_lora8_lr2e-4 "${BASE} ${LOSS[$m]} ${GEN} ${BAM} mt_v2")
     done
     start ${gpu} "${args[@]}"
 }

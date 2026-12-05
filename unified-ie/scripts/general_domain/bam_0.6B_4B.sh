@@ -45,6 +45,7 @@
 #                         single-teacher KD, as in the EventKD paper. Saved under bam_0.6B_4B_<DATA>_<DATASET>/
 #   SUBSET=               all train rows; 0.5 = fixed square-root subset (same rows as the SFT student's SUBSET=0.5)
 #   TEACHERS=             name=lora_dir,...; empty = best dev epoch of each teacher run in results/ below
+#   TEACHER_HOME=         dir that holds the teacher runs (sft_4B_*); empty = results/qwen3/<DOMAIN>
 #   EVAL_MODE=every       test answers after every epoch (the table takes the epoch with the best dev);
 #                         best = only when the dev score improves (faster, the setting up to run13)
 #   SEED=42               training seed; another value adds _seed<SEED> to the run dir
@@ -126,7 +127,7 @@ fi
 TEACHERS=${TEACHERS:-}
 if [ -z "${TEACHERS}" ]; then
     for t in ${TEACHER_RUNS}; do
-        lora=$(python tools/best_lora.py ${BASE_PATH}/results/qwen3/${DOMAIN}/${t#*=}) || exit 1
+        lora=$(python tools/best_lora.py ${TEACHER_HOME:-${BASE_PATH}/results/qwen3/${DOMAIN}}/${t#*=}) || exit 1
         TEACHERS+="${TEACHERS:+,}${t%%=*}=${lora}"
     done
 fi
