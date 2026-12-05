@@ -53,11 +53,20 @@ class ExpertRouter:
         self.ids = None
 
 
-def _blocks(model):
+def _blocks_and_prefix(model):
     model = unwrap_model(model)
     if hasattr(model, "transformer") and hasattr(model.transformer, "h"):
-        return model.transformer.h
-    raise RuntimeError("OS-VDKL block LoRA expects a GPT-2 style model (transformer.h).")
+        return model.transformer.h, "transformer.h"
+    if hasattr(model, "model") and hasattr(model.model, "layers"):
+        return model.model.layers, "model.layers"
+    raise RuntimeError(
+        "OS-VDKL block LoRA expects a GPT-2 (transformer.h) or Llama/Qwen2 (model.layers) style model."
+    )
+
+
+def _blocks(model):
+    blocks, _ = _blocks_and_prefix(model)
+    return blocks
 
 
 def resolve_layers(spec, num_layers):
@@ -76,12 +85,13 @@ def resolve_layers(spec, num_layers):
 
 
 def target_names(model, layers, targets):
+    _, prefix = _blocks_and_prefix(model)
     names = []
     for layer in layers:
         for target in str(targets).split(","):
             target = target.strip()
             if target:
-                names.append(f"transformer.h.{layer}.{target}")
+                names.append(f"{prefix}.{layer}.{target}")
     return names
 
 

@@ -18,6 +18,7 @@ ROUGE_PATTERN = re.compile(r"dev\s*\|.*?['\"]rougeL['\"]\s*:\s*([0-9]+(?:\.[0-9]
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("run_dir", help="training run directory (results/gpt2/train/<run>)")
+    parser.add_argument("--metric", choices=["rougeL", "loss"], default="rougeL")
     args = parser.parse_args()
 
     run_dir = Path(args.run_dir)
@@ -32,12 +33,13 @@ def main():
         with scores_path.open() as f:
             recorded = json.load(f)
         steps = sorted(int(p.name) for p in run_dir.iterdir() if p.is_dir() and p.name.isdigit())
-        pairs = [(s, float(recorded[str(s)]["rougeL"])) for s in steps if str(s) in recorded]
+        key = "avg_loss" if args.metric == "loss" else "rougeL"
+        pairs = [(s, float(recorded[str(s)][key])) for s in steps if str(s) in recorded and key in recorded[str(s)]]
         if not pairs:
-            sys.exit(f"no checkpoint in {run_dir} has a score in {scores_path}")
-        best_step, best_score = max(pairs, key=lambda x: x[1])
+            sys.exit(f"no checkpoint in {run_dir} has '{key}' in {scores_path}")
+        best_step, best_score = min(pairs, key=lambda x: x[1]) if args.metric == "loss" else max(pairs, key=lambda x: x[1])
         for step, score in pairs:
-            print(f"step {step:>8d} | dev rougeL {score:.4f}" + ("  <- best" if step == best_step else ""), file=sys.stderr)
+            print(f"step {step:>8d} | dev {key} {score:.4f}" + ("  <- best" if step == best_step else ""), file=sys.stderr)
         print(best_step)
         return
     if not log_path.is_file():
