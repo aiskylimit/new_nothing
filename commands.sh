@@ -1,5 +1,5 @@
-#1 +120
-#adfp
+#1 +60
+#OS_VDKL
 #v1
 
 
@@ -35,11 +35,11 @@ export NCCL_DEBUG=WARN
 # cd ./unified-ie
 # bash ./project_commands.sh
 
-cd ./adfp
-bash ./project_commands.sh
-
-# cd ./OS_VDKL
+# cd ./adfp
 # bash ./project_commands.sh
+
+cd ./OS_VDKL
+bash ./project_commands.sh
 # bash ./project_commands_qwen_coder.sh
 
 # cd ./MRL-text
