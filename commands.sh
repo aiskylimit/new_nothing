@@ -1,5 +1,5 @@
-#1 +10
-#unified-log
+#1 +60
+#unified
 #v1
 
 
@@ -33,8 +33,7 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 
 cd ./unified-ie
-ls
-# bash ./project_commands.sh
+bash ./project_commands.sh
 
 # cd ./adfp
 # python collect_eval_results.py
