@@ -28,7 +28,6 @@ MIN_FREE_MB="${OS_VDKL_MIN_FREE_MB:-50000}"
 
 # WASD Table 8 defaults (1 epoch, batch size 32, lr 5e-5, max_length 1024).
 RUN_NAME="${RUN_NAME:-qwen25_coder_k3_r16_last4}"
-PORT="${PORT:-2140}"
 BATCH="${BATCH:-32}"
 LR="${LR:-5e-5}"
 SEED="${SEED:-42}"
@@ -64,7 +63,7 @@ export TMPDIR="${TMPDIR:-${BASE_DIR}/tmp}"
 export CUDA_VISIBLE_DEVICES="${GPU_IDS}"
 GPUS=$(( $(tr -cd ',' <<< "${GPU_IDS}" | wc -c) + 1 ))
 export PROJECT_NAME BASE_DIR RESULTS_ROOT
-export RUN_NAME GPUS PORT BATCH LR SEED P1_EPOCHS P2_EPOCHS MAX_LENGTH MAX_PROMPT_LENGTH
+export RUN_NAME GPUS BATCH LR SEED P1_EPOCHS P2_EPOCHS MAX_LENGTH MAX_PROMPT_LENGTH
 
 mkdir -p "${RESULTS_ROOT}/logs" "${BASE_DIR}" "${TMPDIR}"
 JOB_LOG="${RESULTS_ROOT}/logs/job_$(date +%Y%m%d_%H%M%S).log"
