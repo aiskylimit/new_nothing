@@ -1,4 +1,4 @@
-#2 +a
+#1 +10
 #log
 #v2
 
@@ -34,7 +34,7 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 
 cd ./unified-ie
-tree
+clean_old_logs.sh
 # bash ./project_commands.sh
 
 # cd ./adfp
