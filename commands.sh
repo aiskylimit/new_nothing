@@ -1,5 +1,5 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/logs/ +a
-#OS_VDKL-code
+#1 +10
+#log
 #v2
 
 
@@ -37,14 +37,14 @@ export NCCL_DEBUG=WARN
 # bash clean_old_logs.sh
 # bash ./project_commands.sh
 
-# cd ./adfp
-# python collect_eval_results.py
-# python collect_traces.py
+cd ./adfp
+python collect_eval_results.py
+python collect_traces.py
 # bash ./project_commands.sh
 
-cd ./OS_VDKL
+# cd ./OS_VDKL
 # bash ./project_commands.sh
-bash ./project_commands_qwen_coder.sh
+# bash ./project_commands_qwen_coder.sh
 
 # cd ./MRL-text
 # bash ./project_commands.sh
