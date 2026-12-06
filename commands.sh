@@ -1,4 +1,4 @@
-#1 +220
+#2
 #adfp
 #v2
 
@@ -37,10 +37,10 @@ export NCCL_DEBUG=WARN
 # bash clean_old_logs.sh
 # bash ./project_commands.sh
 
-cd ./adfp
+# cd ./adfp
 # python collect_eval_results.py
 # python collect_traces.py
-bash ./project_commands.sh
+# bash ./project_commands.sh
 
 # cd ./OS_VDKL
 # bash ./project_commands.sh
