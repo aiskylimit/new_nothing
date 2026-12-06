@@ -21,15 +21,12 @@ def main():
     model = args.model
     method = args.method.strip("/")
     method_split = method.split("/")
-    name = ""
-    name_log = ""
-    for idx in range(len(method_split)):
-        if idx == len(method_split) - 1:
-            name = f"{name[:-1]}/{method_split[-1]}" if name else method_split[-1]
-            name_log = f"{name_log[:-1]}#{method_split[-1]}" if name_log else method_split[-1]
-        else:
-            name += f"{method_split[idx]}_"
-            name_log += f"{method_split[idx]}_"
+    if method_split[-1].isdigit():
+        name = "_".join(method_split[:-1]) + "/" + method_split[-1] if len(method_split) > 1 else method_split[-1]
+        name_log = "_".join(method_split[:-1]) + "#" + method_split[-1] if len(method_split) > 1 else method_split[-1]
+    else:
+        name = "_".join(method_split)
+        name_log = "_".join(method_split)
 
     metric_list = ["dolly-512", "self_inst-512", "vicuna-512", "sinst_11_-512", "uinst_11_-512"]
     seed_list = [10, 20, 30, 40, 50]

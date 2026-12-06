@@ -132,8 +132,9 @@ def add_hp_args(parser: argparse.ArgumentParser):
     group.add_argument("--kd-ratio", type=float, default=None)
 
     group.add_argument('--warmup-iters', type=int, default=0,
-                       help='percentage of data to warmup on (.01 = 1% of all '
-                            'training iters). Default 0.01')
+                       help='number of linear warmup optimizer steps (overrides --warmup-ratio if > 0)')
+    group.add_argument('--warmup-ratio', type=float, default=0.0,
+                       help='fraction of total optimizer steps used for linear warmup (e.g. 0.05 or 0.10)')
     group.add_argument('--lr-decay-iters', type=int, default=None,
                        help='number of iterations to decay LR over,'
                             ' If None defaults to `--train-iters`*`--epochs`')
@@ -302,11 +303,13 @@ def add_os_vdkl_args(parser: argparse.ArgumentParser):
     group.add_argument("--estimate-dev-num", type=int, default=None,
                        help="scale the measured validation time up to this many dev examples")
 
-    # phase 1: K LoRA experts inside the last blocks (type [adaptive-]os-block)
+    # phase 1: K LoRA experts inside the chosen transformer blocks (type [adaptive-]os-block)
     group.add_argument("--os-block", action="store_true",
-                       help="attach K LoRA experts to mlp.c_fc / mlp.c_proj of the last blocks")
+                       help="attach K LoRA experts to target projections of the selected transformer blocks")
+    group.add_argument("--os-freeze-base", action="store_true",
+                       help="freeze all non-LoRA backbone parameters during Phase 1 (train only K LoRA experts)")
     group.add_argument("--os-block-layers", type=str, default="last4",
-                       help="'lastN' or a comma list of block indices")
+                       help="'all', 'half', 'lastN', or a comma list of block indices")
     group.add_argument("--os-block-targets", type=str, default="mlp.c_fc,mlp.c_proj")
     group.add_argument("--os-lora-dropout", type=float, default=0.05)
     group.add_argument("--os-teacher-temp", type=float, default=1.0,

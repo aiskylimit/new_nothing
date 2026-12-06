@@ -46,12 +46,16 @@ def main():
     with open(os.path.join(args.cache, "manifest.json")) as handle:
         manifest = json.load(handle)
     candidates = {name: info["path"] for name, info in manifest["experts"].items()}
+    if "merged_avg" in manifest:
+        candidates["merged_avg"] = manifest["merged_avg"]["path"]
     candidates["merged_ties"] = manifest["merged_ties"]["path"]
 
     scores = {}
     for name in candidates:
         log_path = os.path.join(args.cache, "val", name, "log.txt")
         if not os.path.exists(log_path):
+            if name == "merged_avg":
+                continue
             sys.exit(f"[select] missing validation log for {name}: {log_path}")
         score = read_score(log_path, metric=args.metric)
         if score is None:

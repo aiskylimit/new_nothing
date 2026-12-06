@@ -1,21 +1,30 @@
-"""Offline HumanEval and MBPP pass@1 evaluator + WASD Table 8 comparison report.
+"""Offline HumanEval and MBPP pass@1 evaluator + multi-candidate OS-VDKL analysis report.
 
 Strictly offline, zero API cost, zero external execution packages required:
-- Loads HumanEval (164 problems) and MBPP (sanitized 257 & full test 500) from
+- Loads HumanEval (164 problems) and MBPP (full test 500 & sanitized 257) from
   local parquet files downloaded via OS_VDKL/download_qwen_coder.txt.
-- Generates Python solutions with greedy decoding (resumable per task_id via
-  samples.jsonl).
-- Executes each generated solution against official unit tests inside an
-  isolated Python subprocess with a strict timeout.
-- Writes metrics.json, results.jsonl, and a Markdown/JSON comparison table
-  against WASD Table 8 (Qwen2.5-Coder-Instruct 7B -> 1.5B).
+- Generates Python solutions with fair greedy decoding (do_sample=False, left-padding,
+  high batch size for B200, resumable per task_id via samples.jsonl).
+- Evaluates Base Student, every folded Phase-1 Expert (expert0..K-1), Merged Avg,
+  Merged TIES, and Phase-2 Final in one unified comparison table vs WASD Table 8.
+- Logs detailed diagnostics for method analysis:
+  * Error taxonomy per benchmark (passed / assertion / syntax / name_type / runtime / timeout)
+  * Generation length & throughput stats
+  * Expert Oracle (Union pass@1) & Pairwise Expert Complementarity Matrix
+  * Stage-by-stage Gain Breakdown (Phase 1, TIES vs Avg merge, Phase 2 refinement)
+  * Bridge geometric diagnostics (if --bridge-diagnostics is supplied)
 
 Usage:
   python tools/eval_code_pass1.py \
-      --model-path <ckpt_dir> \
-      --label "OS-VDKL (Qwen2.5-Coder-1.5B)" \
-      --data-root /mnt/local/aiskylimit_new_nothing/os_vdkl_qwen_coder/data \
-      --out-dir <eval_output_dir>
+      --run "Base Student=<dir>" \
+      --run "Phase-1 Expert 0=<dir>" \
+      --run "Phase-1 Merged (Avg)=<dir>" \
+      --run "Phase-1 Merged (TIES)=<dir>" \
+      --run "Phase-2 Final=<dir>" \
+      --data-root /mnt/local/.../data \
+      --out-dir <eval_output_dir> \
+      --report-out <results/report> \
+      --batch-size 128 --workers 16
 """
 
 import argparse
@@ -51,7 +60,6 @@ def extract_python_code(text):
     match = FENCE_RE.search(text)
     if match:
         return match.group(1).strip("\n")
-    # Handle truncated response that opened a ```python fence without closing it
     open_match = re.search(r"```(?:python|py)?\s*\n(.*)", text, re.DOTALL | re.IGNORECASE)
     if open_match:
         return open_match.group(1).strip("\n")
@@ -61,10 +69,8 @@ def extract_python_code(text):
 def assemble_humaneval_program(prompt, completion, entry_point, test_code):
     code = extract_python_code(completion)
     if f"def {entry_point}" in code:
-        # Keep imports from prompt in case the model omitted typing imports
         solution = prompt.split(f"def {entry_point}")[0] + "\n" + code
     else:
-        # Body-only completion
         if code and not code[0].isspace():
             code = "\n".join("    " + line if line.strip() else line for line in code.splitlines())
         solution = prompt + code
@@ -81,6 +87,21 @@ def assemble_mbpp_program(completion, test_imports, test_setup_code, test_list):
     parts.append(code)
     parts.extend(list(test_list))
     return "\n".join(parts) + "\n"
+
+
+def classify_error(passed, err_text):
+    if passed:
+        return "passed"
+    low = (err_text or "").lower()
+    if "timeout" in low:
+        return "timeout"
+    if "syntaxerror" in low or "indentationerror" in low or "taberror" in low:
+        return "syntax_error"
+    if "assertionerror" in low:
+        return "assertion_error"
+    if any(k in low for k in ("nameerror", "typeerror", "attributeerror", "valueerror", "indexerror", "keyerror", "zerodivisionerror")):
+        return "name_type_value_error"
+    return "runtime_other"
 
 
 def _run_one_program(args):
@@ -112,7 +133,12 @@ def _run_one_program(args):
         except Exception as exc:
             passed = False
             err = str(exc)[:400]
-    return {"task_id": task_id, "passed": passed, "error": err}
+    return {
+        "task_id": task_id,
+        "passed": passed,
+        "error_type": classify_error(passed, err),
+        "error": err,
+    }
 
 
 def load_humaneval(data_root):
@@ -172,7 +198,7 @@ def format_chat_prompt(tokenizer, user_prompt):
     return user_prompt
 
 
-def generate_samples(model, tokenizer, items, samples_path, batch_size=16, max_new_tokens=512, device="cuda"):
+def generate_samples(model, tokenizer, items, samples_path, batch_size=128, max_new_tokens=512, device="cuda"):
     done = {}
     if os.path.isfile(samples_path):
         with open(samples_path, "r", encoding="utf-8") as f:
@@ -184,9 +210,10 @@ def generate_samples(model, tokenizer, items, samples_path, batch_size=16, max_n
                 done[rec["task_id"]] = rec["completion"]
 
     todo = [item for item in items if item["task_id"] not in done]
+    t0 = time.time()
     if not todo:
         print(f"[eval] all {len(items)} generations cached in {samples_path}", flush=True)
-        return done
+        return done, {"gen_seconds": 0.0, "generated_now": 0, "batch_size": batch_size}
 
     os.makedirs(os.path.dirname(samples_path), exist_ok=True)
     prev_padding_side = tokenizer.padding_side
@@ -194,10 +221,16 @@ def generate_samples(model, tokenizer, items, samples_path, batch_size=16, max_n
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token_id = tokenizer.eos_token_id
 
+    # Sort pending prompts by length descending to reduce padding waste inside large batches
+    todo_sorted = sorted(todo, key=lambda it: len(it["user_prompt"]), reverse=True)
+
     try:
         with open(samples_path, "a", encoding="utf-8") as out_f:
-            for start in tqdm(range(0, len(todo), batch_size), desc=f"Generating ({os.path.basename(os.path.dirname(samples_path))})"):
-                chunk = todo[start:start + batch_size]
+            for start in tqdm(
+                range(0, len(todo_sorted), batch_size),
+                desc=f"Generating ({os.path.basename(os.path.dirname(samples_path))}, bs={batch_size})",
+            ):
+                chunk = todo_sorted[start:start + batch_size]
                 prompts = [format_chat_prompt(tokenizer, item["user_prompt"]) for item in chunk]
                 enc = tokenizer(prompts, return_tensors="pt", padding=True, truncation=True, max_length=1536)
                 enc = {k: v.to(device) for k, v in enc.items()}
@@ -221,13 +254,28 @@ def generate_samples(model, tokenizer, items, samples_path, batch_size=16, max_n
                 out_f.flush()
     finally:
         tokenizer.padding_side = prev_padding_side
-    return done
+
+    gen_sec = max(1e-6, time.time() - t0)
+    return done, {
+        "gen_seconds": round(gen_sec, 2),
+        "generated_now": len(todo_sorted),
+        "throughput_samples_per_sec": round(len(todo_sorted) / gen_sec, 2),
+        "batch_size": batch_size,
+    }
 
 
-def evaluate_benchmark(name, items, completions, out_dir, timeout=5.0, workers=8):
+def evaluate_benchmark(name, items, completions, out_dir, gen_stats, timeout=5.0, workers=16):
     jobs = []
+    char_lens, line_lens = [], []
+    fenced_cnt, empty_cnt = 0, 0
     for item in items:
         comp = completions[item["task_id"]]
+        char_lens.append(len(comp))
+        line_lens.append(len(comp.splitlines()))
+        if FENCE_RE.search(comp):
+            fenced_cnt += 1
+        if not comp.strip():
+            empty_cnt += 1
         if name == "humaneval":
             prog = assemble_humaneval_program(item["prompt"], comp, item["entry_point"], item["test"])
         else:
@@ -248,19 +296,155 @@ def evaluate_benchmark(name, items, completions, out_dir, timeout=5.0, workers=8
     passed = sum(1 for r in results if r["passed"])
     total = len(results)
     pass1 = 100.0 * passed / max(1, total)
-    summary = {"benchmark": name, "passed": passed, "total": total, "pass@1": round(pass1, 2)}
+
+    taxonomy = {}
+    for r in results:
+        et = r["error_type"]
+        taxonomy[et] = taxonomy.get(et, 0) + 1
+
+    summary = {
+        "benchmark": name,
+        "passed": passed,
+        "total": total,
+        "pass@1": round(pass1, 2),
+        "error_taxonomy": taxonomy,
+        "avg_chars": round(sum(char_lens) / max(1, total), 1),
+        "avg_lines": round(sum(line_lens) / max(1, total), 1),
+        "has_code_fence_pct": round(100.0 * fenced_cnt / max(1, total), 1),
+        "empty_count": empty_cnt,
+        "gen_stats": gen_stats,
+        "results_path": os.path.abspath(results_path),
+    }
     with open(os.path.join(out_dir, "metrics.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
         f.write("\n")
-    print(f"[eval] {name:<16} pass@1 = {pass1:.2f}% ({passed}/{total})", flush=True)
+    print(
+        f"[eval] {name:<16} pass@1 = {pass1:.2f}% ({passed}/{total}) | "
+        f"errors={taxonomy} | avg_chars={summary['avg_chars']}",
+        flush=True,
+    )
     return summary
 
 
-def write_comparison_report(report_base, run_entries):
+def _classify_run(label):
+    low = label.lower()
+    if "base" in low:
+        return "base"
+    if "expert" in low:
+        return "expert"
+    if "merged" in low and "avg" in low:
+        return "merged_avg"
+    if "merged" in low and "ties" in low:
+        return "merged_ties"
+    if "phase-2" in low or "phase 2" in low or "final" in low or "os-vdkl" in low:
+        return "final"
+    return "other"
+
+
+def _load_passed_set(results_path):
+    solved = set()
+    total = 0
+    if results_path and os.path.isfile(results_path):
+        with open(results_path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                rec = json.loads(line)
+                total += 1
+                if rec.get("passed"):
+                    solved.add(rec["task_id"])
+    return solved, total
+
+
+def compute_method_analysis(run_entries):
+    """Compute stage-by-stage gain breakdown + Expert Oracle (union pass@1) + complementarity."""
+    by_role = {"base": None, "experts": [], "merged_avg": None, "merged_ties": None, "final": None}
+    for e in run_entries:
+        role = e.get("role") or _classify_run(e["label"])
+        if role == "expert":
+            by_role["experts"].append(e)
+        elif role in by_role and by_role[role] is None:
+            by_role[role] = e
+
+    def _avg(entry):
+        return 0.5 * (entry["humaneval"]["pass@1"] + entry["mbpp_full"]["pass@1"])
+
+    gains = {}
+    base = by_role["base"]
+    experts = by_role["experts"]
+    m_avg = by_role["merged_avg"]
+    m_ties = by_role["merged_ties"]
+    final = by_role["final"]
+
+    if experts:
+        exp_avgs = [_avg(e) for e in experts]
+        mean_exp = sum(exp_avgs) / len(exp_avgs)
+        best_exp = max(experts, key=_avg)
+        gains["experts_mean_avg_pass1"] = round(mean_exp, 2)
+        gains["experts_best_label"] = best_exp["label"]
+        gains["experts_best_avg_pass1"] = round(_avg(best_exp), 2)
+        gains["experts_spread_avg_pass1"] = round(max(exp_avgs) - min(exp_avgs), 2)
+        if base is not None:
+            gains["delta_phase1_mean_vs_base"] = round(mean_exp - _avg(base), 2)
+            gains["delta_phase1_best_vs_base"] = round(_avg(best_exp) - _avg(base), 2)
+        if m_ties is not None:
+            gains["delta_ties_vs_mean_expert"] = round(_avg(m_ties) - mean_exp, 2)
+            gains["delta_ties_vs_best_expert"] = round(_avg(m_ties) - _avg(best_exp), 2)
+    if m_ties is not None and m_avg is not None:
+        gains["delta_ties_vs_avg_merge"] = round(_avg(m_ties) - _avg(m_avg), 2)
+    if final is not None and m_ties is not None:
+        gains["delta_phase2_refine_vs_ties"] = round(_avg(final) - _avg(m_ties), 2)
+    if final is not None and base is not None:
+        gains["delta_total_final_vs_base"] = round(_avg(final) - _avg(base), 2)
+
+    # Expert Oracle (Union pass@1) & pairwise complementarity
+    oracle = {}
+    if len(experts) >= 2:
+        for bname in ("humaneval", "mbpp_full", "mbpp_sanitized"):
+            sets = []
+            total = 0
+            for e in experts:
+                rpath = e.get(bname, {}).get("results_path")
+                if not rpath and e.get("eval_dir"):
+                    rpath = os.path.join(e["eval_dir"], bname, "results.jsonl")
+                s, tot = _load_passed_set(rpath)
+                sets.append(s)
+                total = max(total, tot)
+            if total > 0:
+                union = set().union(*sets)
+                inter = set.intersection(*sets) if sets else set()
+                comp_matrix = [
+                    [len(sets[i] - sets[j]) for j in range(len(sets))]
+                    for i in range(len(sets))
+                ]
+                best_single = max(len(s) for s in sets)
+                oracle[bname] = {
+                    "union_passed": len(union),
+                    "total": total,
+                    "union_pass@1": round(100.0 * len(union) / total, 2),
+                    "intersection_passed": len(inter),
+                    "intersection_pass@1": round(100.0 * len(inter) / total, 2),
+                    "oracle_headroom_over_best_expert_pct": round(100.0 * (len(union) - best_single) / total, 2),
+                    "pairwise_exclusive_solved": comp_matrix,
+                }
+        if "humaneval" in oracle and "mbpp_full" in oracle:
+            oracle["avg_union_pass@1"] = round(
+                0.5 * (oracle["humaneval"]["union_pass@1"] + oracle["mbpp_full"]["union_pass@1"]), 2
+            )
+
+    return {"gain_breakdown": gains, "expert_oracle": oracle}
+
+
+def write_comparison_report(report_base, run_entries, bridge=None, analysis_out=None):
+    analysis = compute_method_analysis(run_entries)
+    gains = analysis["gain_breakdown"]
+    oracle = analysis["expert_oracle"]
+
     lines = [
         "# Code Generation pass@1 vs WASD Table 8 (Qwen2.5-Coder-7B-Instruct -> Qwen2.5-Coder-1.5B-Instruct)",
         "",
-        "Reference rows copied from WASD (arXiv:2610.07706, Table 8). MBPP (full 500) and MBPP (sanitized 257) are both reported.",
+        "Reference rows copied from WASD (arXiv:2610.07706, Table 8). Greedy decoding (`do_sample=False`), fair pass@1 evaluation. Both MBPP (full 500) and MBPP (sanitized 257) are reported.",
         "",
         "| Method | HumanEval | MBPP (full 500) | Avg (HE + MBPP-full) | MBPP (sanitized 257) |",
         "|---|---:|---:|---:|---:|",
@@ -275,12 +459,80 @@ def write_comparison_report(report_base, run_entries):
         lines.append(
             f"| **{entry['label']}** | **{he:.2f}** | **{mb_full:.2f}** | **{avg_full:.2f}** | {mb_san:.2f} |"
         )
+    if "humaneval" in oracle and "mbpp_full" in oracle:
+        he_u = oracle["humaneval"]["union_pass@1"]
+        mb_u = oracle["mbpp_full"]["union_pass@1"]
+        san_u = oracle.get("mbpp_sanitized", {}).get("union_pass@1", 0.0)
+        lines.append(
+            f"| *Phase-1 Experts Oracle (Union)* | *{he_u:.2f}* | *{mb_u:.2f}* | *{oracle['avg_union_pass@1']:.2f}* | *{san_u:.2f}* |"
+        )
+
+    if gains:
+        lines += ["", "## OS-VDKL Stage-by-Stage Gain Breakdown (Avg HE + MBPP-full)", ""]
+        lines.append("| Metric | Value |")
+        lines.append("|---|---:|")
+        for k, v in gains.items():
+            val_str = f"{v:+.2f}" if isinstance(v, float) and k.startswith("delta_") else (f"{v:.2f}" if isinstance(v, float) else str(v))
+            lines.append(f"| `{k}` | {val_str} |")
+
+    if oracle:
+        lines += ["", "## Expert Complementarity & Specialization (Oracle Analysis)", ""]
+        for bname in ("humaneval", "mbpp_full", "mbpp_sanitized"):
+            if bname not in oracle:
+                continue
+            o = oracle[bname]
+            lines.append(
+                f"- **{bname}**: union=`{o['union_pass@1']:.2f}%` ({o['union_passed']}/{o['total']}), "
+                f"intersection=`{o['intersection_pass@1']:.2f}%` ({o['intersection_passed']}/{o['total']}), "
+                f"oracle headroom over best single expert=`+{o['oracle_headroom_over_best_expert_pct']:.2f}%`, "
+                f"exclusive matrix=`{o['pairwise_exclusive_solved']}`"
+            )
+
+    lines += ["", "## Error Taxonomy & Generation Stats (HumanEval / MBPP-full)", ""]
+    lines.append("| Method | HE Errors | MBPP-full Errors | Avg Chars (HE / MBPP) |")
+    lines.append("|---|---|---|---|")
+    for entry in run_entries:
+        he_e = entry["humaneval"].get("error_taxonomy", {})
+        mb_e = entry["mbpp_full"].get("error_taxonomy", {})
+        he_c = entry["humaneval"].get("avg_chars", "-")
+        mb_c = entry["mbpp_full"].get("avg_chars", "-")
+        lines.append(f"| {entry['label']} | `{he_e}` | `{mb_e}` | {he_c} / {mb_c} |")
+
+    if bridge is not None:
+        ts = bridge.get("ties_stats", {})
+        lines += [
+            "",
+            "## Phase-1 Bridge & TIES Merge Diagnostics",
+            "",
+            f"- Mean pairwise expert cosine (global): `{bridge.get('mean_pairwise_cosine_global')}`",
+            f"- Expert relative Frobenius norms `||dW_k||/||W_0||`: `{bridge.get('expert_rel_norms')}`",
+            f"- Merged relative norms: `avg={bridge.get('merged_avg_rel_norm')}`, `ties={bridge.get('merged_ties_rel_norm')}` (ratio `ties/avg = {bridge.get('ties_to_avg_norm_ratio')}`)",
+            f"- TIES sign conflict: `{100.0 * ts.get('sign_conflict_fraction_before_trim', 0.0):.1f}%` before trim, `{100.0 * ts.get('sign_conflict_fraction_after_trim_on_active', 0.0):.1f}%` on active entries after trim",
+            f"- Cosine(TIES, experts): `{bridge.get('cos_ties_vs_experts')}` | Cosine(TIES, avg): `{bridge.get('cos_ties_vs_avg')}`",
+        ]
+
     text = "\n".join(lines) + "\n"
     with open(report_base + ".md", "w", encoding="utf-8") as f:
         f.write(text)
+
+    payload = {
+        "reference": "WASD Table 8",
+        "paper": WASD_TABLE8,
+        "runs": run_entries,
+        "gain_breakdown": gains,
+        "expert_oracle": oracle,
+        "bridge_diagnostics": bridge,
+    }
     with open(report_base + ".json", "w", encoding="utf-8") as f:
-        json.dump({"reference": "WASD Table 8", "paper": WASD_TABLE8, "runs": run_entries}, f, indent=2)
+        json.dump(payload, f, indent=2)
         f.write("\n")
+
+    if analysis_out:
+        os.makedirs(os.path.dirname(os.path.abspath(analysis_out)), exist_ok=True)
+        with open(analysis_out, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+            f.write("\n")
+
     print("\n" + text, flush=True)
 
 
@@ -288,14 +540,18 @@ def eval_one_model(model_path, label, data_root, out_dir, batch_size, max_new_to
     metrics_file = os.path.join(out_dir, "all_metrics.json")
     if os.path.isfile(metrics_file):
         cached = json.load(open(metrics_file, encoding="utf-8"))
-        if cached.get("label") == label:
+        if (
+            cached.get("label") == label
+            and "error_taxonomy" in cached.get("humaneval", {})
+            and cached.get("model_path") == os.path.abspath(model_path)
+        ):
             print(f"[eval] cached all benchmarks for {label}: {metrics_file}", flush=True)
             return cached
 
     t0 = time.time()
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.bfloat16 if device == "cuda" and torch.cuda.is_bf16_supported() else torch.float32
-    print(f"[eval] loading {label} from {model_path} ({dtype} on {device})", flush=True)
+    print(f"[eval] loading {label} from {model_path} ({dtype} on {device}, bs={batch_size})", flush=True)
     tokenizer = AutoTokenizer.from_pretrained(model_path)
     model = AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=dtype, low_cpu_mem_usage=False).to(device)
     model.eval()
@@ -308,16 +564,24 @@ def eval_one_model(model_path, label, data_root, out_dir, batch_size, max_new_to
     if max_samples and max_samples > 0:
         benchmarks = {k: v[:max_samples] for k, v in benchmarks.items()}
 
-    entry = {"label": label, "model_path": os.path.abspath(model_path)}
+    entry = {
+        "label": label,
+        "role": _classify_run(label),
+        "model_path": os.path.abspath(model_path),
+        "eval_dir": os.path.abspath(out_dir),
+    }
     for bname, items in benchmarks.items():
         bdir = os.path.join(out_dir, bname)
         os.makedirs(bdir, exist_ok=True)
-        comps = generate_samples(
+        comps, gen_stats = generate_samples(
             model, tokenizer, items, os.path.join(bdir, "samples.jsonl"),
             batch_size=batch_size, max_new_tokens=max_new_tokens, device=device,
         )
-        entry[bname] = evaluate_benchmark(bname, items, comps, bdir, timeout=timeout, workers=workers)
+        entry[bname] = evaluate_benchmark(bname, items, comps, bdir, gen_stats, timeout=timeout, workers=workers)
 
+    entry["avg_he_mbpp_full"] = round(
+        0.5 * (entry["humaneval"]["pass@1"] + entry["mbpp_full"]["pass@1"]), 2
+    )
     entry["wall_seconds"] = round(time.time() - t0, 1)
     with open(metrics_file, "w", encoding="utf-8") as f:
         json.dump(entry, f, indent=2)
@@ -335,15 +599,22 @@ def main():
     parser.add_argument("--data-root", required=True)
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--report-out", required=True, help="output path without extension (.md/.json)")
-    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--bridge-diagnostics", default=None, help="optional path to cache/bridge_diagnostics.json")
+    parser.add_argument("--analysis-out", default=None, help="optional path to write analysis_metrics.json")
+    parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--max-new-tokens", type=int, default=512)
     parser.add_argument("--timeout", type=float, default=5.0)
-    parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--workers", type=int, default=16)
     parser.add_argument("--max-samples", type=int, default=0, help="0 = full benchmarks; >0 for smoke test")
     args = parser.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
     os.makedirs(os.path.dirname(os.path.abspath(args.report_out)), exist_ok=True)
+
+    bridge = None
+    if args.bridge_diagnostics and os.path.isfile(args.bridge_diagnostics):
+        with open(args.bridge_diagnostics, encoding="utf-8") as bf:
+            bridge = json.load(bf)
 
     entries = []
     for idx, spec in enumerate(args.run):
@@ -362,7 +633,7 @@ def main():
         )
         entries.append(entry)
 
-    write_comparison_report(args.report_out, entries)
+    write_comparison_report(args.report_out, entries, bridge=bridge, analysis_out=args.analysis_out)
 
 
 if __name__ == "__main__":
