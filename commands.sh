@@ -1,4 +1,4 @@
-#2 -0-20 +a
+#1 +120
 #log
 #v2
 
@@ -8,7 +8,6 @@
 #2 -f-/mnt/local/aiskylimit_new_nothing/adfp/experiments/final/ +a
 
 # sleep 2
-kill -9 108484 108481 108486
 # kill -9 $(nvidia-smi -i 0,1,2,3 --query-compute-apps=pid --format=csv,noheader)
 nvidia-smi
 
@@ -38,10 +37,10 @@ export NCCL_DEBUG=WARN
 # bash clean_old_logs.sh
 # bash ./project_commands.sh
 
-# cd ./adfp
+cd ./adfp
 # python collect_eval_results.py
 # python collect_traces.py
-# bash ./project_commands.sh
+bash ./project_commands.sh
 
 # cd ./OS_VDKL
 # bash ./project_commands.sh
