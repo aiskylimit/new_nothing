@@ -112,6 +112,9 @@ LORA_ALPHA="${LORA_ALPHA:-128}"
 LORA_DROPOUT="${LORA_DROPOUT:-0.05}"
 MAX_SEQ_LEN="${MAX_SEQ_LEN:-4096}"
 PLOT_LABELS="${PLOT_LABELS:-0}"
+VLLM_MAX_MODEL_LEN="${VLLM_MAX_MODEL_LEN:-4096}"
+VLLM_CHUNK_SIZE="${VLLM_CHUNK_SIZE:-256}"
+VLLM_ENFORCE_EAGER="${VLLM_ENFORCE_EAGER:-1}"
 
 OASST1_LANG="${OASST1_LANG:-en}"
 OASST1_MIN_REVIEW="${OASST1_MIN_REVIEW:-1}"
@@ -190,6 +193,16 @@ if [[ "${PLOT_LABELS}" == "1" ]]; then
     plot_label_flag=(--show-labels)
 fi
 
+vllm_flags=(
+    --vllm-max-model-len "$VLLM_MAX_MODEL_LEN"
+    --vllm-chunk-size "$VLLM_CHUNK_SIZE"
+)
+if [[ "${VLLM_ENFORCE_EAGER}" == "1" ]]; then
+    vllm_flags+=(--vllm-enforce-eager)
+else
+    vllm_flags+=(--no-vllm-enforce-eager)
+fi
+
 # ----------------------------------------------------------------------------
 # Dataset preparation (OASST1)
 # ----------------------------------------------------------------------------
@@ -259,6 +272,7 @@ stage1_train_args=(
     --temperature "$TEMPERATURE"
     --top-p "$TOP_P"
     --repetition-penalty "$REPETITION_PENALTY"
+    "${vllm_flags[@]}"
 )
 if [[ "$METHOD" == "radioactive" ]]; then
     stage1_train_args+=(--delta "$DELTA")
@@ -294,6 +308,7 @@ stage1_alt_args=(
     --temperature "$TEMPERATURE"
     --top-p "$TOP_P"
     --repetition-penalty "$REPETITION_PENALTY"
+    "${vllm_flags[@]}"
 )
 if [[ "$METHOD" == "radioactive" ]]; then
     stage1_alt_args+=(--delta "$DELTA")
@@ -320,7 +335,8 @@ if [[ "$DATASET" == "gsm8k" || "$DATASET" == "oasst1" ]]; then
         --max-answer-tokens "$MAX_ANSWER_TOKENS" \
         --seed "$TRAIN_SEED" \
         --output "$TRAIN_TEACHER_EVAL" \
-        --dataset "$DATASET"
+        --dataset "$DATASET" \
+        "${vllm_flags[@]}"
 else
     echo -e "${YELLOW}⏭️  Skipping Stage 2 (train): dataset ${DATASET} not supported for answer-forced eval.${RESET}"
 fi
@@ -339,7 +355,8 @@ if [[ "$DATASET" == "gsm8k" || "$DATASET" == "oasst1" ]]; then
         --max-answer-tokens "$MAX_ANSWER_TOKENS" \
         --seed "$ALT_SEED" \
         --output "$ALT_TEACHER_EVAL" \
-        --dataset "$DATASET"
+        --dataset "$DATASET" \
+        "${vllm_flags[@]}"
 else
     echo -e "${YELLOW}⏭️  Skipping Stage 2 (alt): dataset ${DATASET} not supported for answer-forced eval.${RESET}"
 fi

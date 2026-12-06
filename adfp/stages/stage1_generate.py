@@ -203,6 +203,8 @@ def _generate_with_vllm(
     vllm_tp_size: int,
     vllm_gpu_memory_utilization: float,
     vllm_max_model_len: int | None,
+    vllm_enforce_eager: bool = True,
+    vllm_chunk_size: int = 256,
 ) -> List[dict]:
     """Run generation for control / radioactive using vLLM."""
     from vllm import LLM, SamplingParams
@@ -242,10 +244,11 @@ def _generate_with_vllm(
         dtype=cfg.teacher.dtype,
         tensor_parallel_size=tp_size,
         gpu_memory_utilization=vllm_gpu_memory_utilization,
+        enforce_eager=vllm_enforce_eager,
         seed=cfg.seed,
         trust_remote_code=False,
     )
-    if vllm_max_model_len is not None:
+    if vllm_max_model_len is not None and vllm_max_model_len > 0:
         llm_kwargs["max_model_len"] = vllm_max_model_len
 
     if cfg.method == "radioactive":
@@ -308,11 +311,18 @@ def _generate_with_vllm(
             ]
 
     sampling_params = SamplingParams(**sp_kwargs)
-    outputs = llm.generate(
-        vllm_inputs,
-        sampling_params,
-        use_tqdm=accelerator.is_local_main_process,
-    )
+    chunk_size = max(1, vllm_chunk_size)
+    total_chunks = (len(vllm_inputs) + chunk_size - 1) // chunk_size
+    iterator = _batched(vllm_inputs, chunk_size)
+    if accelerator.is_local_main_process:
+        iterator = tqdm(
+            iterator,
+            total=total_chunks,
+            desc=f"Stage 1 (vLLM / {cfg.method}): teacher generation",
+        )
+    outputs = []
+    for chunk in iterator:
+        outputs.extend(llm.generate(chunk, sampling_params, use_tqdm=False))
 
     rows: List[dict] = []
     for (global_idx, example, _, trace_payload), req_out in zip(local_examples, outputs):
@@ -477,7 +487,9 @@ def run_stage1(
     backend: str = "auto",
     vllm_tp_size: int = 1,
     vllm_gpu_memory_utilization: float = 0.90,
-    vllm_max_model_len: int | None = None,
+    vllm_max_model_len: int | None = 4096,
+    vllm_enforce_eager: bool = True,
+    vllm_chunk_size: int = 256,
 ) -> Path:
     """Run Stage 1 to generate teacher traces with optional watermarking."""
     if torch.cuda.is_available():
@@ -534,6 +546,8 @@ def run_stage1(
             vllm_tp_size=vllm_tp_size,
             vllm_gpu_memory_utilization=vllm_gpu_memory_utilization,
             vllm_max_model_len=vllm_max_model_len,
+            vllm_enforce_eager=vllm_enforce_eager,
+            vllm_chunk_size=vllm_chunk_size,
         )
     else:
         rows = _generate_with_hf(
@@ -650,8 +664,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--vllm-max-model-len",
         type=int,
-        default=None,
+        default=4096,
         help="Optional max sequence length cap for vLLM to save KV cache memory.",
+    )
+    parser.add_argument(
+        "--vllm-chunk-size",
+        type=int,
+        default=256,
+        help="Number of prompts passed per vLLM llm.generate() call.",
+    )
+    parser.add_argument(
+        "--vllm-enforce-eager",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Disable CUDA graph capture in vLLM to prevent EngineCore stalls.",
     )
     return parser
 
@@ -695,6 +721,8 @@ def main(argv: list[str] | None = None) -> None:
         vllm_tp_size=args.vllm_tp_size,
         vllm_gpu_memory_utilization=args.vllm_gpu_memory_utilization,
         vllm_max_model_len=args.vllm_max_model_len,
+        vllm_enforce_eager=args.vllm_enforce_eager,
+        vllm_chunk_size=args.vllm_chunk_size,
     )
 
 
