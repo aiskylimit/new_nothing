@@ -25,7 +25,7 @@ from transformers import (
     GenerationConfig)
 
 from transformers import get_constant_schedule_with_warmup, get_polynomial_decay_schedule_with_warmup
-from torch.optim.lr_scheduler import CosineAnnealingLR
+from torch.optim.lr_scheduler import CosineAnnealingLR, LambdaLR
 
 from arguments import get_args
 
@@ -250,18 +250,44 @@ def get_optimizer(args, model):
     return optimizer
 
 
+def _resolve_warmup_steps(args):
+    if getattr(args, "warmup_iters", 0) and int(args.warmup_iters) > 0:
+        return int(args.warmup_iters)
+    ratio = float(getattr(args, "warmup_ratio", 0.0) or 0.0)
+    if ratio > 0.0 and args.total_iters:
+        return max(1, int(round(ratio * int(args.total_iters))))
+    return 0
+
+
 def get_learning_rate_scheduler(args, optimizer):
     if args.total_iters is None:
         args.total_iters = args.train_iters_per_epoch * args.epochs
+    warmup_steps = _resolve_warmup_steps(args)
+    total_steps = max(1, int(args.total_iters))
     if args.lr_decay_style == "constant":
-        lr_scheduler = get_constant_schedule_with_warmup(optimizer, num_warmup_steps=args.warmup_iters)
+        lr_scheduler = get_constant_schedule_with_warmup(optimizer, num_warmup_steps=warmup_steps)
     elif args.lr_decay_style == "cosine":
-        lr_scheduler = CosineAnnealingLR(optimizer, T_max=args.total_iters, eta_min=args.lr_min)
+        if warmup_steps <= 0:
+            lr_scheduler = CosineAnnealingLR(optimizer, T_max=total_steps, eta_min=args.lr_min)
+        else:
+            min_ratio = float(args.lr_min) / float(args.lr) if args.lr and args.lr > 0 else 0.0
+            min_ratio = min(1.0, max(0.0, min_ratio))
+
+            def _lr_lambda(current_step):
+                if current_step < warmup_steps:
+                    return float(current_step + 1) / float(max(1, warmup_steps))
+                progress = float(current_step - warmup_steps) / float(max(1, total_steps - warmup_steps))
+                progress = min(1.0, max(0.0, progress))
+                cosine = 0.5 * (1.0 + math.cos(math.pi * progress))
+                return min_ratio + (1.0 - min_ratio) * cosine
+
+            lr_scheduler = LambdaLR(optimizer, lr_lambda=_lr_lambda)
     elif args.lr_decay_style == "noam":
-        lr_scheduler = get_polynomial_decay_schedule_with_warmup(optimizer, num_warmup_steps=args.warmup_iters, num_training_steps=args.total_iters, power=0.5)
+        lr_scheduler = get_polynomial_decay_schedule_with_warmup(optimizer, num_warmup_steps=warmup_steps, num_training_steps=total_steps, power=0.5)
     else:
         raise ValueError(f"lr_scheduler of type {args.lr_decay_style} is not supported yet.")
 
+    print_rank(f"LR scheduler = {args.lr_decay_style} | warmup_steps = {warmup_steps}/{total_steps} | lr = {args.lr} | lr_min = {args.lr_min}")
     return lr_scheduler
 
 
@@ -571,6 +597,9 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
     total_res = []
     os_metric_sums = {}
     os_metric_steps = 0
+    sgo_used_micro = 0
+    sgo_total_micro = 0
+    total_lm_loss = 0.0
     metric_suffix = ""
     step_time_sum = 0.0
     step_time_count = 0
@@ -636,6 +665,7 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
                         samp_threshold = adaptive_threshold * (1 - global_step / args.total_iters)
 
                 # data generation
+                used_sgo_this_step = False
                 if args.student_gen:
                     r = float(np.random.uniform(0, 1))
                     if dist.is_initialized() and dist.get_world_size() > 1:
@@ -649,6 +679,7 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
                         replay_buffer.move_to_memory(model_batch, no_model_batch)
                         model_batch, no_model_batch = replay_buffer.sample()
                         model_batch, no_model_batch = replay_buffer.move_to_device(model_batch, no_model_batch, device)
+                        used_sgo_this_step = True
 
                     elif "adaptive" in args.type and (r < samp_threshold or (r < adaptive_threshold and len(replay_buffer) < args.capacity)):
 
@@ -659,17 +690,23 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
                             model_batch.pop('position_ids')
 
                         replay_buffer.move_to_memory(model_batch, no_model_batch)
+                        used_sgo_this_step = True
 
                     elif "adaptive" in args.type and r < adaptive_threshold:
                         model_batch, no_model_batch = replay_buffer.sample()
                         model_batch, no_model_batch = replay_buffer.move_to_device(model_batch, no_model_batch, device)
+                        used_sgo_this_step = True
 
                     model.train()
+                sgo_total_micro += 1
+                if used_sgo_this_step:
+                    sgo_used_micro += 1
 
+            lm_loss = None
             if getattr(args, "os_block", False):
                 if teacher_model is None:
                     raise ValueError("--os-block training needs --teacher-model-path")
-                # K-fold expert forward + detached-base local pass; no plain forward needed.
+                # K-fold expert forward + (detached-base or reused frozen-base) local pass.
                 distil_loss = os_block_train_loss(args, model, teacher_model, model_batch, no_model_batch)
                 if args.kd_ratio is not None and args.kd_ratio < 1:
                     lm_loss = os_block_mixture_nll(model, model_batch, no_model_batch["label"])
@@ -717,6 +754,11 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
                 global_distil_loss = distil_loss.item() / dp_world_size
                 total_distil_loss += global_distil_loss
 
+            if lm_loss is not None:
+                lm_val = lm_loss.detach().clone()
+                dist.all_reduce(lm_val, dist.ReduceOp.SUM, group=dp_group)
+                total_lm_loss += lm_val.item() / dp_world_size
+
             torch.cuda.synchronize()
             elapsed_time = time.time() - st_time
 
@@ -762,6 +804,7 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
                     print_rank(get_log(global_loss, global_distil_loss, 0))
 
             if global_step % args.log_interval == 0 and step % args.gradient_accumulation_steps == 0:
+                averaged = {}
                 if os_metric_steps > 0:
                     averaged = {key: value / os_metric_steps for key, value in os_metric_sums.items()}
                     metric_suffix = " | " + " ".join(f"{key}: {value:.4f}" for key, value in averaged.items())
@@ -772,15 +815,47 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
                         f"full {estimate['full_epochs']}ep {estimate['full_eta']}"
                     )
                     write_time_estimate(args, estimate)
-                log_str = get_log(total_loss / (args.log_interval * args.gradient_accumulation_steps), total_distil_loss / (args.log_interval * args.gradient_accumulation_steps), total_time / (args.log_interval))
+                denom_micro = args.log_interval * args.gradient_accumulation_steps
+                avg_loss_win = total_loss / denom_micro
+                avg_ds_win = total_distil_loss / denom_micro
+                avg_lm_win = total_lm_loss / denom_micro
+                avg_time_win = total_time / args.log_interval
+                log_str = get_log(avg_loss_win, avg_ds_win, avg_time_win)
                 print_rank("*" * 100)
                 print_rank(log_str)
                 print_rank(args.save)
                 print_rank("*" * 100)
                 save_rank(log_str, os.path.join(args.save, "log.txt"))
-                total_loss, total_distil_loss, total_time = 0.0, 0.0, 0.0
+                if args.save and dp_rank == 0:
+                    grad_norm = None
+                    if hasattr(model, "get_global_grad_norm"):
+                        try:
+                            gn = model.get_global_grad_norm()
+                            if gn is not None:
+                                grad_norm = float(gn.item() if hasattr(gn, "item") else gn)
+                        except Exception:
+                            grad_norm = None
+                    record = {
+                        "epoch": int(epoch),
+                        "global_step": int(global_step),
+                        "total_iters": int(args.total_iters),
+                        "lr": float(lr_scheduler.get_last_lr()[0]),
+                        "loss": float(avg_loss_win),
+                        "ds_loss": float(avg_ds_win),
+                        "lm_loss": float(avg_lm_win),
+                        "grad_norm": grad_norm,
+                        "sgo_frac": float(sgo_used_micro / max(1, sgo_total_micro)),
+                        "adaptive_threshold": float(adaptive_threshold) if adaptive_threshold is not None else None,
+                        "step_time_sec": float(avg_time_win),
+                    }
+                    record.update(averaged)
+                    with open(os.path.join(args.save, "train_metrics.jsonl"), "a", encoding="utf-8") as mf:
+                        mf.write(json.dumps(record) + "\n")
+                total_loss, total_distil_loss, total_lm_loss, total_time = 0.0, 0.0, 0.0, 0.0
                 os_metric_sums = {}
                 os_metric_steps = 0
+                sgo_used_micro = 0
+                sgo_total_micro = 0
                 metric_suffix = ""
 
             # Checkpointing
@@ -1010,6 +1085,17 @@ def evaluate(args, tokenizer, model, dataset: LMTrainDataset, split, epoch, devi
             log_str = f"{split} | avg_loss: {avg_loss} | {res}"
         print_rank(log_str)
         save_rank(log_str, os.path.join(args.save, "log.txt"))
+        if args.save:
+            val_rec = {
+                "split": split,
+                "epoch": int(epoch),
+                "step_tag": int(step_tag) if step_tag is not None else None,
+                "avg_loss": float(avg_loss),
+                "adaptive_threshold": float(adaptive_threshold) if adaptive_threshold is not None else None,
+                "metrics": res,
+            }
+            with open(os.path.join(args.save, "val_metrics.jsonl"), "a", encoding="utf-8") as vf:
+                vf.write(json.dumps(val_rec) + "\n")
 
     eval_seconds = time.time() - eval_t0
     history = getattr(args, "eval_time_history", None)

@@ -30,7 +30,15 @@ import torch.nn.functional as F
 from torch.func import functional_call
 from torch.utils.checkpoint import checkpoint
 
-from os_vdkl.block_lora import ortho_penalty, repeat_batch, route, stacked_ids, unwrap_model
+from os_vdkl.block_lora import (
+    is_base_frozen,
+    lora_delta_rms,
+    ortho_penalty,
+    repeat_batch,
+    route,
+    stacked_ids,
+    unwrap_model,
+)
 
 _METRICS = {}
 
@@ -64,12 +72,13 @@ def log_domain_sinkhorn(cost, log_target, eps, iters):
     return torch.softmax(phi, dim=2)
 
 
-def block_token_losses(h_exp, h_loc, teacher_logits, head, temp, teacher_temp, top_m, sink_eps, sink_iters, eta_sem):
-    """Sums over one chunk of active tokens.
+def _block_token_losses_with_stats(h_exp, h_loc, teacher_logits, head, temp, teacher_temp, top_m, sink_eps, sink_iters, eta_sem):
+    """Sums over one chunk of active tokens plus no-grad diagnostics.
 
-    ``h_exp``: ``[n, K, d]`` final hidden states per expert (full graph).
-    ``h_loc``: ``[n, K, d]`` the same states from the detached-base pass (graph
-    only into LoRA), or ``None`` to skip ``L_local``.
+    ``h_exp``: ``[n, K, d]`` final hidden states per expert.
+    ``h_loc``: ``[n, K, d]`` hidden states whose graph updates only LoRA
+    (either detached-base pass or reused ``h_exp`` when base is frozen), or
+    ``None`` to skip ``L_local``.
     """
     head = head.float()
     teacher = teacher_logits.detach().float()
@@ -82,20 +91,29 @@ def block_token_losses(h_exp, h_loc, teacher_logits, head, temp, teacher_temp, t
     tau = temp if temp > 0 else 1.0
     t_tau = teacher_temp if teacher_temp > 0 else 1.0
 
-    teacher_probs = torch.softmax(teacher / t_tau, dim=-1)
+    teacher_log_probs = torch.log_softmax(teacher / t_tau, dim=-1)
+    teacher_probs = teacher_log_probs.exp()
     logits = torch.einsum("nkd,vd->nkv", h_exp.float(), head)
     log_expert = torch.log_softmax(logits / tau, dim=-1)
     log_mixture = torch.logsumexp(log_expert, dim=1) - math.log(num_experts)
     global_sum = -(teacher_probs * log_mixture).sum()
 
     with torch.no_grad():
-        ent_expert = -(log_expert.exp() * log_expert).sum(dim=-1)
-        ent_mixture = -(log_mixture.exp() * log_mixture).sum(dim=-1)
+        ent_expert = -(log_expert.exp() * log_expert).sum(dim=-1)  # [n, K]
+        ent_mixture = -(log_mixture.exp() * log_mixture).sum(dim=-1)  # [n]
+        ent_teacher = -(teacher_probs * teacher_log_probs).sum(dim=-1)  # [n]
         gain_sum = (ent_mixture - ent_expert.mean(dim=-1)).sum()
+        student_ent_sum = ent_expert.mean(dim=-1).sum()
+        teacher_ent_sum = ent_teacher.sum()
+        logit_std_s_sum = logits.std(dim=-1).mean(dim=-1).sum()
+        logit_std_t_sum = teacher.std(dim=-1).sum()
 
     if h_loc is None:
         zero = global_sum.new_zeros(())
-        return global_sum, zero, gain_sum, zero
+        return (
+            global_sum, zero, gain_sum, zero,
+            student_ent_sum, teacher_ent_sum, logit_std_s_sum, logit_std_t_sum,
+        )
 
     support = max(1, min(int(top_m), vocab))
     top_vals, top_idx = torch.topk(teacher_probs, k=support, dim=-1)
@@ -126,7 +144,17 @@ def block_token_losses(h_exp, h_loc, teacher_logits, head, temp, teacher_temp, t
             tv_sum = acc / pairs
 
     local_sum = (local_probs * (log_local - torch.log(local_target.clamp_min(1e-12)))).sum()
-    return global_sum, local_sum, gain_sum, tv_sum
+    return (
+        global_sum, local_sum, gain_sum, tv_sum,
+        student_ent_sum, teacher_ent_sum, logit_std_s_sum, logit_std_t_sum,
+    )
+
+
+def block_token_losses(h_exp, h_loc, teacher_logits, head, temp, teacher_temp, top_m, sink_eps, sink_iters, eta_sem):
+    """Backward-compatible 4-tuple wrapper returning (global_sum, local_sum, gain_sum, tv_sum)."""
+    return _block_token_losses_with_stats(
+        h_exp, h_loc, teacher_logits, head, temp, teacher_temp, top_m, sink_eps, sink_iters, eta_sem
+    )[:4]
 
 
 def _backbone(core):
@@ -174,8 +202,15 @@ def os_block_train_loss(args, model, teacher_model, model_batch, no_model_batch)
         teacher_logits = teacher_model(**model_batch, use_cache=False).logits
 
     lambda_local = float(args.os_lambda_local)
+    base_frozen = is_base_frozen(core)
     hidden = _expert_hidden(core, model_batch, num_experts)
-    hidden_loc = _expert_hidden(core, model_batch, num_experts, detach_base=True) if lambda_local > 0 else None
+    if lambda_local <= 0:
+        hidden_loc = None
+    elif base_frozen:
+        # Backbone parameters are frozen, so ``hidden`` already only carries gradients into LoRA experts.
+        hidden_loc = hidden
+    else:
+        hidden_loc = _expert_hidden(core, model_batch, num_experts, detach_base=True)
 
     labels = no_model_batch["label"]
     length = min(hidden.size(2), teacher_logits.size(1), labels.size(1))
@@ -187,7 +222,7 @@ def os_block_train_loss(args, model, teacher_model, model_batch, no_model_batch)
     num_tokens = h_exp.size(0)
 
     zero = h_exp.float().sum() * 0.0
-    sums = [zero, zero, zero, zero]
+    sums = [zero] * 8
     if num_tokens > 0:
         chunk = max(1, int(getattr(args, "os_chunk_tokens", 32)))
         use_ckpt = torch.is_grad_enabled()
@@ -195,7 +230,7 @@ def os_block_train_loss(args, model, teacher_model, model_batch, no_model_batch)
         t_temp = float(getattr(args, "os_teacher_temp", 1.0))
 
         def _run(he, hl, te, w):
-            return block_token_losses(
+            return _block_token_losses_with_stats(
                 he, hl, te, w, temp, t_temp, args.os_top_m,
                 args.os_sinkhorn_eps, args.os_sinkhorn_iters, args.os_eta_sem,
             )
@@ -222,6 +257,11 @@ def os_block_train_loss(args, model, teacher_model, model_batch, no_model_batch)
         "r_ortho": r_ortho,
         "entropy_gain": sums[2] / denom,
         "mean_tv": sums[3] / denom,
+        "student_entropy": sums[4] / denom,
+        "teacher_entropy": sums[5] / denom,
+        "logit_std_student": sums[6] / denom,
+        "logit_std_teacher": sums[7] / denom,
+        "lora_delta_rms": lora_delta_rms(core).to(device=l_global.device),
     })
     return loss
 
@@ -283,15 +323,35 @@ def fkl_rkl_expert_loss(args, logits, teacher_logits, expert_logits, no_model_ba
     e_tau = float(getattr(args, "expert_temp", 1.0)) or 1.0
     log_q = torch.log_softmax(student / tau, dim=-1)
     q = log_q.exp()
-    p_t = torch.softmax(teacher, dim=-1)
+    log_p_t = torch.log_softmax(teacher, dim=-1)
+    p_t = log_p_t.exp()
     log_p_e = torch.log_softmax(expert / e_tau, dim=-1)
 
     inf_s = torch.isinf(student)
-    fkl = -torch.masked_fill(p_t * log_q, inf_s | torch.isinf(teacher), 0.0).sum() / num_tokens
+    inf_t = torch.isinf(teacher)
+    fkl = -torch.masked_fill(p_t * log_q, inf_s | inf_t, 0.0).sum() / num_tokens
     rkl_terms = torch.masked_fill(q * (log_q - log_p_e), inf_s | torch.isinf(expert), 0.0)
     rkl = rkl_terms.sum() / num_tokens
 
+    with torch.no_grad():
+        rkl_teacher = torch.masked_fill(q * (log_q - log_p_t), inf_s | inf_t, 0.0).sum() / num_tokens
+        ent_student = -torch.masked_fill(q * log_q, inf_s, 0.0).sum() / num_tokens
+        ent_teacher = -torch.masked_fill(p_t * log_p_t, inf_t, 0.0).sum() / num_tokens
+        std_s = student.std(dim=-1).mean() if student.size(0) > 0 else fkl.new_zeros(())
+        std_t = teacher.std(dim=-1).mean() if teacher.size(0) > 0 else fkl.new_zeros(())
+        std_e = expert.std(dim=-1).mean() if expert.size(0) > 0 else fkl.new_zeros(())
+
     beta = expert_rkl_beta(args, global_step)
     loss = fkl + beta * rkl
-    _store({"fkl_teacher": fkl, "rkl_expert": rkl, "beta": torch.tensor(beta, device=fkl.device)})
+    _store({
+        "fkl_teacher": fkl,
+        "rkl_expert": rkl,
+        "rkl_teacher": rkl_teacher,
+        "beta": torch.tensor(beta, device=fkl.device),
+        "student_entropy": ent_student,
+        "teacher_entropy": ent_teacher,
+        "logit_std_student": std_s,
+        "logit_std_teacher": std_t,
+        "logit_std_expert": std_e,
+    })
     return loss

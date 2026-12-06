@@ -1,45 +1,57 @@
 #!/usr/bin/env bash
-# Usage (from the repository root):
-#   bash ./scripts/gpt2/eval/run_eval.sh <checkpoint> [MASTER_PORT]
+# Fair 5-benchmark x 5-seed GPT-2 evaluator (MiniLLM / AMiD / WASD protocol).
 #
-# <checkpoint> is either a checkpoint directory <TRAIN_ROOT>/<run>/<step>
-# or a training run directory                   <TRAIN_ROOT>/<run>
-# (the step with the best validation ROUGE-L is selected).
+# Usage (from OS_VDKL root):
+#   1) Legacy relative checkpoint under TRAIN_ROOT:
+#        bash ./scripts/gpt2/eval/run_eval.sh <rel_ckpt_or_run>
+#   2) Arbitrary checkpoint directory with explicit eval tag (for base / experts / merged / final):
+#        MODEL_PATH_OVERRIDE=/abs/path/to/ckpt bash ./scripts/gpt2/eval/run_eval.sh <eval_tag>
+#
 # Resumable: any (benchmark, seed) whose log.txt already contains rougeL is skipped.
+# Uses torchrun --standalone (no fixed port) and high EVAL_BATCH_SIZE (default 128 on B200).
 set -euo pipefail
 
-ckpt=${1:?"usage: bash ./scripts/gpt2/eval/run_eval.sh <checkpoint> [MASTER_PORT]"}
-MASTER_PORT=${2-29500}
+ckpt=${1:?"usage: bash ./scripts/gpt2/eval/run_eval.sh <checkpoint_or_eval_tag>"}
 TRAIN_ROOT=${TRAIN_ROOT:-"results/gpt2/train"}
 EVAL_SAVE_ROOT=${EVAL_SAVE_ROOT:-"results/gpt2/eval_main"}
 EVAL_GPUS=${EVAL_GPUS:-1}
-export TRAIN_ROOT EVAL_SAVE_ROOT
+EVAL_BATCH_SIZE=${EVAL_BATCH_SIZE:-128}
+export TRAIN_ROOT EVAL_SAVE_ROOT EVAL_BATCH_SIZE
 
-# Normalize to a path relative to TRAIN_ROOT (or legacy results/gpt2/train/)
 ckpt=${ckpt%/}
-case "${ckpt}" in
-    *"${TRAIN_ROOT}/"*) ckpt=${ckpt#*"${TRAIN_ROOT}/"} ;;
-    *"results/gpt2/train/"*) ckpt=${ckpt#*"results/gpt2/train/"} ;;
-esac
 
-# A run directory: pick the checkpoint with the best validation ROUGE-L
-if [[ ! "$(basename "${ckpt}")" =~ ^[0-9]+$ ]]; then
-    step=$(python ./tools/find_best_ckpt.py "${TRAIN_ROOT}/${ckpt}") || exit 1
-    ckpt="${ckpt}/${step}"
+if [ -n "${MODEL_PATH_OVERRIDE:-}" ]; then
+    model_dir="${MODEL_PATH_OVERRIDE%/}"
+    if [ ! -d "${model_dir}" ]; then
+        echo "checkpoint not found (MODEL_PATH_OVERRIDE): ${model_dir}" >&2
+        exit 1
+    fi
+    export MODEL_PATH_OVERRIDE="${model_dir}"
+else
+    case "${ckpt}" in
+        *"${TRAIN_ROOT}/"*) ckpt=${ckpt#*"${TRAIN_ROOT}/"} ;;
+        *"results/gpt2/train/"*) ckpt=${ckpt#*"results/gpt2/train/"} ;;
+    esac
+    # A run directory (no config.json directly inside): pick step with best validation ROUGE-L
+    if [ -d "${TRAIN_ROOT}/${ckpt}" ] && [ ! -f "${TRAIN_ROOT}/${ckpt}/config.json" ] && [[ ! "$(basename "${ckpt}")" =~ ^[0-9]+$ ]]; then
+        step=$(python ./tools/find_best_ckpt.py "${TRAIN_ROOT}/${ckpt}") || exit 1
+        ckpt="${ckpt}/${step}"
+    fi
+    model_dir="${TRAIN_ROOT}/${ckpt}"
+    if [ ! -d "${model_dir}" ]; then
+        echo "checkpoint not found: ${model_dir}" >&2
+        exit 1
+    fi
 fi
 
-if [ ! -d "${TRAIN_ROOT}/${ckpt}" ]; then
-    echo "checkpoint not found: ${TRAIN_ROOT}/${ckpt}" >&2
-    exit 1
-fi
-echo "Evaluating ${TRAIN_ROOT}/${ckpt} -> ${EVAL_SAVE_ROOT}"
+echo "Evaluating ${model_dir} (tag=${ckpt}, bs=${EVAL_BATCH_SIZE}) -> ${EVAL_SAVE_ROOT}"
 
 # Match arguments.py eval_main directory naming for resume checks
 eval_rel_name=$(python -c '
 import sys
 parts = sys.argv[1].strip("/").split("/")
 if parts[-1].isdigit():
-    print("_".join(parts[:-1]) + "/" + parts[-1])
+    print("_".join(parts[:-1]) + "/" + parts[-1] if len(parts) > 1 else parts[-1])
 else:
     print("_".join(parts))
 ' "${ckpt}")
@@ -52,8 +64,8 @@ run_bench() {
         return 0
     fi
     # shellcheck disable=SC2086
-    bash "./scripts/gpt2/eval/${script}" . "${MASTER_PORT}" "${EVAL_GPUS}" "${ckpt}" \
-        --seed "${seed}" --eval-batch-size 16 ${EVAL_EXTRA_ARGS:-}
+    bash "./scripts/gpt2/eval/${script}" . 0 "${EVAL_GPUS}" "${ckpt}" \
+        --seed "${seed}" --eval-batch-size "${EVAL_BATCH_SIZE}" ${EVAL_EXTRA_ARGS:-}
 }
 
 for seed in 10 20 30 40 50; do

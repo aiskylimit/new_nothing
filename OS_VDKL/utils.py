@@ -234,6 +234,7 @@ def get_model(args, device):
         if getattr(args, "os_vdkl", False):
             raise ValueError("--os-block and --os-vdkl are different student designs; pass only one.")
         from os_vdkl.block_lora import attach_block_experts, lora_parameter_count
+        freeze_base = bool(getattr(args, "os_freeze_base", False))
         model = attach_block_experts(
             model,
             num_experts=args.os_num_branches,
@@ -243,12 +244,17 @@ def get_model(args, device):
             init_scale=args.os_init_scale,
             layers=args.os_block_layers,
             targets=args.os_block_targets,
+            freeze_base=freeze_base,
         )
-        if dist.get_rank() == 0:
+        if not dist.is_initialized() or dist.get_rank() == 0:
+            total_p = sum(p.numel() for p in model.parameters())
+            train_p = sum(p.numel() for p in model.parameters() if p.requires_grad)
             print(
-                f" > os-block expert parameters: {lora_parameter_count(model)} "
-                f"(K={args.os_num_branches}, r={args.os_lora_rank}, blocks={model.os_block_config['layers']}, "
-                f"targets={args.os_block_targets})",
+                f" > os-block expert parameters: {lora_parameter_count(model):,} | "
+                f"trainable: {train_p:,} / {total_p:,} ({100.0 * train_p / max(1, total_p):.2f}%) | "
+                f"freeze_base={freeze_base} | "
+                f"K={args.os_num_branches}, r={args.os_lora_rank}, alpha={args.os_lora_alpha}, "
+                f"blocks={model.os_block_config['layers']}, targets={args.os_block_targets}",
                 flush=True,
             )
         return model
@@ -267,15 +273,15 @@ def get_model(args, device):
 
 def get_optimizer_params(args, model: nn.Module):
     # taken from https://github.com/facebookresearch/SpanBERT/blob/0670d8b6a38f6714b85ea7a033f16bd8cc162676/code/run_tacred.py
-    param_optimizer = list(model.named_parameters())
-    no_decay = ['bias', 'ln_f.weight', 'ln_1.weight', 'ln_2.weight', 'ln_cross_attn']
-    optimizer_grouped_parameters = [
-        {'params': [p for n, p in param_optimizer
-                    if not any(nd in n for nd in no_decay)]},
-        {'params': [p for n, p in param_optimizer
-                    if any(nd in n for nd in no_decay)], 'weight_decay': 0.0}
-    ]
-
+    param_optimizer = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
+    no_decay = ['bias', 'ln_f.weight', 'ln_1.weight', 'ln_2.weight', 'ln_cross_attn', 'layernorm', 'rmsnorm', 'norm.weight']
+    decay_params = [p for n, p in param_optimizer if not any(nd in n.lower() for nd in no_decay)]
+    no_decay_params = [p for n, p in param_optimizer if any(nd in n.lower() for nd in no_decay)]
+    optimizer_grouped_parameters = []
+    if decay_params:
+        optimizer_grouped_parameters.append({'params': decay_params})
+    if no_decay_params:
+        optimizer_grouped_parameters.append({'params': no_decay_params, 'weight_decay': 0.0})
     return optimizer_grouped_parameters
 
 

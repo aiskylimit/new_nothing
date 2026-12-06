@@ -70,8 +70,20 @@ def _blocks(model):
 
 
 def resolve_layers(spec, num_layers):
-    """``"last4"`` -> the last four block indices; ``"8,9,10,11"`` -> those indices."""
-    spec = str(spec).strip()
+    """Resolve layer spec to sorted block indices.
+
+    Supported formats:
+      - ``"all"``        -> all ``0..num_layers-1``
+      - ``"half"``       -> upper half ``num_layers // 2 .. num_layers - 1``
+      - ``"lastN"``      -> last ``N`` blocks (e.g. ``"last4"``, ``"last14"``)
+      - ``"8,9,10,11"``  -> explicit comma-separated indices
+    """
+    spec = str(spec).strip().lower()
+    if spec == "all":
+        return list(range(num_layers))
+    if spec == "half":
+        start = num_layers // 2
+        return list(range(start, num_layers))
     if spec.startswith("last"):
         count = int(spec[4:])
         if count <= 0 or count > num_layers:
@@ -160,11 +172,12 @@ def _make_hook(router):
 
 
 def attach_block_experts(model, num_experts, rank, alpha, dropout=0.05, init_scale=0.02,
-                         layers=DEFAULT_LAYERS, targets=DEFAULT_TARGETS, state=None):
+                         layers=DEFAULT_LAYERS, targets=DEFAULT_TARGETS, state=None, freeze_base=False):
     """Register K experts on the target modules and hook them.
 
     ``state`` is a sidecar blob (``load_sidecar``) whose tensors replace the
-    random initialization.
+    random initialization. When ``freeze_base=True``, all non-LoRA parameters of
+    ``model`` are frozen so Phase 1 trains strictly the K LoRA experts.
     """
     core = unwrap_model(model)
     if getattr(core, "os_block_router", None) is not None:
@@ -179,6 +192,15 @@ def attach_block_experts(model, num_experts, rank, alpha, dropout=0.05, init_sca
         layer_list = resolve_layers(layers, len(_blocks(core)))
         names = target_names(core, layer_list, targets)
 
+    if freeze_base:
+        for param in core.parameters():
+            param.requires_grad_(False)
+        if hasattr(core, "enable_input_require_grads"):
+            try:
+                core.enable_input_require_grads()
+            except Exception:
+                pass
+
     router = ExpertRouter(num_experts, rank, alpha, dropout)
     ref = next(core.parameters())
     for name in names:
@@ -189,8 +211,10 @@ def attach_block_experts(model, num_experts, rank, alpha, dropout=0.05, init_sca
             lora_B = state["modules"][name]["B"].float()
         else:
             lora_A, lora_B = init_expert_factors(num_experts, rank, in_f, out_f, init_scale)
-        module.register_parameter("os_lora_A", nn.Parameter(lora_A.to(device=ref.device, dtype=ref.dtype)))
-        module.register_parameter("os_lora_B", nn.Parameter(lora_B.to(device=ref.device, dtype=ref.dtype)))
+        p_a = nn.Parameter(lora_A.to(device=ref.device, dtype=ref.dtype), requires_grad=True)
+        p_b = nn.Parameter(lora_B.to(device=ref.device, dtype=ref.dtype), requires_grad=True)
+        module.register_parameter("os_lora_A", p_a)
+        module.register_parameter("os_lora_B", p_b)
         module._os_block_handle = module.register_forward_hook(_make_hook(router))
 
     core.os_block_router = router
@@ -203,8 +227,45 @@ def attach_block_experts(model, num_experts, rank, alpha, dropout=0.05, init_sca
         "init_scale": float(init_scale),
         "layers": layer_list,
         "targets": str(targets),
+        "freeze_base": bool(freeze_base),
     }
     return core
+
+
+def is_base_frozen(model):
+    """Return True if all non-LoRA parameters of ``model`` have ``requires_grad == False``."""
+    core = unwrap_model(model)
+    has_base = False
+    for name, param in core.named_parameters():
+        if "os_lora_" in name:
+            continue
+        has_base = True
+        if param.requires_grad:
+            return False
+    return has_base
+
+
+def lora_delta_rms(model):
+    """Exact RMS of ``s * B_k @ A_k`` across all experts and hooked modules in O(K r^2 (in + out))."""
+    core = unwrap_model(model)
+    router = getattr(core, "os_block_router", None)
+    if router is None:
+        return torch.tensor(0.0)
+    scale_sq = float(router.scale) ** 2
+    sq_sum = None
+    total_elems = 0
+    with torch.no_grad():
+        for _, module in lora_modules(core):
+            a = module.os_lora_A.float()  # [K, r, in]
+            b = module.os_lora_B.float()  # [K, out, r]
+            aa = torch.einsum("kri,ksi->krs", a, a)
+            bb = torch.einsum("kor,kos->krs", b, b)
+            mod_sq = scale_sq * (aa * bb).sum()
+            sq_sum = mod_sq if sq_sum is None else sq_sum + mod_sq
+            total_elems += int(a.size(0) * a.size(2) * b.size(1))
+    if sq_sum is None or total_elems == 0:
+        return torch.tensor(0.0)
+    return torch.sqrt((sq_sum / float(total_elems)).clamp_min(0.0))
 
 
 def lora_modules(model):

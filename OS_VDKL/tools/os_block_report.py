@@ -1,14 +1,18 @@
-"""Compare the pipeline's ROUGE-L with the WASD paper tables.
+"""Compare OS-VDKL candidates (Base, Experts, Merged Avg/TIES, Phase-2 Final) against WASD paper tables.
 
 Usage:
   python tools/os_block_report.py --protocol B --out <run>/report \
-      --run "OS-VDKL 2-phase=<parse_result summary .txt>" [--run "label=<summary .txt>" ...]
+      --run "Base Student=<summary.txt>" \
+      --run "Phase-1 Expert 0=<summary.txt>" \
+      ... \
+      --run "Phase-1 Merged (Avg)=<summary.txt>" \
+      --run "Phase-1 Merged (TIES)=<summary.txt>" \
+      --run "Phase-2 Final=<summary.txt>" \
+      [--bridge-diagnostics <cache/bridge_diagnostics.json>] \
+      [--analysis-out <run/analysis_metrics.json>]
 
-The summaries are the files ``parse_result.py`` writes to
-``results/gpt2/eval_main/_summary/`` (mean and std over seeds 10..50).
-Reference rows are copied from WASD (arXiv 2610.07706): Table 3 (main setting,
-GPT-2 XL 1.5B -> GPT-2 Base 0.1B) for protocol B, Table 2 (no pretraining loss,
-no SFT init, no on-policy) for protocol A.
+Reference rows are copied from WASD (arXiv:2610.07706): Table 3 (main setting,
+GPT-2 XL 1.5B -> GPT-2 Base 0.1B) for protocol B, Table 2 for protocol A.
 """
 
 import argparse
@@ -67,11 +71,67 @@ def avg(values):
     return sum(values) / len(values)
 
 
+def _classify_run(label):
+    low = label.lower()
+    if "base" in low:
+        return "base"
+    if "expert" in low:
+        return "expert"
+    if "merged" in low and "avg" in low:
+        return "merged_avg"
+    if "merged" in low and "ties" in low:
+        return "merged_ties"
+    if "phase-2" in low or "phase 2" in low or "final" in low or "os-vdkl" in low:
+        return "final"
+    return "other"
+
+
+def compute_gain_breakdown(ours):
+    by_role = {"base": None, "experts": [], "merged_avg": None, "merged_ties": None, "final": None}
+    for run in ours:
+        role = _classify_run(run["label"])
+        if role == "expert":
+            by_role["experts"].append(run)
+        elif role in by_role and by_role[role] is None:
+            by_role[role] = run
+
+    gains = {}
+    base = by_role["base"]
+    experts = by_role["experts"]
+    m_avg = by_role["merged_avg"]
+    m_ties = by_role["merged_ties"]
+    final = by_role["final"]
+
+    if experts:
+        exp_avgs = [e["avg"] for e in experts]
+        mean_exp = sum(exp_avgs) / len(exp_avgs)
+        best_exp = max(experts, key=lambda e: e["avg"])
+        gains["experts_mean_avg_rougeL"] = round(mean_exp, 4)
+        gains["experts_best_label"] = best_exp["label"]
+        gains["experts_best_avg_rougeL"] = round(best_exp["avg"], 4)
+        gains["experts_spread_avg_rougeL"] = round(max(exp_avgs) - min(exp_avgs), 4)
+        if base is not None:
+            gains["delta_phase1_mean_vs_base"] = round(mean_exp - base["avg"], 4)
+            gains["delta_phase1_best_vs_base"] = round(best_exp["avg"] - base["avg"], 4)
+        if m_ties is not None:
+            gains["delta_ties_vs_mean_expert"] = round(m_ties["avg"] - mean_exp, 4)
+            gains["delta_ties_vs_best_expert"] = round(m_ties["avg"] - best_exp["avg"], 4)
+    if m_ties is not None and m_avg is not None:
+        gains["delta_ties_vs_avg_merge"] = round(m_ties["avg"] - m_avg["avg"], 4)
+    if final is not None and m_ties is not None:
+        gains["delta_phase2_refine_vs_ties"] = round(final["avg"] - m_ties["avg"], 4)
+    if final is not None and base is not None:
+        gains["delta_total_final_vs_base"] = round(final["avg"] - base["avg"], 4)
+    return gains
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--protocol", choices=["A", "B"], default="B")
     parser.add_argument("--run", action="append", required=True, help="label=path/to/summary.txt")
     parser.add_argument("--out", required=True, help="output path without extension (.md and .json are written)")
+    parser.add_argument("--bridge-diagnostics", default=None, help="optional path to cache/bridge_diagnostics.json")
+    parser.add_argument("--analysis-out", default=None, help="optional path to write structured analysis_metrics.json")
     args = parser.parse_args()
 
     table = WASD_TABLE3 if args.protocol == "B" else WASD_TABLE2
@@ -82,15 +142,29 @@ def main():
     for item in args.run:
         label, path = item.split("=", 1)
         means, stds = read_summary(path)
-        ours.append({"label": label, "summary": os.path.abspath(path), "mean": means, "std": stds, "avg": avg(means)})
+        ours.append({
+            "label": label,
+            "role": _classify_run(label),
+            "summary": os.path.abspath(path),
+            "mean": means,
+            "std": stds,
+            "avg": round(avg(means), 4),
+        })
+
+    bridge = None
+    if args.bridge_diagnostics and os.path.isfile(args.bridge_diagnostics):
+        with open(args.bridge_diagnostics, encoding="utf-8") as bf:
+            bridge = json.load(bf)
+
+    gains = compute_gain_breakdown(ours)
 
     lines = [
         f"# ROUGE-L vs WASD {ref_name} (GPT-2 XL 1.5B -> GPT-2 Base 0.1B, protocol {args.protocol})",
         "",
-        "Mean over evaluation seeds 10, 20, 30, 40, 50. Paper rows are copied from WASD (arXiv 2610.07706).",
+        "Mean ± std over evaluation seeds 10, 20, 30, 40, 50. Paper rows are copied from WASD (arXiv:2610.07706).",
         "",
         "| Method | " + " | ".join(COLUMNS) + " | Avg |",
-        "|---|" + "---|" * (len(COLUMNS) + 1),
+        "|---|" + "---:|" * (len(COLUMNS) + 1),
         "| Teacher (paper) | " + " | ".join(f"{v:.2f}" for v in TEACHER) + f" | {avg(TEACHER):.2f} |",
     ]
     for name, values in table.items():
@@ -98,25 +172,65 @@ def main():
     for run in ours:
         cells = [f"**{m:.2f}** ± {s:.2f}" for m, s in zip(run["mean"], run["std"])]
         lines.append(f"| **{run['label']}** | " + " | ".join(cells) + f" | **{run['avg']:.2f}** |")
-    lines += ["", "Difference from WASD (paper):", ""]
+
+    lines += ["", "## Difference from WASD (paper)", ""]
     lines.append("| Method | " + " | ".join(COLUMNS) + " | Avg |")
-    lines.append("|---|" + "---|" * (len(COLUMNS) + 1))
+    lines.append("|---|" + "---:|" * (len(COLUMNS) + 1))
     for run in ours:
         deltas = [m - w for m, w in zip(run["mean"], wasd)]
         lines.append(
             f"| {run['label']} | " + " | ".join(f"{d:+.2f}" for d in deltas) + f" | {run['avg'] - avg(wasd):+.2f} |"
         )
+
+    if gains:
+        lines += ["", "## OS-VDKL Stage-by-Stage Gain Breakdown (Avg ROUGE-L)", ""]
+        lines.append("| Metric | Value |")
+        lines.append("|---|---:|")
+        for k, v in gains.items():
+            val_str = f"{v:+.2f}" if isinstance(v, float) and k.startswith("delta_") else (f"{v:.2f}" if isinstance(v, float) else str(v))
+            lines.append(f"| `{k}` | {val_str} |")
+
+    if bridge is not None:
+        ts = bridge.get("ties_stats", {})
+        lines += [
+            "",
+            "## Phase-1 Bridge & TIES Merge Diagnostics",
+            "",
+            f"- Mean pairwise expert cosine (global): `{bridge.get('mean_pairwise_cosine_global')}`",
+            f"- Expert relative Frobenius norms `||dW_k||/||W_0||`: `{bridge.get('expert_rel_norms')}`",
+            f"- Merged relative norms: `avg={bridge.get('merged_avg_rel_norm')}`, `ties={bridge.get('merged_ties_rel_norm')}` (ratio `ties/avg = {bridge.get('ties_to_avg_norm_ratio')}`)",
+            f"- TIES sign conflict: `{100.0 * ts.get('sign_conflict_fraction_before_trim', 0.0):.1f}%` before trim, `{100.0 * ts.get('sign_conflict_fraction_after_trim_on_active', 0.0):.1f}%` on active entries after trim",
+            f"- Cosine(TIES, experts): `{bridge.get('cos_ties_vs_experts')}` | Cosine(TIES, avg): `{bridge.get('cos_ties_vs_avg')}`",
+        ]
+
     lines += [
         "",
         "Note: paper numbers come from the authors' hardware. Rerun WASD on the same machine "
         "(scripts/gpt2/wasd/) before drawing conclusions from differences under about 0.5 ROUGE-L.",
     ]
     text = "\n".join(lines) + "\n"
-    with open(args.out + ".md", "w") as handle:
+    with open(args.out + ".md", "w", encoding="utf-8") as handle:
         handle.write(text)
-    with open(args.out + ".json", "w") as handle:
-        json.dump({"protocol": args.protocol, "reference": f"WASD {ref_name}", "paper": table,
-                   "teacher_paper": TEACHER, "runs": ours}, handle, indent=2)
+
+    payload = {
+        "protocol": args.protocol,
+        "reference": f"WASD {ref_name}",
+        "paper": table,
+        "teacher_paper": TEACHER,
+        "runs": ours,
+        "gain_breakdown": gains,
+        "bridge_diagnostics": bridge,
+    }
+    with open(args.out + ".json", "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=2)
+        handle.write("\n")
+
+    if args.analysis_out:
+        os.makedirs(os.path.dirname(os.path.abspath(args.analysis_out)), exist_ok=True)
+        with open(args.analysis_out, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2)
+            handle.write("\n")
+
     print(text)
 
 
