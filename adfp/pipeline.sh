@@ -385,41 +385,41 @@ run_stage "Stage 3 – Student Finetune" "$SENTINELS_DIR/stage3_${student_tag}_$
 # ----------------------------------------------------------------------------
 # Stage 4 – Watermark evals
 # ----------------------------------------------------------------------------
-run_stage "Stage 4 – Watermark Eval (open, supervised)" "$SENTINELS_DIR/stage4_open_sup_${student_tag}_${method_label}_lr${LR_TAG}_e${EPOCHS}.done" "${FORCE_STAGE4_OPEN_SUP:-0}" \
-    "${ACC_CMD[@]}" --num_processes "${ACC_NUM_PROCS}" stages/stage4_watermark_eval.py \
-    --traces "$TRAIN_TRACES_JSONL" \
-    --hash-config "$HASH_CFG" \
-    --teacher-model "$TEACHER_MODEL" \
-    --teacher-dtype "$TEACHER_DTYPE" \
-    --teacher-pad-token "$TEACHER_PAD" \
-    --student-model "$STUDENT_MODEL" \
-    --student-dtype "$STUDENT_DTYPE" \
-    --student-pad-token "$STUDENT_PAD" \
-    --lora-dir "$LORA_DIR" \
-    --mode "open" \
-    --supervision "supervised" \
-    --output "$METRIC_OPEN_SUP" \
-    --batch-size "$EVAL_BATCH" \
-    --seed "$TRAIN_SEED" \
-    --dataset "$DATASET"
+# run_stage "Stage 4 – Watermark Eval (open, supervised)" "$SENTINELS_DIR/stage4_open_sup_${student_tag}_${method_label}_lr${LR_TAG}_e${EPOCHS}.done" "${FORCE_STAGE4_OPEN_SUP:-0}" \
+#     "${ACC_CMD[@]}" --num_processes "${ACC_NUM_PROCS}" stages/stage4_watermark_eval.py \
+#     --traces "$TRAIN_TRACES_JSONL" \
+#     --hash-config "$HASH_CFG" \
+#     --teacher-model "$TEACHER_MODEL" \
+#     --teacher-dtype "$TEACHER_DTYPE" \
+#     --teacher-pad-token "$TEACHER_PAD" \
+#     --student-model "$STUDENT_MODEL" \
+#     --student-dtype "$STUDENT_DTYPE" \
+#     --student-pad-token "$STUDENT_PAD" \
+#     --lora-dir "$LORA_DIR" \
+#     --mode "open" \
+#     --supervision "supervised" \
+#     --output "$METRIC_OPEN_SUP" \
+#     --batch-size "$EVAL_BATCH" \
+#     --seed "$TRAIN_SEED" \
+#     --dataset "$DATASET"
 
-run_stage "Stage 4 – Watermark Eval (closed, supervised)" "$SENTINELS_DIR/stage4_closed_sup_${student_tag}_${method_label}_lr${LR_TAG}_e${EPOCHS}.done" "${FORCE_STAGE4_CLOSED_SUP:-0}" \
-    "${ACC_CMD[@]}" --num_processes "${ACC_NUM_PROCS}" stages/stage4_watermark_eval.py \
-    --traces "$TRAIN_TRACES_JSONL" \
-    --hash-config "$HASH_CFG" \
-    --teacher-model "$TEACHER_MODEL" \
-    --teacher-dtype "$TEACHER_DTYPE" \
-    --teacher-pad-token "$TEACHER_PAD" \
-    --student-model "$STUDENT_MODEL" \
-    --student-dtype "$STUDENT_DTYPE" \
-    --student-pad-token "$STUDENT_PAD" \
-    --lora-dir "$LORA_DIR" \
-    --mode "closed" \
-    --supervision "supervised" \
-    --output "$METRIC_CLOSED_SUP" \
-    --batch-size "$EVAL_BATCH" \
-    --seed "$TRAIN_SEED" \
-    --dataset "$DATASET"
+# run_stage "Stage 4 – Watermark Eval (closed, supervised)" "$SENTINELS_DIR/stage4_closed_sup_${student_tag}_${method_label}_lr${LR_TAG}_e${EPOCHS}.done" "${FORCE_STAGE4_CLOSED_SUP:-0}" \
+#     "${ACC_CMD[@]}" --num_processes "${ACC_NUM_PROCS}" stages/stage4_watermark_eval.py \
+#     --traces "$TRAIN_TRACES_JSONL" \
+#     --hash-config "$HASH_CFG" \
+#     --teacher-model "$TEACHER_MODEL" \
+#     --teacher-dtype "$TEACHER_DTYPE" \
+#     --teacher-pad-token "$TEACHER_PAD" \
+#     --student-model "$STUDENT_MODEL" \
+#     --student-dtype "$STUDENT_DTYPE" \
+#     --student-pad-token "$STUDENT_PAD" \
+#     --lora-dir "$LORA_DIR" \
+#     --mode "closed" \
+#     --supervision "supervised" \
+#     --output "$METRIC_CLOSED_SUP" \
+#     --batch-size "$EVAL_BATCH" \
+#     --seed "$TRAIN_SEED" \
+#     --dataset "$DATASET"
 
 run_stage "Stage 4 – Watermark Eval (open, unsupervised)" "$SENTINELS_DIR/stage4_open_unsup_${student_tag}_${method_label}_lr${LR_TAG}_e${EPOCHS}.done" "${FORCE_STAGE4_OPEN_UNSUP:-0}" \
     "${ACC_CMD[@]}" --num_processes "${ACC_NUM_PROCS}" stages/stage4_watermark_eval.py \
