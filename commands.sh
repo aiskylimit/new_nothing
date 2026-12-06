@@ -1,4 +1,4 @@
-#1 +120
+#1 +420
 #adfp-gsm8k
 #v2
 
@@ -38,8 +38,8 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 
 cd ./adfp
-python collect_eval_results.py
-python collect_traces.py
+# python collect_eval_results.py
+# python collect_traces.py
 bash ./project_commands.sh
 
 # cd ./OS_VDKL

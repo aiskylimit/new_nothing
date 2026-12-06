@@ -70,30 +70,24 @@ def _resolve_backend(
     tokenizer,
 ) -> str:
     """Resolve execution backend ('vllm' or 'hf')."""
-    if requested_backend == "hf":
-        return "hf"
-
-    # For pure NLL (oasst1), single-pass masked-lm_head HF avoids Python Logprob IPC overhead.
-    if requested_backend == "auto" and dataset == "oasst1":
+    if requested_backend in ("hf", "auto"):
         return "hf"
 
     try:
         import vllm  # noqa: F401
     except ImportError:
-        if requested_backend == "vllm":
-            raise RuntimeError("--backend vllm requested, but vllm is not installed.")
-        return "hf"
+        raise RuntimeError("--backend vllm requested, but vllm is not installed.")
 
     try:
         model_cfg = AutoConfig.from_pretrained(model_name, local_files_only=True)
         model_vocab = getattr(model_cfg, "vocab_size", None)
         if model_vocab is not None and len(tokenizer) > int(model_vocab):
-            if requested_backend == "vllm":
-                raise RuntimeError(
-                    f"Tokenizer vocab ({len(tokenizer)}) > model vocab ({model_vocab}). "
-                    "Save the resized model to disk first or use --backend hf."
-                )
-            return "hf"
+            raise RuntimeError(
+                f"Tokenizer vocab ({len(tokenizer)}) > model vocab ({model_vocab}). "
+                "Save the resized model to disk first or use --backend hf."
+            )
+    except RuntimeError:
+        raise
     except Exception:
         pass
 
@@ -714,7 +708,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         choices=["auto", "vllm", "hf"],
         default="auto",
-        help="auto uses vLLM for gsm8k answer forcing and optimized HF for oasst1 NLL.",
+        help="auto defaults to HF for both gsm8k and oasst1; pass --backend vllm to use vLLM explicitly.",
     )
     parser.add_argument("--vllm-tp-size", type=int, default=1)
     parser.add_argument("--vllm-gpu-memory-utilization", type=float, default=0.90)
