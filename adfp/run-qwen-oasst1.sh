@@ -34,20 +34,6 @@ export DELTA=8
 ./pipeline.sh
 export DELTA=9
 ./pipeline.sh
-export DELTA=10
-./pipeline.sh
-export DELTA=11
-./pipeline.sh
-export DELTA=12
-./pipeline.sh
-export DELTA=13
-./pipeline.sh
-export DELTA=14
-./pipeline.sh
-export DELTA=15
-./pipeline.sh
-export DELTA=16
-./pipeline.sh
 
 export METHOD=control
 ./pipeline.sh
@@ -79,16 +65,4 @@ export LAMBDA=256
 export LAMBDA=320
 ./pipeline.sh
 export LAMBDA=384
-./pipeline.sh
-export LAMBDA=448
-./pipeline.sh
-export LAMBDA=512
-./pipeline.sh
-export LAMBDA=640
-./pipeline.sh
-export LAMBDA=768
-./pipeline.sh
-export LAMBDA=896
-./pipeline.sh
-export LAMBDA=1024
 ./pipeline.sh
