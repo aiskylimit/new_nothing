@@ -13,7 +13,7 @@ export EPOCHS=1
 export DATASET=oasst1
 
 export STAGE1_BATCH=512
-export EVAL_BATCH=256
+export EVAL_BATCH=128
 
 export METHOD=ads
 for LAMBDA in 384 320 256 192 128 96 64 48 32 24 16 8 4; do
