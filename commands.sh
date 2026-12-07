@@ -1,4 +1,4 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/adfp/experiments/final/ +a
+#2 -0-5 +a
 #log
 #v1
 
@@ -37,10 +37,10 @@ export NCCL_DEBUG=WARN
 # bash clean_old_logs.sh
 # bash ./project_commands.sh
 
-cd ./adfp
-python collect_eval_results.py
-python collect_traces.py
-bash ./project_commands.sh
+# cd ./adfp
+# python collect_eval_results.py
+# python collect_traces.py
+# bash ./project_commands.sh
 
 # cd ./OS_VDKL
 # bash ./project_commands.sh
