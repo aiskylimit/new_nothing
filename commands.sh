@@ -1,4 +1,7 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/teacher_train_outputs/specific_domain/phee/ +a
+#d
+#datasets
+--hf-dataset datht/unified-ie /mnt/local/@PROJECT@/unified-ie
+
 #log
 #v1
 
