@@ -1,4 +1,4 @@
-#1 +120
+#1 +10
 #log
 #v2
 
@@ -7,8 +7,8 @@
 #2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/logs/ +a
 #2 -f-/mnt/local/aiskylimit_new_nothing/adfp/experiments/final/ +a
 
-kill -9 177793 148167
-sleep 100
+# kill -9 177793 148167
+# sleep 100
 # kill -9 $(nvidia-smi -i 0,1,2,3 --query-compute-apps=pid --format=csv,noheader)
 nvidia-smi
 
