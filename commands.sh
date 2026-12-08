@@ -8,7 +8,6 @@
 #2 -f-/mnt/local/aiskylimit_new_nothing/adfp/experiments/final/ +a
 
 # sleep 20
-kill -9 209981 210150
 # kill -9 $(nvidia-smi -i 0,1,2,3 --query-compute-apps=pid --format=csv,noheader)
 nvidia-smi
 
@@ -38,9 +37,9 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 # GPU=0 bash dump_teachers.sh
 
-# cd ./adfp
-# python collect_eval_results.py
-# python collect_traces.py
+cd ./adfp
+python collect_eval_results.py
+python collect_traces.py
 # bash ./project_commands.sh
 
 # cd ./OS_VDKL
