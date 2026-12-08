@@ -1,4 +1,4 @@
-#1 +120
+#2 -0-20 +a
 #unified-t
 #v2
 
@@ -34,8 +34,8 @@ export NCCL_DEBUG=WARN
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
 
-cd ./unified-ie
-GPU=0 bash dump_teachers.sh
+# cd ./unified-ie
+# GPU=0 bash dump_teachers.sh
 # bash ./project_commands.sh
 
 # cd ./adfp
