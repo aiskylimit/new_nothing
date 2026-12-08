@@ -44,6 +44,10 @@
 #                         its one teacher, so no multi-teacher: with KD_SCHEDULE=constant that is plain
 #                         single-teacher KD, as in the EventKD paper. Saved under bam_0.6B_4B_<DATA>_<DATASET>/
 #   SUBSET=               all train rows; 0.5 = fixed square-root subset (same rows as the SFT student's SUBSET=0.5)
+#   TRAIN_ROWS=           JSON of train rows (tools/build_selection.py, run20.sh): only those rows, in that order;
+#                         adds _rows<file name> to the run dir
+#   CURRICULUM=0          K = the first K epochs walk TRAIN_ROWS in file order (easy to hard), the rest shuffled;
+#                         adds _cur<K> to the run dir
 #   TEACHERS=             name=lora_dir,...; empty = best dev epoch of each teacher run in results/ below
 #   TEACHER_HOME=         dir that holds the teacher runs (sft_4B_*); empty = results/qwen3/<DOMAIN>
 #   EVAL_MODE=every       test answers after every epoch (the table takes the epoch with the best dev);
@@ -110,6 +114,8 @@ FAIRGRAD_ALPHA=${FAIRGRAD_ALPHA:-2.0}
 AMTL_POTENTIAL=${AMTL_POTENTIAL:-}
 W_FDD=${W_FDD:-0}
 SUBSET=${SUBSET:-}
+TRAIN_ROWS=${TRAIN_ROWS:-}
+CURRICULUM=${CURRICULUM:-0}
 S_LAYERS=${S_LAYERS:-25 28}
 T_LAYERS=${T_LAYERS:-33 36}
 DATASET=${DATASET:-}
@@ -159,6 +165,8 @@ MAX_LENGTH=768
 # runtime
 RUN=${KD_TYPE}_${KD_SCHEDULE}$([ "${KD_SCHEDULE}" = constant ] && echo "_kd${KD_RATIO}")$([ "${KD_TOKEN_WEIGHT}" = teacher ] && echo "_tw")$([ "${KD_GAP}" != none ] && echo "_kdgap${KD_GAP}")_span${W_SPAN}$([ "${W_SPAN}" != 0 ] && echo "_${SPAN_LOCATE}")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_SCHEDULE}" = constant ] && echo "_spanconst")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_DIST}" != mse ] && echo "_${SPAN_DIST}")${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")$([ "${MTO}" = fairgrad ] && echo "${FAIRGRAD_ALPHA}")$([ "${W_FDD}" != 0 ] && echo "_fdd${W_FDD}")
 [ "${S_LAYERS}" != "25 28" ] || [ "${T_LAYERS}" != "33 36" ] && RUN+="_L${S_LAYERS// /-}to${T_LAYERS// /-}"
+[ -n "${TRAIN_ROWS}" ] && RUN+="_rows$(basename ${TRAIN_ROWS} .json)"
+[ "${CURRICULUM}" != 0 ] && RUN+="_cur${CURRICULUM}"
 [ "${STUDENT_LORA}" != 0 ] && RUN+="_lora${STUDENT_LORA}"
 [ -n "${STUDENT_LR:-}" ] && RUN+="_lr${STUDENT_LR}"
 [ "${EPOCHS}" != 5 ] && RUN+="_e${EPOCHS}"
@@ -181,6 +189,8 @@ OPTS+=" --num-workers 0"
 OPTS+=" --dev-num -1"
 [ -n "${SUBSET}" ] && OPTS+=" --subset-alpha ${SUBSET}"
 [ -n "${DATASET}" ] && OPTS+=" --datasets ${DATASET}"
+[ -n "${TRAIN_ROWS}" ] && OPTS+=" --train-rows ${TRAIN_ROWS}"
+OPTS+=" --curriculum-epochs ${CURRICULUM}"
 # score each source dataset in its own labels; dev answers every epoch, test answers every epoch (EVAL_MODE=every)
 # or when the dev score (mean per-dataset F1; for mt_v2 the mean of the EE, NER and RE scores) improves (best)
 OPTS+=" --label-map ${LABEL_MAP}"
