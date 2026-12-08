@@ -1,5 +1,5 @@
-#2 -0-20 +a
-#adfp5
+#1 +10
+#log
 #v1
 
 
@@ -37,9 +37,9 @@ export NCCL_DEBUG=WARN
 # GPU=0 bash dump_teachers.sh
 # bash ./project_commands.sh
 
-# cd ./adfp
-# python collect_eval_results.py
-# python collect_traces.py
+cd ./adfp
+python collect_eval_results.py
+python collect_traces.py
 # bash ./project_commands.sh
 
 # cd ./OS_VDKL
