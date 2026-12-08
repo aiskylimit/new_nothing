@@ -1,4 +1,4 @@
-#2 -0-20 +a
+#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/teacher_train_outputs/specific_domain/bc5cdr/ +a
 #log
 #v1
 
