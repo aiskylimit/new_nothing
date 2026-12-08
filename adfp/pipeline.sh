@@ -115,6 +115,8 @@ PLOT_LABELS="${PLOT_LABELS:-0}"
 VLLM_MAX_MODEL_LEN="${VLLM_MAX_MODEL_LEN:-4096}"
 VLLM_CHUNK_SIZE="${VLLM_CHUNK_SIZE:-256}"
 VLLM_ENFORCE_EAGER="${VLLM_ENFORCE_EAGER:-1}"
+VLLM_GPU_MEM_UTIL="${VLLM_GPU_MEM_UTIL:-0.9}"
+STAGE1_BACKEND="${STAGE1_BACKEND:-auto}"
 
 OASST1_LANG="${OASST1_LANG:-en}"
 OASST1_MIN_REVIEW="${OASST1_MIN_REVIEW:-1}"
@@ -196,6 +198,7 @@ fi
 vllm_flags=(
     --vllm-max-model-len "$VLLM_MAX_MODEL_LEN"
     --vllm-chunk-size "$VLLM_CHUNK_SIZE"
+    --vllm-gpu-memory-utilization "$VLLM_GPU_MEM_UTIL"
 )
 if [[ "${VLLM_ENFORCE_EAGER}" == "1" ]]; then
     vllm_flags+=(--vllm-enforce-eager)
@@ -272,6 +275,7 @@ stage1_train_args=(
     --temperature "$TEMPERATURE"
     --top-p "$TOP_P"
     --repetition-penalty "$REPETITION_PENALTY"
+    --backend "$STAGE1_BACKEND"
     "${vllm_flags[@]}"
 )
 if [[ "$METHOD" == "radioactive" ]]; then
@@ -308,6 +312,7 @@ stage1_alt_args=(
     --temperature "$TEMPERATURE"
     --top-p "$TOP_P"
     --repetition-penalty "$REPETITION_PENALTY"
+    --backend "$STAGE1_BACKEND"
     "${vllm_flags[@]}"
 )
 if [[ "$METHOD" == "radioactive" ]]; then

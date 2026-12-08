@@ -245,6 +245,7 @@ def _generate_with_vllm(
         tensor_parallel_size=tp_size,
         gpu_memory_utilization=vllm_gpu_memory_utilization,
         enforce_eager=vllm_enforce_eager,
+        enable_prefix_caching=False,
         seed=cfg.seed,
         trust_remote_code=False,
     )
@@ -530,6 +531,9 @@ def run_stage1(
     local_examples = prepared_examples[
         accelerator.process_index :: accelerator.num_processes
     ]
+
+    if vllm_tp_size == 1 or accelerator.num_processes > 1:
+        os.environ.setdefault("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
 
     active_backend = _resolve_backend(backend, cfg, teacher_tokenizer)
     if accelerator.is_local_main_process:
