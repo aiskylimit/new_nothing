@@ -204,7 +204,7 @@ def _generate_with_vllm(
     vllm_gpu_memory_utilization: float,
     vllm_max_model_len: int | None,
     vllm_enforce_eager: bool = True,
-    vllm_chunk_size: int = 256,
+    vllm_chunk_size: int = 0,
 ) -> List[dict]:
     """Run generation for control / radioactive using vLLM."""
     from vllm import LLM, SamplingParams
@@ -252,6 +252,15 @@ def _generate_with_vllm(
     if vllm_max_model_len is not None and vllm_max_model_len > 0:
         llm_kwargs["max_model_len"] = vllm_max_model_len
 
+    try:
+        import inspect
+        from vllm.engine.arg_utils import EngineArgs
+
+        if "async_scheduling" in inspect.signature(EngineArgs.__init__).parameters:
+            llm_kwargs["async_scheduling"] = False
+    except Exception:
+        pass
+
     if cfg.method == "radioactive":
         if lp_mode == "v2":
             llm_kwargs["logits_processors"] = [
@@ -273,8 +282,11 @@ def _generate_with_vllm(
 
     # Tokenize locally with add_special_tokens=False to match HF prompt exactness.
     vllm_inputs = []
+    max_prompt_tokens = 0
     for _, _, full_prompt, _ in local_examples:
         prompt_ids = teacher_tokenizer.encode(full_prompt, add_special_tokens=False)
+        if len(prompt_ids) > max_prompt_tokens:
+            max_prompt_tokens = len(prompt_ids)
         vllm_inputs.append(TokensPrompt(prompt_token_ids=prompt_ids))
 
     sp_kwargs = dict(
@@ -312,18 +324,38 @@ def _generate_with_vllm(
             ]
 
     sampling_params = SamplingParams(**sp_kwargs)
-    chunk_size = max(1, vllm_chunk_size)
-    total_chunks = (len(vllm_inputs) + chunk_size - 1) // chunk_size
-    iterator = _batched(vllm_inputs, chunk_size)
+    use_single_batch = vllm_chunk_size <= 0 or vllm_chunk_size >= len(vllm_inputs)
     if accelerator.is_local_main_process:
-        iterator = tqdm(
-            iterator,
-            total=total_chunks,
-            desc=f"Stage 1 (vLLM / {cfg.method}): teacher generation",
+        chunk_desc = "all" if use_single_batch else str(vllm_chunk_size)
+        print(
+            f"[Stage 1 vLLM] num_prompts={len(vllm_inputs)} "
+            f"max_prompt_tokens={max_prompt_tokens} "
+            f"chunk_size={chunk_desc} "
+            f"async_scheduling={llm_kwargs.get('async_scheduling', 'default')} "
+            f"enable_prefix_caching={llm_kwargs.get('enable_prefix_caching')} "
+            f"VLLM_ENABLE_V1_MULTIPROCESSING={os.environ.get('VLLM_ENABLE_V1_MULTIPROCESSING', 'unset')}",
+            flush=True,
         )
-    outputs = []
-    for chunk in iterator:
-        outputs.extend(llm.generate(chunk, sampling_params, use_tqdm=False))
+
+    if use_single_batch:
+        outputs = llm.generate(
+            vllm_inputs,
+            sampling_params,
+            use_tqdm=accelerator.is_local_main_process,
+        )
+    else:
+        chunk_size = vllm_chunk_size
+        total_chunks = (len(vllm_inputs) + chunk_size - 1) // chunk_size
+        iterator = _batched(vllm_inputs, chunk_size)
+        if accelerator.is_local_main_process:
+            iterator = tqdm(
+                iterator,
+                total=total_chunks,
+                desc=f"Stage 1 (vLLM / {cfg.method}): teacher generation",
+            )
+        outputs = []
+        for chunk in iterator:
+            outputs.extend(llm.generate(chunk, sampling_params, use_tqdm=False))
 
     rows: List[dict] = []
     for (global_idx, example, _, trace_payload), req_out in zip(local_examples, outputs):
@@ -490,7 +522,7 @@ def run_stage1(
     vllm_gpu_memory_utilization: float = 0.90,
     vllm_max_model_len: int | None = 4096,
     vllm_enforce_eager: bool = True,
-    vllm_chunk_size: int = 256,
+    vllm_chunk_size: int = 0,
 ) -> Path:
     """Run Stage 1 to generate teacher traces with optional watermarking."""
     if torch.cuda.is_available():
@@ -537,7 +569,7 @@ def run_stage1(
 
     active_backend = _resolve_backend(backend, cfg, teacher_tokenizer)
     if accelerator.is_local_main_process:
-        print(f"[Stage 1] method={cfg.method} | backend={active_backend}")
+        print(f"[Stage 1] method={cfg.method} | backend={active_backend}", flush=True)
 
     if active_backend == "vllm":
         rows = _generate_with_vllm(
@@ -674,8 +706,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--vllm-chunk-size",
         type=int,
-        default=256,
-        help="Number of prompts passed per vLLM llm.generate() call.",
+        default=0,
+        help="Number of prompts passed per vLLM llm.generate() call (0 = pass all prompts in a single llm.generate() call).",
     )
     parser.add_argument(
         "--vllm-enforce-eager",

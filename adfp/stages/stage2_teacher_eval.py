@@ -453,15 +453,22 @@ def _run_gsm8k_vllm(
         sp_kwargs["stop_token_ids"] = [int(tokenizer.eos_token_id)]
 
     sampling_params = SamplingParams(**sp_kwargs)
-    chunks = _batch(vllm_inputs, max(1, vllm_chunk_size))
-    iterator = (
-        tqdm(chunks, total=len(chunks), desc="Stage 2 (vLLM): GSM8K eval")
-        if accelerator.is_local_main_process
-        else chunks
-    )
-    outputs = []
-    for chunk in iterator:
-        outputs.extend(llm.generate(chunk, sampling_params, use_tqdm=False))
+    if vllm_chunk_size <= 0 or vllm_chunk_size >= len(vllm_inputs):
+        outputs = llm.generate(
+            vllm_inputs,
+            sampling_params,
+            use_tqdm=accelerator.is_local_main_process,
+        )
+    else:
+        chunks = _batch(vllm_inputs, vllm_chunk_size)
+        iterator = (
+            tqdm(chunks, total=len(chunks), desc="Stage 2 (vLLM): GSM8K eval")
+            if accelerator.is_local_main_process
+            else chunks
+        )
+        outputs = []
+        for chunk in iterator:
+            outputs.extend(llm.generate(chunk, sampling_params, use_tqdm=False))
 
     del llm
     gc.collect()
