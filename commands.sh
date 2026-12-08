@@ -1,5 +1,5 @@
-#2 -0-20 +a
-#log
+#1 +120
+#adfp5
 #v2
 
 
@@ -41,7 +41,7 @@ export NCCL_DEBUG=WARN
 cd ./adfp
 python collect_eval_results.py
 python collect_traces.py
-# bash ./project_commands.sh
+bash ./project_commands.sh
 
 # cd ./OS_VDKL
 # bash ./project_commands.sh
