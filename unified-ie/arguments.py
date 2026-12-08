@@ -90,6 +90,12 @@ def add_data_args(parser: argparse.ArgumentParser):
                             "root; the dataset with the fewest rows per share is kept whole), chosen once with --seed, "
                             "the rest dropped. Epochs then run over the subset as usual, so no row is repeated more "
                             "than in full-data training (unlike --balance-alpha)")
+    group.add_argument("--train-rows", type=str, default=None,
+                       help="JSON file with \"rows\": the train.jsonl rows to train on, in order "
+                            "(tools/build_selection.py); the rest are dropped")
+    group.add_argument("--curriculum-epochs", type=int, default=0,
+                       help="the first K epochs walk the train rows in stored order (easy to hard with "
+                            "--train-rows), the later ones are shuffled (CurriculumSampler)")
     group.add_argument("--dynamic-pad", action="store_true",
                        help="pad each batch to its longest row (rounded up to 64) instead of --max-length; "
                             "ignored with the span loss or --student-gen")

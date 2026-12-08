@@ -28,7 +28,7 @@ from torch.optim.lr_scheduler import CosineAnnealingLR
 
 from arguments import get_args
 
-from data_utils.lm_datasets import LMTrainDataset, label_window, BalancedSampler, balanced_quota
+from data_utils.lm_datasets import LMTrainDataset, label_window, BalancedSampler, CurriculumSampler, balanced_quota
 from data_utils.data_utils import LLMDataset
 from utils import get_optimizer_params, get_optimizer_params_peft, print_args, initialize
 from utils import print_rank, get_rank
@@ -264,6 +264,9 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
     if args.balance_alpha is not None:
         sampler = BalancedSampler(dataset["train"], args.balance_alpha, rank=dp_rank, num_replicas=dp_world_size,
                                   seed=args.seed, log_dir=os.path.join(args.save, "balanced_epochs"))
+    elif args.curriculum_epochs > 0:
+        sampler = CurriculumSampler(dataset["train"], args.curriculum_epochs, rank=dp_rank,
+                                    num_replicas=dp_world_size, seed=args.seed)
     else:
         sampler = DistributedSampler(dataset["train"], shuffle=True, drop_last=True, rank=dp_rank, num_replicas=dp_world_size)
     train_dataloader = DataLoader(

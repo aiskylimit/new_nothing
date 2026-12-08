@@ -42,6 +42,8 @@ class LMTrainDataset(Dataset):
                     self.raw = [self.raw[i] for i in self.keep]
                 if split == "train" and getattr(args, "subset_alpha", None) is not None:
                     self.take_subset(args.subset_alpha, args.seed)
+                if split == "train" and getattr(args, "train_rows", None) is not None:
+                    self.take_rows(args.train_rows)
                 self.answers = [x["response"] if isinstance(x["response"], list) else [x["response"]] for x in self.raw]
                 self.full_texts = [x["prompt"] + x["response"] for x in self.raw]
                 self.offset_mapping = [tokenizer(text, return_offsets_mapping=True, truncation=True, 
@@ -77,6 +79,21 @@ class LMTrainDataset(Dataset):
         self.raw = [self.raw[i] for i in chosen]
         print_rank(f"--subset-alpha {alpha}: train rows " + ", ".join(
             f"{d} {quota[d]}/{len(groups[d])}" for d in sorted(groups)) + f" (total {len(chosen)})")
+
+    def take_rows(self, path):
+        """--train-rows: train on the rows of train.jsonl listed in the JSON file (key "rows"), in that
+        order (tools/build_selection.py writes them easy to hard), and drop the rest."""
+        assert self.keep is None and getattr(self.args, "subset_alpha", None) is None,             "--train-rows excludes --datasets and --subset-alpha"
+        with open(path) as f:
+            rows = json.load(f)["rows"]
+        assert len(set(rows)) == len(rows), f"{path} lists a row twice"
+        self.keep = rows
+        self.raw = [self.raw[i] for i in rows]
+        counts = {}
+        for x in self.raw:
+            counts[x["dataset"]] = counts.get(x["dataset"], 0) + 1
+        print_rank(f"--train-rows {path}: " + ", ".join(f"{d} {n}" for d, n in sorted(counts.items()))
+                   + f" (total {len(rows)})")
 
     def get_span_offsets(self):
         """Per row, the (start, end) characters in prompt + response of every span the span loss compares:
@@ -476,6 +493,32 @@ class BalancedSampler(torch.utils.data.Sampler):
             os.makedirs(self.log_dir, exist_ok=True)
             with open(os.path.join(self.log_dir, f"epoch_{self.epoch}_indices.json"), "w") as f:
                 json.dump(indices, f)
+        return iter(indices[self.rank::self.num_replicas])
+
+    def __len__(self):
+        return self.num_samples
+
+
+class CurriculumSampler(torch.utils.data.Sampler):
+    """--curriculum-epochs K: epochs 0 .. K-1 walk the train rows in their stored order (--train-rows
+    writes them easy to hard), later epochs are shuffled as DistributedSampler(shuffle=True,
+    drop_last=True) would. Rows are split across ranks by stride."""
+
+    def __init__(self, dataset, epochs, rank, num_replicas, seed=0):
+        self.n, self.curriculum_epochs = len(dataset), epochs
+        self.rank, self.num_replicas, self.seed, self.epoch = rank, num_replicas, seed, 0
+        self.num_samples = self.n // num_replicas
+
+    def set_epoch(self, epoch):
+        self.epoch = epoch
+
+    def __iter__(self):
+        indices = list(range(self.n))
+        if self.epoch >= self.curriculum_epochs:
+            g = torch.Generator()
+            g.manual_seed(self.seed + self.epoch)
+            indices = torch.randperm(self.n, generator=g).tolist()
+        indices = indices[:self.num_samples * self.num_replicas]
         return iter(indices[self.rank::self.num_replicas])
 
     def __len__(self):
