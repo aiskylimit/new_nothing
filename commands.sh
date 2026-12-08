@@ -1,4 +1,4 @@
-#1 +10
+#2 -f-/mnt/local/aiskylimit_new_nothing/adfp/experiments/final/ +a
 #log
 #v2
 
