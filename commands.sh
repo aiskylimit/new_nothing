@@ -1,4 +1,4 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/logs/ +a
+#1 +120
 #log
 #v1
 
@@ -37,10 +37,10 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 # GPU=0 bash dump_teachers.sh
 
-# cd ./adfp
+cd ./adfp
 # python collect_eval_results.py
 # python collect_traces.py
-# bash ./project_commands.sh
+bash ./project_commands.sh
 
 # cd ./OS_VDKL
 # bash ./project_commands.sh

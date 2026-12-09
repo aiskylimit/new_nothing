@@ -207,7 +207,7 @@ def gather_points(
         wm_file = subdir / f"watermark_{variant}.json"
         if not wm_file.exists():
             continue
-        method_root = "training_traces" if "supervised" in variant else "alternative_traces"
+        method_root = "training_traces" if variant.endswith("_supervised") else "alternative_traces"
         teacher_eval = exp_dir / method_root / method_label / "teacher_eval.json"
         if not teacher_eval.exists():
             continue
@@ -384,15 +384,19 @@ def main(argv: List[str] | None = None) -> None:
 
     fig_dir = args.fig_dir or (args.exp_dir / "figures")
     for variant in args.variants:
-        results = plot(
-            args.exp_dir,
-            variant,
-            student_tag=args.student_tag,
-            lr=args.lr,
-            epochs=args.epochs,
-            fig_dir=fig_dir,
-            show_labels=args.show_labels,
-        )
+        try:
+            results = plot(
+                args.exp_dir,
+                variant,
+                student_tag=args.student_tag,
+                lr=args.lr,
+                epochs=args.epochs,
+                fig_dir=fig_dir,
+                show_labels=args.show_labels,
+            )
+        except RuntimeError as exc:
+            print(f"Skipping {variant}: {exc}")
+            continue
         for result in results:
             print(f"Wrote plot to {result}")
 

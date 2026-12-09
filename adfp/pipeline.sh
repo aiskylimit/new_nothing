@@ -473,6 +473,6 @@ run_stage "Stage 5 – Plotting" "$SENTINELS_DIR/stage5_${student_tag}_${method_
     --lr "$LR_TAG" \
     --epochs "$EPOCHS" \
     "${plot_label_flag[@]}" \
-    --variants open_supervised open_unsupervised closed_supervised closed_unsupervised
+    --variants open_unsupervised closed_unsupervised
 
 echo -e "${GREEN}Pipeline complete. Results under ${EXP_DIR}.${RESET}"
