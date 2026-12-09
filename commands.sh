@@ -1,4 +1,4 @@
-#1 +10
+#2 -0-20 +a
 #log
 #v1
 
@@ -8,7 +8,6 @@
 #2 -f-/mnt/local/aiskylimit_new_nothing/adfp/experiments/final/ +a
 
 # sleep 20
-kill -9 239403
 # kill -9 $(nvidia-smi -i 0,1,2,3 --query-compute-apps=pid --format=csv,noheader)
 nvidia-smi
 
