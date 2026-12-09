@@ -1,4 +1,4 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/adfp/experiments/final/ +a
+#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/logs/ +a
 #log
 #v2
 
