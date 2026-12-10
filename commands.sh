@@ -1,5 +1,5 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/log2/ +a
-#adfp-5-7
+#1 +10
+#log
 #v2
 
 
@@ -41,7 +41,7 @@ cd ./adfp
 # source /mnt/local/uvenvs/zip/bin/activate
 python collect_eval_results.py
 # python collect_traces.py
-bash ./project_commands.sh
+# bash ./project_commands.sh
 
 # cd ./OS_VDKL
 # bash ./project_commands.sh
