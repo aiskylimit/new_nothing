@@ -1,4 +1,4 @@
-#2
+#1 +10
 #log
 #v2
 
@@ -38,9 +38,9 @@ export NCCL_DEBUG=WARN
 # GPU=0 bash dump_teachers.sh
 
 cd ./adfp
-source /mnt/local/uvenvs/zip/bin/activate
+# source /mnt/local/uvenvs/zip/bin/activate
 python collect_eval_results.py
-python collect_traces.py
+# python collect_traces.py
 # bash ./project_commands.sh
 
 # cd ./OS_VDKL
