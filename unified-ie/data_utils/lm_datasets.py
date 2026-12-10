@@ -502,10 +502,13 @@ class BalancedSampler(torch.utils.data.Sampler):
 class CurriculumSampler(torch.utils.data.Sampler):
     """--curriculum-epochs K: epochs 0 .. K-1 walk the train rows in their stored order (--train-rows
     writes them easy to hard), later epochs are shuffled as DistributedSampler(shuffle=True,
-    drop_last=True) would. Rows are split across ranks by stride."""
+    drop_last=True) would. Rows are split across ranks by stride.
+    --curriculum-buckets B: a curriculum epoch cuts the stored order into B equal consecutive parts (easy,
+    ..., hard) and shuffles the rows inside each part, a new shuffle every epoch; the parts still come
+    easy to hard."""
 
-    def __init__(self, dataset, epochs, rank, num_replicas, seed=0):
-        self.n, self.curriculum_epochs = len(dataset), epochs
+    def __init__(self, dataset, epochs, rank, num_replicas, seed=0, buckets=0):
+        self.n, self.curriculum_epochs, self.buckets = len(dataset), epochs, buckets
         self.rank, self.num_replicas, self.seed, self.epoch = rank, num_replicas, seed, 0
         self.num_samples = self.n // num_replicas
 
@@ -514,10 +517,14 @@ class CurriculumSampler(torch.utils.data.Sampler):
 
     def __iter__(self):
         indices = list(range(self.n))
+        g = torch.Generator()
+        g.manual_seed(self.seed + self.epoch)
         if self.epoch >= self.curriculum_epochs:
-            g = torch.Generator()
-            g.manual_seed(self.seed + self.epoch)
             indices = torch.randperm(self.n, generator=g).tolist()
+        elif self.buckets > 1:
+            cuts = [self.n * b // self.buckets for b in range(self.buckets + 1)]
+            indices = [cuts[b] + i for b in range(self.buckets)
+                       for i in torch.randperm(cuts[b + 1] - cuts[b], generator=g).tolist()]
         indices = indices[:self.num_samples * self.num_replicas]
         return iter(indices[self.rank::self.num_replicas])
 

@@ -8,7 +8,9 @@
 # DATASET=<name> (bc5cdr, ddi, phee, vlsp2021, vlsp2020, bkee): only that dataset's rows of <domain>/all, the
 # SFT baseline of a single-teacher KD run (bam_0.6B_4B.sh with the same DATASET); saved under sft_0.6B_all_<name>.
 # TRAIN_ROWS=<json> (tools/build_selection.py): only those train rows, in that order, adds _rows<file name>;
-# CURRICULUM=K: the first K epochs walk them in file order (easy to hard), the rest shuffled, adds _cur<K>.
+# CURRICULUM=K: the first K epochs walk them in file order (easy to hard), the rest shuffled, adds _cur<K>;
+# BUCKETS=B: those epochs cut the order into B equal parts, shuffled inside each part, adds _b<B>.
+# EPOCHS=5: training epochs; another value adds _e<EPOCHS>.
 # Data: processed_data/<domain>/all/qwen and data/<domain>/label_map.tsv. Saved under
 # results/qwen3/<domain>/sft_0.6B_all. Standalone: run9.sh-style GPU and PORT (defaults below).
 
@@ -45,16 +47,17 @@ STUDENT_LORA=${STUDENT_LORA:-0}           # 8 = LoRA student of the EventKD pape
 LR=${STUDENT_LR:-${LR}}                   # STUDENT_LR=0.0002 overrides the lr, adds _lr<value>
 GRAD_ACC=2
 EVAL_BATCH_SIZE=128
-EPOCHS=5
+EPOCHS=${EPOCHS:-5}
 # length
 MAX_LENGTH=768
 # runtime
 DATASET=${DATASET:-}
 TRAIN_ROWS=${TRAIN_ROWS:-}
 CURRICULUM=${CURRICULUM:-0}
+BUCKETS=${BUCKETS:-0}
 EVAL_MODE=${EVAL_MODE:-every}   # every: test answers after every epoch; best: only when dev improves
 SEED=${SEED:-42}               # another value adds _seed<SEED> to the save dir
-SAVE_PATH="${BASE_PATH}/results/qwen3/${DOMAIN}/sft_0.6B_${DATA}${DATASET:+_${DATASET}}$([ "${STUDENT_LORA}" != 0 ] && echo "_lora${STUDENT_LORA}")${STUDENT_LR:+_lr${STUDENT_LR}}${TRAIN_ROWS:+_rows$(basename ${TRAIN_ROWS} .json)}$([ "${CURRICULUM}" != 0 ] && echo "_cur${CURRICULUM}")$([ "${SEED}" != 42 ] && echo "_seed${SEED}")"
+SAVE_PATH="${BASE_PATH}/results/qwen3/${DOMAIN}/sft_0.6B_${DATA}${DATASET:+_${DATASET}}$([ "${STUDENT_LORA}" != 0 ] && echo "_lora${STUDENT_LORA}")${STUDENT_LR:+_lr${STUDENT_LR}}${TRAIN_ROWS:+_rows$(basename ${TRAIN_ROWS} .json)}$([ "${CURRICULUM}" != 0 ] && echo "_cur${CURRICULUM}")$([ "${BUCKETS}" != 0 ] && echo "_b${BUCKETS}")$([ "${EPOCHS}" != 5 ] && echo "_e${EPOCHS}")$([ "${SEED}" != 42 ] && echo "_seed${SEED}")"
 
 OPTS=""
 # model
@@ -70,6 +73,7 @@ OPTS+=" --dev-num -1"
 [ -n "${DATASET}" ] && OPTS+=" --datasets ${DATASET}"
 [ -n "${TRAIN_ROWS}" ] && OPTS+=" --train-rows ${TRAIN_ROWS}"
 OPTS+=" --curriculum-epochs ${CURRICULUM}"
+OPTS+=" --curriculum-buckets ${BUCKETS}"
 # score each source dataset in its own labels; dev answers every epoch, test answers every epoch
 # (EVAL_MODE=every) or when the mean of the task scores on dev improves (best)
 OPTS+=" --label-map ${BASE_PATH}/data/${DOMAIN}/label_map.tsv"

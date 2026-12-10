@@ -48,6 +48,8 @@
 #                         adds _rows<file name> to the run dir
 #   CURRICULUM=0          K = the first K epochs walk TRAIN_ROWS in file order (easy to hard), the rest shuffled;
 #                         adds _cur<K> to the run dir
+#   BUCKETS=0             with CURRICULUM: B = cut the order into B equal parts (easy .. hard), shuffled inside each
+#                         part every epoch; adds _b<B> to the run dir
 #   TEACHERS=             name=lora_dir,...; empty = best dev epoch of each teacher run in results/ below
 #   TEACHER_HOME=         dir that holds the teacher runs (sft_4B_*); empty = results/qwen3/<DOMAIN>
 #   EVAL_MODE=every       test answers after every epoch (the table takes the epoch with the best dev);
@@ -116,6 +118,7 @@ W_FDD=${W_FDD:-0}
 SUBSET=${SUBSET:-}
 TRAIN_ROWS=${TRAIN_ROWS:-}
 CURRICULUM=${CURRICULUM:-0}
+BUCKETS=${BUCKETS:-0}
 S_LAYERS=${S_LAYERS:-25 28}
 T_LAYERS=${T_LAYERS:-33 36}
 DATASET=${DATASET:-}
@@ -167,6 +170,7 @@ RUN=${KD_TYPE}_${KD_SCHEDULE}$([ "${KD_SCHEDULE}" = constant ] && echo "_kd${KD_
 [ "${S_LAYERS}" != "25 28" ] || [ "${T_LAYERS}" != "33 36" ] && RUN+="_L${S_LAYERS// /-}to${T_LAYERS// /-}"
 [ -n "${TRAIN_ROWS}" ] && RUN+="_rows$(basename ${TRAIN_ROWS} .json)"
 [ "${CURRICULUM}" != 0 ] && RUN+="_cur${CURRICULUM}"
+[ "${BUCKETS}" != 0 ] && RUN+="_b${BUCKETS}"
 [ "${STUDENT_LORA}" != 0 ] && RUN+="_lora${STUDENT_LORA}"
 [ -n "${STUDENT_LR:-}" ] && RUN+="_lr${STUDENT_LR}"
 [ "${EPOCHS}" != 5 ] && RUN+="_e${EPOCHS}"
@@ -191,6 +195,7 @@ OPTS+=" --dev-num -1"
 [ -n "${DATASET}" ] && OPTS+=" --datasets ${DATASET}"
 [ -n "${TRAIN_ROWS}" ] && OPTS+=" --train-rows ${TRAIN_ROWS}"
 OPTS+=" --curriculum-epochs ${CURRICULUM}"
+OPTS+=" --curriculum-buckets ${BUCKETS}"
 # score each source dataset in its own labels; dev answers every epoch, test answers every epoch (EVAL_MODE=every)
 # or when the dev score (mean per-dataset F1; for mt_v2 the mean of the EE, NER and RE scores) improves (best)
 OPTS+=" --label-map ${LABEL_MAP}"
