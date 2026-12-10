@@ -1,4 +1,4 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/adfp/trace_collect_parts/trace_collect.7z.000 +a
+#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/log2/ +a
 #log
 #v2
 
@@ -39,11 +39,8 @@ export NCCL_DEBUG=WARN
 # GPU=0 bash dump_teachers.sh
 
 cd ./adfp
-ls trace_collect_parts
 # source /mnt/local/uvenvs/zip/bin/activate
 # python collect_eval_results.py
-# mkdir -p trace_collect_parts
-# split -b 24M -d --suffix-length=3 experiments/trace_collect.7z trace_collect_parts/trace_collect.7z.
 # python collect_traces.py
 # bash ./project_commands.sh
 
