@@ -96,6 +96,9 @@ def add_data_args(parser: argparse.ArgumentParser):
     group.add_argument("--curriculum-epochs", type=int, default=0,
                        help="the first K epochs walk the train rows in stored order (easy to hard with "
                             "--train-rows), the later ones are shuffled (CurriculumSampler)")
+    group.add_argument("--curriculum-buckets", type=int, default=0,
+                       help="with --curriculum-epochs: cut the stored order into B equal parts (easy .. hard) and "
+                            "shuffle inside each part every epoch; 0 = walk the stored order as is")
     group.add_argument("--dynamic-pad", action="store_true",
                        help="pad each batch to its longest row (rounded up to 64) instead of --max-length; "
                             "ignored with the span loss or --student-gen")

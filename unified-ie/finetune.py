@@ -266,7 +266,7 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
                                   seed=args.seed, log_dir=os.path.join(args.save, "balanced_epochs"))
     elif args.curriculum_epochs > 0:
         sampler = CurriculumSampler(dataset["train"], args.curriculum_epochs, rank=dp_rank,
-                                    num_replicas=dp_world_size, seed=args.seed)
+                                    num_replicas=dp_world_size, seed=args.seed, buckets=args.curriculum_buckets)
     else:
         sampler = DistributedSampler(dataset["train"], shuffle=True, drop_last=True, rank=dp_rank, num_replicas=dp_world_size)
     train_dataloader = DataLoader(
