@@ -1,5 +1,5 @@
-#2 -0-20
-#log
+#1 +120
+#adfp-5-7
 #v2
 
 
@@ -41,7 +41,7 @@ cd ./adfp
 # source /mnt/local/uvenvs/zip/bin/activate
 python collect_eval_results.py
 # python collect_traces.py
-# bash ./project_commands.sh
+bash ./project_commands.sh
 
 # cd ./OS_VDKL
 # bash ./project_commands.sh

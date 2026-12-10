@@ -10,7 +10,7 @@ export VLLM_ENABLE_V1_MULTIPROCESSING=0
 # ) &
 
 (
-    # GPU_IDS=5 bash ./run-llama-oasst1.sh
+    GPU_IDS=5 bash ./run-llama-oasst1.sh
     # GPU_IDS=5 bash ./run-qwen-oasst1.sh
 ) &
 
@@ -21,7 +21,7 @@ export VLLM_ENABLE_V1_MULTIPROCESSING=0
 
 # (
 #     GPU_IDS=7 bash ./run-llama-oasst1-r.sh
-#     GPU_IDS=7 bash ./run-qwen-oasst1-r.sh
+    GPU_IDS=7 bash ./run-qwen-oasst1-r.sh
 # ) &
 
 wait

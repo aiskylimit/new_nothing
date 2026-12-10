@@ -9,7 +9,7 @@ export PROXY_MODEL=models/Qwen2.5-3B
 export OASST1_RAW_PATH=datasets/oasst1
 export STUDENT_MODEL=models/Llama-3.2-3B
 export NUM_EXAMPLES=8192
-export EPOCHS=1
+export EPOCHS=3
 export DATASET=oasst1
 
 export STAGE1_BATCH=512
