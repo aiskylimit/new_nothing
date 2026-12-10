@@ -1,4 +1,4 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/adfp/trace_collect_parts/trace_collect.7z.001 +a
+#2 -f-/mnt/local/aiskylimit_new_nothing/adfp/trace_collect_parts/trace_collect.7z.002 +a
 #log
 #v2
 
