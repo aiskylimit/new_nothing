@@ -1,10 +1,10 @@
-#2 -0-20
+#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/log2/ +a
 #log
 #v2
 
 
 
-#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/logs/ +a
+#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/log2/ +a
 #2 -f-/mnt/local/aiskylimit_new_nothing/adfp/experiments/final/ +a
 
 # sleep 20
