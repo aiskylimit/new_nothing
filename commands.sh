@@ -1,4 +1,4 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/adfp/trace_collect_parts/trace_collect.7z.007 +a
+#1 +10
 #log
 #v2
 
@@ -40,7 +40,7 @@ export NCCL_DEBUG=WARN
 
 cd ./adfp
 # source /mnt/local/uvenvs/zip/bin/activate
-# python collect_eval_results.py
+python collect_eval_results.py
 # python collect_traces.py
 # bash ./project_commands.sh
 
