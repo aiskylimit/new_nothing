@@ -1,5 +1,5 @@
 #1 +120
-#adfp-4-6
+#unified
 #v2
 
 
@@ -34,15 +34,15 @@ export NCCL_DEBUG=WARN
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
 
-# cd ./unified-ie
-# bash ./project_commands.sh
+cd ./unified-ie
+bash ./project_commands.sh
 # GPU=0 bash dump_teachers.sh
 
-cd ./adfp
+# cd ./adfp
 # source /mnt/local/uvenvs/zip/bin/activate
 # python collect_eval_results.py
 # python collect_traces.py
-bash ./project_commands.sh
+# bash ./project_commands.sh
 
 # cd ./OS_VDKL
 # bash ./project_commands.sh
