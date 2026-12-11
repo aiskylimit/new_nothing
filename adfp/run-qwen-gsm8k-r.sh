@@ -9,7 +9,7 @@ export PROXY_MODEL=models/Qwen2.5-3B
 export GSM8K_PATH=datasets/gsm8k
 export STUDENT_MODEL=models/Qwen2.5-3B
 export NUM_EXAMPLES=7473
-export EPOCHS=1
+export EPOCHS=3
 export DATASET=gsm8k
 
 export STAGE1_BATCH=512
