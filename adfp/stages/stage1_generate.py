@@ -228,6 +228,7 @@ def _generate_with_vllm(
 
     # Under accelerate multi-process DP, each rank gets 1 isolated GPU with tp=1.
     prev_cuda_visible = None
+    prev_v1_mp = None
     tp_size = vllm_tp_size
     if accelerator.num_processes > 1:
         if vllm_tp_size != 1:
@@ -238,6 +239,8 @@ def _generate_with_vllm(
             )
         tp_size = 1
         prev_cuda_visible = _isolate_gpu_for_vllm_worker(accelerator.local_process_index)
+        prev_v1_mp = os.environ.get("VLLM_ENABLE_V1_MULTIPROCESSING")
+        os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "1"
 
     llm_kwargs = dict(
         model=cfg.teacher.name,
@@ -279,6 +282,10 @@ def _generate_with_vllm(
                 os.environ.pop("CUDA_VISIBLE_DEVICES", None)
             else:
                 os.environ["CUDA_VISIBLE_DEVICES"] = prev_cuda_visible
+            if prev_v1_mp is None:
+                os.environ.pop("VLLM_ENABLE_V1_MULTIPROCESSING", None)
+            else:
+                os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = prev_v1_mp
 
     # Tokenize locally with add_special_tokens=False to match HF prompt exactness.
     vllm_inputs = []
@@ -564,7 +571,7 @@ def run_stage1(
         accelerator.process_index :: accelerator.num_processes
     ]
 
-    if vllm_tp_size == 1 or accelerator.num_processes > 1:
+    if vllm_tp_size == 1 and accelerator.num_processes == 1:
         os.environ.setdefault("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
 
     active_backend = _resolve_backend(backend, cfg, teacher_tokenizer)

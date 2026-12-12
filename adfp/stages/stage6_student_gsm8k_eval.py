@@ -496,6 +496,7 @@ def _eval_group_vllm(
     from vllm.lora.request import LoRARequest
 
     prev_cuda_visible = None
+    prev_v1_mp = None
     tp_size = vllm_tp_size
     if accelerator.num_processes > 1:
         if vllm_tp_size != 1:
@@ -504,6 +505,8 @@ def _eval_group_vllm(
             )
         tp_size = 1
         prev_cuda_visible = _isolate_gpu_for_vllm_worker(accelerator.local_process_index)
+        prev_v1_mp = os.environ.get("VLLM_ENABLE_V1_MULTIPROCESSING")
+        os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "1"
 
     max_lora_rank = max(16, max((ckpt.lora_rank for ckpt, _ in group_tasks), default=16))
     resolved_base = resolve_local_model_path(base_model, label="model")
@@ -537,6 +540,10 @@ def _eval_group_vllm(
                 os.environ.pop("CUDA_VISIBLE_DEVICES", None)
             else:
                 os.environ["CUDA_VISIBLE_DEVICES"] = prev_cuda_visible
+            if prev_v1_mp is None:
+                os.environ.pop("VLLM_ENABLE_V1_MULTIPROCESSING", None)
+            else:
+                os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = prev_v1_mp
 
     stop_ids = (
         [int(student_tokenizer.eos_token_id)]
@@ -901,6 +908,8 @@ def run_stage6(
     model_map: dict[str, str] | None = None,
     max_train_examples: int | None = None,
     max_test_examples: int | None = None,
+    shard_index: int = 0,
+    num_shards: int = 1,
     backend: str = "auto",
     vllm_tp_size: int = 1,
     vllm_gpu_memory_utilization: float = 0.85,
@@ -909,6 +918,11 @@ def run_stage6(
     vllm_chunk_size: int = 0,
 ) -> List[Path]:
     """Scan student checkpoints and evaluate pending ones on GSM8K splits."""
+    if num_shards < 1:
+        raise ValueError(f"num_shards must be >= 1, got {num_shards}")
+    if shard_index < 0 or shard_index >= num_shards:
+        raise ValueError(f"shard_index must be in [0, {num_shards - 1}], got {shard_index}")
+
     if torch.cuda.is_available():
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
@@ -916,7 +930,7 @@ def run_stage6(
     accelerator = Accelerator()
     set_global_seed(cfg.seed)
 
-    if vllm_tp_size == 1 or accelerator.num_processes > 1:
+    if vllm_tp_size == 1 and accelerator.num_processes == 1:
         os.environ.setdefault("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
 
     checkpoints = discover_student_checkpoints(
@@ -936,19 +950,28 @@ def run_stage6(
         return []
 
     pending_tasks: List[Tuple[StudentCheckpoint, List[str]]] = []
-    needed_splits: set[str] = set()
     for ckpt in checkpoints:
         splits_todo = _pending_splits(ckpt, cfg.splits, cfg.force)
         if splits_todo:
             pending_tasks.append((ckpt, splits_todo))
-            needed_splits.update(splits_todo)
         elif accelerator.is_local_main_process:
             print(f"[Stage 6] Skipping {ckpt.exp_dir.name}/{ckpt.run_dir.name}: outputs present.")
+
+    if num_shards > 1:
+        total_pending = len(pending_tasks)
+        pending_tasks = pending_tasks[shard_index::num_shards]
+        if accelerator.is_local_main_process:
+            print(
+                f"[Stage 6] Shard {shard_index}/{num_shards}: assigned {len(pending_tasks)}/{total_pending} checkpoint(s).",
+                flush=True,
+            )
 
     if not pending_tasks:
         if accelerator.is_local_main_process:
             print("[Stage 6] All discovered checkpoints already evaluated.")
         return []
+
+    needed_splits: set[str] = {s for _, splits_todo in pending_tasks for s in splits_todo}
 
     raw_splits: Dict[str, List[Tuple[str, str]]] = {}
     for split in sorted(needed_splits):
@@ -1094,6 +1117,8 @@ def build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=True,
     )
+    parser.add_argument("--shard-index", type=int, default=0)
+    parser.add_argument("--num-shards", type=int, default=1)
     parser.add_argument("--force", action="store_true")
     return parser
 
@@ -1130,6 +1155,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         model_map=_parse_model_map(args.student_model_map),
         max_train_examples=args.max_train_examples,
         max_test_examples=args.max_test_examples,
+        shard_index=args.shard_index,
+        num_shards=args.num_shards,
         backend=args.backend,
         vllm_tp_size=args.vllm_tp_size,
         vllm_gpu_memory_utilization=args.vllm_gpu_memory_utilization,

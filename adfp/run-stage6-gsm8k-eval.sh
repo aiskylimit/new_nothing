@@ -16,13 +16,13 @@ export DO_NOT_TRACK="${DO_NOT_TRACK:-1}"
 export VLLM_WORKER_MULTIPROC_METHOD="${VLLM_WORKER_MULTIPROC_METHOD:-spawn}"
 
 GPU_IDS="${GPU_IDS:-0}"
-ACC_NUM_PROCS=$(awk -F, '{print NF}' <<< "$GPU_IDS")
-if [[ "$ACC_NUM_PROCS" -eq 1 ]]; then
-    ACC_CONFIG="${ROOT_DIR}/accelerate_config_single.yaml"
-    export VLLM_ENABLE_V1_MULTIPROCESSING="${VLLM_ENABLE_V1_MULTIPROCESSING:-0}"
-else
-    ACC_CONFIG="${ROOT_DIR}/accelerate_config.yaml"
+IFS=',' read -r -a gpu_arr <<< "$GPU_IDS"
+NUM_GPUS="${#gpu_arr[@]}"
+if [[ "$NUM_GPUS" -eq 0 ]]; then
+    echo "GPU_IDS must not be empty" >&2
+    exit 1
 fi
+export VLLM_ENABLE_V1_MULTIPROCESSING=0
 
 EXP_ROOT="${EXP_ROOT:-${ROOT_DIR}/experiments}"
 EXP_DIR="${EXP_DIR:-}"
@@ -100,13 +100,33 @@ if [[ "$FORCE_STAGE6" == "1" ]]; then
     stage6_args+=(--force)
 fi
 
-accelerate launch \
-    --config_file "$ACC_CONFIG" \
-    --gpu_ids "$GPU_IDS" \
-    --num_processes "$ACC_NUM_PROCS" \
-    "${ROOT_DIR}/stages/stage6_student_gsm8k_eval.py" \
-    "${stage6_args[@]}" \
-    "$@"
+if [[ "$NUM_GPUS" -eq 1 ]]; then
+    CUDA_VISIBLE_DEVICES="${gpu_arr[0]// /}" python "${ROOT_DIR}/stages/stage6_student_gsm8k_eval.py" \
+        "${stage6_args[@]}" \
+        "$@"
+else
+    pids=()
+    for idx in "${!gpu_arr[@]}"; do
+        gpu_id="${gpu_arr[$idx]// /}"
+        CUDA_VISIBLE_DEVICES="$gpu_id" python "${ROOT_DIR}/stages/stage6_student_gsm8k_eval.py" \
+            "${stage6_args[@]}" \
+            --shard-index "$idx" \
+            --num-shards "$NUM_GPUS" \
+            "$@" &
+        pids+=("$!")
+    done
+
+    status=0
+    for pid in "${pids[@]}"; do
+        if ! wait "$pid"; then
+            status=1
+        fi
+    done
+    if [[ "$status" -ne 0 ]]; then
+        echo "[Stage 6] One or more GPU shard workers failed." >&2
+        exit "$status"
+    fi
+fi
 
 if [[ "$RUN_COLLECT" == "1" ]]; then
     python "${ROOT_DIR}/collect_eval_results.py" --exp-root "$EXP_ROOT"
