@@ -259,3 +259,26 @@ class WatermarkEvalConfig:
     batch_size: int = 4
     seed: int = 42
     mask_chunk: int = 64
+
+
+@dataclass(slots=True)
+class StudentGSM8KEvalConfig:
+    """Inputs for Stage 6 student GSM8K train/test evaluation."""
+
+    exp_root: Path
+    exp_dir: Path | None = None
+    exp_filter: str = "gsm8k"
+    dataset_path: Path | None = None
+    splits: tuple[str, ...] = ("train", "test")
+    teacher_model: str = ""
+    models_dir: Path | None = Path("models")
+    student_dtype: str = "bfloat16"
+    student_pad_token: str | None = None
+    batch_size: int = 128
+    max_new_tokens: int = 512
+    max_answer_tokens: int = 32
+    temperature: float = 0.0
+    top_p: float = 1.0
+    seed: int = 42
+    answer_forcing: bool = True
+    force: bool = False
