@@ -4,7 +4,8 @@ export VLLM_WORKER_MULTIPROC_METHOD=spawn
 export VLLM_ENABLE_V1_MULTIPROCESSING=0
 
 
-GPU_IDS=5,7 bash ./run-stage6-gsm8k-eval.sh &
+# GPU_IDS=5,7 bash ./run-stage6-gsm8k-eval.sh &
+bash ./run-diagnose-lora-ntk.sh &
 
 (
     # GPU_IDS=4 bash ./run-llama-gsm8k.sh
