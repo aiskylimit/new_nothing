@@ -81,7 +81,6 @@ add () {  # add <log name> <env and command>
 for loss in csd rkl srkl; do
     for kd in 0.9 1.0; do
         add bio_sel_random_shuf_e10_ours_${loss}_kd${kd}_span1 "${BASE} KD_TYPE=${loss} KD_RATIO=${kd} W_SPAN=1 ${BAM}"
-        add bio_sel_random_shuf_e10_ours_${loss}_kd${kd}_span1_tau2 "${BASE} KD_TYPE=${loss} KD_RATIO=${kd} W_SPAN=1 ${BAM}"
     done
     # add bio_sel_random_shuf_e10_eventkd_${loss} "${BASE} KD_TYPE=${loss} KD_RATIO=0.9 W_SPAN=1.0 ${BAM}"
     # add bio_sel_random_shuf_e10_eventkd_${loss}_span2 "${BASE} KD_TYPE=${loss} KD_RATIO=0.9 W_SPAN=2.0 ${BAM}"
