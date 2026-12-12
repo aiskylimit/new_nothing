@@ -409,6 +409,7 @@ def _compute_surrogates(
     norm_gamma: torch.Tensor | None,
     x_pre_norm: torch.Tensor | None,
     topk: int,
+    alphas: Sequence[float] = (0.2, 0.4, 0.6, 0.8),
 ) -> Tuple[Dict[str, torch.Tensor], Dict[str, float]]:
     """Compute all ADFP and LoRA-ADFP surrogates in proxy/teacher vocab space."""
     v_p = min(q_proxy.numel(), W_p_raw.shape[0])
@@ -472,6 +473,32 @@ def _compute_surrogates(
         "lora_ww_norm_topk_teacher": ww_norm_topk_teacher,
         "lora_ww_teacher_norm_full": ww_t_norm_full,
     }
+
+    # Damped / shrinkage interpolation: (1 - alpha) * r + alpha * WW^T r
+    r_idx_t = r[idx_t]
+    ww_norm_idx_t = ww_norm_topk_split[idx_t]
+    ww_raw_idx_t = ww_raw_topk_split[idx_t]
+    for alpha in alphas:
+        a_f = float(alpha)
+        label = f"{a_f:g}"
+        d_norm = torch.zeros_like(r)
+        d_norm[idx_t] = (1.0 - a_f) * r_idx_t + a_f * ww_norm_idx_t
+        surrogates[f"lora_norm_split_a{label}"] = d_norm
+
+        d_raw = torch.zeros_like(r)
+        d_raw[idx_t] = (1.0 - a_f) * r_idx_t + a_f * ww_raw_idx_t
+        surrogates[f"lora_raw_split_a{label}"] = d_raw
+
+    # Sign-preserving clamp on green/red tokens
+    m_t_bool = m[idx_t] > 0.5
+    noflip_vals = torch.where(
+        m_t_bool,
+        ww_norm_idx_t.clamp(min=0.0),
+        ww_norm_idx_t.clamp(max=0.0),
+    )
+    ww_norm_noflip = torch.zeros_like(r)
+    ww_norm_noflip[idx_t] = noflip_vals
+    surrogates["lora_norm_split_noflip"] = ww_norm_noflip
 
     # 7. RMSNorm-corrected LoRA NTK surrogate (when available)
     if norm_gamma is not None and x_pre_norm is not None:
@@ -608,7 +635,9 @@ def print_summary_table(payload: Dict[str, Any]) -> None:
     by_ent = payload.get("by_entropy", {})
     if by_ent:
         print("\nBy proxy entropy (pareto_eff):")
-        b_names = list(by_ent.keys())
+        canonical = [b for b, _, _ in _ENTROPY_BUCKETS if b in by_ent]
+        extras = [b for b in by_ent.keys() if b not in canonical]
+        b_names = canonical + extras
         sub_hdr = f"{'Surrogate':<28} " + " ".join(f"{b:>14}" for b in b_names)
         print(sub_hdr)
         for name in overall.get("surrogates", {}).keys():
@@ -962,6 +991,7 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
                     norm_gamma=norm_gamma,
                     x_pre_norm=x_pre_norm,
                     topk=args.topk,
+                    alphas=args.alphas,
                 )
 
                 # Candidate set: top-k teacher tokens mapped to student vocab
@@ -1043,6 +1073,7 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
             "traces_path": str(traces_path) if traces_path else "generated",
             "hash_path": str(hash_path) if hash_path else "default(seed=42,gamma=0.5)",
             "topk": args.topk,
+            "alphas": list(args.alphas),
             "temperature": args.temperature,
             "seed": args.seed,
         },
@@ -1091,6 +1122,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--num-positions", type=int, default=128)
     parser.add_argument("--max-seq-len", type=int, default=1536)
     parser.add_argument("--topk", type=int, default=64)
+    parser.add_argument(
+        "--alphas",
+        nargs="+",
+        type=float,
+        default=[0.2, 0.4, 0.6, 0.8],
+        help="Damping/shrinkage weights for (1 - alpha) * r + alpha * WW^T r.",
+    )
     parser.add_argument("--temperature", type=float, default=0.7)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--use-gold-solutions", action="store_true")
