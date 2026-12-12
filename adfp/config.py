@@ -8,7 +8,7 @@ from typing import Literal
 
 EvalMode = Literal["open", "closed"]
 SupervisionMode = Literal["supervised", "unsupervised"]
-WatermarkMethod = Literal["radioactive", "ads", "control"]
+WatermarkMethod = Literal["radioactive", "ads", "lora_ads", "control"]
 DatasetName = Literal["gsm8k", "oasst1"]
 
 
@@ -194,6 +194,11 @@ class GenerationConfig:
     output_jsonl: Path = field(default_factory=lambda: Path("traces.jsonl"))
     metadata_path: Path = field(default_factory=lambda: Path("traces_metadata.json"))
     dataset_path: Path | None = None
+    lora_ads_topk: int = 64
+    lora_ads_alpha: float = 0.8
+    lora_ads_normalize: bool = True
+    lora_ads_weight_source: Literal["proxy", "teacher"] = "proxy"
+    lora_ads_topk_mode: Literal["split", "teacher", "proxy"] = "split"
 
     def strength_label(self) -> str:
         """Return the method-specific strength label.
@@ -208,9 +213,9 @@ class GenerationConfig:
             if self.delta is None:
                 raise ValueError("delta must be set for radioactive runs")
             return f"delta{self.delta:g}".replace(".", "_")
-        if self.method == "ads":
+        if self.method in ("ads", "lora_ads"):
             if self.lam is None:
-                raise ValueError("lam must be set for ads runs")
+                raise ValueError(f"lam must be set for {self.method} runs")
             return f"lambda{self.lam:g}".replace(".", "_")
         if self.method == "control":
             return "control"

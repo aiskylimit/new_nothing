@@ -24,7 +24,11 @@ from data.gsm8k import GSM8KProvider
 from data.oasst1 import OASST1Provider
 from hashing import BigramHash, HashConfig, load_hash_config
 from models.loader import load_causal_lm
-from models.logits import ADSLogitsProcessor, RadioactiveLogitsProcessor
+from models.logits import (
+    ADSLogitsProcessor,
+    LoRAADSLogitsProcessor,
+    RadioactiveLogitsProcessor,
+)
 from models.prompts import OASST1_SYSTEM_PROMPT, PromptBuilder
 from utils.env import set_global_seed
 from utils.io import write_json
@@ -138,10 +142,10 @@ def _resolve_backend(
     if requested_backend == "hf":
         return "hf"
 
-    if cfg.method == "ads":
+    if cfg.method in ("ads", "lora_ads"):
         if requested_backend == "vllm":
             raise ValueError(
-                "ADS requires proxy-model per-step KV cache and is only supported on --backend hf (or auto)."
+                f"{cfg.method.upper()} requires proxy-model per-step KV cache and is only supported on --backend hf (or auto)."
             )
         return "hf"
 
@@ -408,9 +412,9 @@ def _generate_with_hf(
     teacher_model.to(accelerator.device)
 
     proxy_model = None
-    if cfg.method == "ads":
+    if cfg.method in ("ads", "lora_ads"):
         if not cfg.proxy.name or not cfg.proxy.name.strip():
-            raise ValueError("--proxy-model must be specified for ADS watermarking")
+            raise ValueError(f"--proxy-model must be specified for {cfg.method.upper()} watermarking")
         proxy_tokenizer = load_tokenizer(cfg.proxy, padding_side="left")
         proxy_model = load_causal_lm(cfg.proxy)
         _maybe_resize_embeddings(proxy_model, len(proxy_tokenizer))
@@ -439,6 +443,29 @@ def _generate_with_hf(
             proxy_model=proxy_model,
             pad_token_id=teacher_tokenizer.pad_token_id,
             eos_token_id=teacher_tokenizer.eos_token_id,
+        )
+    elif cfg.method == "lora_ads":
+        if cfg.lam is None:
+            raise ValueError("lambda must be specified for LoRA-ADS watermarking")
+        if proxy_model is None:
+            raise RuntimeError("LoRA-ADS method requires a proxy model")
+        unembed_model = (
+            teacher_model if cfg.lora_ads_weight_source == "teacher" else proxy_model
+        )
+        unembed_emb = unembed_model.get_output_embeddings()
+        if unembed_emb is None:
+            raise RuntimeError("Selected weight source model has no output embeddings.")
+        logits_processor = LoRAADSLogitsProcessor(
+            hash_fn,
+            cfg.lam,
+            proxy_model=proxy_model,
+            unembed_weight=unembed_emb.weight,
+            pad_token_id=teacher_tokenizer.pad_token_id,
+            eos_token_id=teacher_tokenizer.eos_token_id,
+            topk=cfg.lora_ads_topk,
+            alpha=cfg.lora_ads_alpha,
+            normalize=cfg.lora_ads_normalize,
+            topk_mode=cfg.lora_ads_topk_mode,
         )
     elif cfg.method != "control":
         raise ValueError(f"Unsupported method: {cfg.method}")
@@ -643,6 +670,16 @@ def run_stage1(
             "lambda": cfg.lam,
             "num_examples": len(merged),
         }
+        if cfg.method == "lora_ads":
+            meta_payload.update(
+                {
+                    "lora_ads_topk": cfg.lora_ads_topk,
+                    "lora_ads_alpha": cfg.lora_ads_alpha,
+                    "lora_ads_normalize": cfg.lora_ads_normalize,
+                    "lora_ads_weight_source": cfg.lora_ads_weight_source,
+                    "lora_ads_topk_mode": cfg.lora_ads_topk_mode,
+                }
+            )
         write_json(cfg.metadata_path, meta_payload)
 
         for shard in tmp_dir.glob("rank_*.json"):
@@ -671,10 +708,29 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--proxy-dtype", type=str, default="bfloat16")
     parser.add_argument("--proxy-pad-token", type=str, default=None)
     parser.add_argument(
-        "--method", type=str, choices=["radioactive", "ads", "control"], required=True
+        "--method", type=str, choices=["radioactive", "ads", "lora_ads", "control"], required=True
     )
     parser.add_argument("--delta", type=float, default=None)
     parser.add_argument("--lam", type=float, default=None)
+    parser.add_argument("--lora-ads-topk", type=int, default=64)
+    parser.add_argument("--lora-ads-alpha", type=float, default=0.8)
+    parser.add_argument(
+        "--lora-ads-normalize",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+    )
+    parser.add_argument(
+        "--lora-ads-weight-source",
+        type=str,
+        choices=["proxy", "teacher"],
+        default="proxy",
+    )
+    parser.add_argument(
+        "--lora-ads-topk-mode",
+        type=str,
+        choices=["split", "teacher", "proxy"],
+        default="split",
+    )
     parser.add_argument("--hash-config", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--metadata", type=Path, required=True)
@@ -755,6 +811,11 @@ def main(argv: list[str] | None = None) -> None:
         output_jsonl=args.output,
         metadata_path=args.metadata,
         dataset_path=args.dataset_path,
+        lora_ads_topk=args.lora_ads_topk,
+        lora_ads_alpha=args.lora_ads_alpha,
+        lora_ads_normalize=args.lora_ads_normalize,
+        lora_ads_weight_source=args.lora_ads_weight_source,  # type: ignore[arg-type]
+        lora_ads_topk_mode=args.lora_ads_topk_mode,  # type: ignore[arg-type]
     )
     hash_cfg = load_hash_config(args.hash_config)
     run_stage1(

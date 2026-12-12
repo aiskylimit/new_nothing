@@ -186,7 +186,12 @@ def gather_points(
         Tuple of (bucketed points, x-axis label string).
     """
     metrics_root = exp_dir / "metrics"
-    buckets: Dict[str, List[Tuple[float, float, str]]] = {"radioactive": [], "ads": [], "control": []}
+    buckets: Dict[str, List[Tuple[float, float, str]]] = {
+        "radioactive": [],
+        "ads": [],
+        "lora_ads": [],
+        "control": [],
+    }
     x_label: str | None = None
     if not metrics_root.exists():
         return buckets, "Teacher Metric"
@@ -226,18 +231,24 @@ def gather_points(
         pval = compute_pvalue(mean, n, gamma)
         if method_label.startswith("radioactive"):
             bucket = "radioactive"
+        elif method_label.startswith(("lora-ads", "lora_ads")):
+            bucket = "lora_ads"
         elif method_label.startswith("ads"):
             bucket = "ads"
         elif method_label.startswith("control"):
             bucket = "control"
         else:
             raise ValueError(f"Unrecognised method label: {method_label}")
-        scale_txt = method_label.split("-", 1)[-1] if "-" in method_label else method_label
-        scale_txt = scale_txt.replace("delta", "").replace("lambda", "")
-        scale_txt = scale_txt.replace("_", ".")
+        if "-lambda" in method_label:
+            scale_txt = method_label.rsplit("-lambda", 1)[-1]
+        elif "-delta" in method_label:
+            scale_txt = method_label.rsplit("-delta", 1)[-1]
+        else:
+            scale_txt = method_label.split("-", 1)[-1] if "-" in method_label else method_label
+        scale_txt = scale_txt.replace("delta", "").replace("lambda", "").replace("_", ".")
         if bucket == "radioactive":
             greek_prefix = "δ="
-        elif bucket == "ads":
+        elif bucket in ("ads", "lora_ads"):
             greek_prefix = "λ="
         else:
             greek_prefix = ""
@@ -271,12 +282,18 @@ def plot(
         List of generated figure paths.
     """
     buckets, x_label = gather_points(exp_dir, variant, student_tag=student_tag, lr=lr, epochs=epochs)
-    points = buckets["radioactive"] + buckets["ads"] + buckets.get("control", [])
+    points = (
+        buckets["radioactive"]
+        + buckets["ads"]
+        + buckets["lora_ads"]
+        + buckets.get("control", [])
+    )
     if not points:
         raise RuntimeError(f"No experiment results found for {variant} under {exp_dir}")
     styles = {
         "radioactive": {"color": "#4DBBD5", "marker": "o", "label": "Red-and-Green-List"},
         "ads": {"color": "#E64B35", "marker": "s", "label": "Antidistillation"},
+        "lora_ads": {"color": "#7E57C2", "marker": "^", "label": "LoRA-ADFP"},
         "control": {"color": "#1E8449", "marker": "D", "label": "Unfingerprinted"},
     }
 

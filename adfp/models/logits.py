@@ -209,8 +209,120 @@ class ADSLogitsProcessor(LogitsProcessor):
         return scores
 
 
+class LoRAADSLogitsProcessor(ADSLogitsProcessor):
+    """Apply shrinkage non-isotropic LoRA-ADFP perturbations on top-k candidates."""
+
+    def __init__(
+        self,
+        hash_fn: BigramHash,
+        lam: float,
+        proxy_model,
+        unembed_weight: torch.Tensor,
+        *,
+        pad_token_id: int,
+        eos_token_id: int | None = None,
+        topk: int = 64,
+        alpha: float = 0.8,
+        normalize: bool = True,
+        topk_mode: str = "split",
+    ):
+        super().__init__(
+            hash_fn,
+            lam,
+            proxy_model,
+            pad_token_id=pad_token_id,
+            eos_token_id=eos_token_id,
+        )
+        if topk <= 0:
+            raise ValueError(f"topk must be positive, got {topk}")
+        if topk_mode not in ("split", "teacher", "proxy"):
+            raise ValueError(
+                f"Unsupported topk_mode='{topk_mode}'; expected 'split', 'teacher', or 'proxy'."
+            )
+        self.topk = int(topk)
+        self.alpha = float(alpha)
+        self.normalize = bool(normalize)
+        self.topk_mode = topk_mode
+
+        w_fp32 = unembed_weight.detach().float()
+        if self.normalize:
+            self.W = F.normalize(w_fp32, dim=-1)
+            self.inv_scale = 1.0
+        else:
+            self.W = w_fp32
+            mean_norm_sq = float(w_fp32.pow(2).sum(dim=-1).mean().item())
+            self.inv_scale = 1.0 / max(mean_norm_sq, 1e-12)
+
+    @torch.inference_mode()
+    def __call__(
+        self, input_ids: torch.LongTensor, scores: torch.FloatTensor
+    ) -> torch.FloatTensor:
+        if self.lam == 0:
+            return scores
+
+        if self.W.device != scores.device:
+            self.W = self.W.to(scores.device, non_blocking=True)
+
+        proxy_logits = self.proxy(input_ids)[:, -1, :]
+        if proxy_logits.device != scores.device:
+            proxy_logits = proxy_logits.to(scores.device, non_blocking=True)
+
+        vocab = min(scores.shape[-1], proxy_logits.shape[-1], self.W.shape[0])
+        proxy_logits = proxy_logits[:, :vocab].float()
+        proxy_probs = F.softmax(proxy_logits, dim=-1)
+
+        bigrams = _extract_bigrams_tensor(input_ids)
+        masks = self.hash_fn.mask_batch(bigrams, device=scores.device, dtype=torch.bool)[:, :vocab]
+        L_full = proxy_probs.masked_fill(~masks, 0.0).sum(dim=-1, keepdim=True)
+
+        k = min(self.topk, vocab)
+        if self.topk_mode == "split":
+            idx_src = proxy_logits.topk(k, dim=-1).indices
+            idx_dst = scores[:, :vocab].topk(k, dim=-1).indices
+            q_src = proxy_probs.gather(1, idx_src)
+            m_src = masks.gather(1, idx_src).to(q_src.dtype)
+            L_src = (q_src * m_src).sum(dim=-1, keepdim=True) / q_src.sum(
+                dim=-1, keepdim=True
+            ).clamp(min=1e-12)
+            r_src = q_src * (m_src - L_src)
+        elif self.topk_mode == "teacher":
+            idx_src = idx_dst = scores[:, :vocab].topk(k, dim=-1).indices
+            q_src = proxy_probs.gather(1, idx_src)
+            m_src = masks.gather(1, idx_src).to(q_src.dtype)
+            r_src = q_src * (m_src - L_full)
+        else:
+            idx_src = idx_dst = proxy_logits.topk(k, dim=-1).indices
+            q_src = proxy_probs.gather(1, idx_src)
+            m_src = masks.gather(1, idx_src).to(q_src.dtype)
+            r_src = q_src * (m_src - L_full)
+
+        W_src = self.W[idx_src]
+        W_dst = W_src if idx_dst is idx_src else self.W[idx_dst]
+        v_dir = torch.einsum("bk,bkd->bd", r_src, W_src)
+        ww_dst = torch.einsum("bkd,bd->bk", W_dst, v_dir) * self.inv_scale
+
+        if self.alpha != 1.0:
+            if idx_dst is idx_src and self.topk_mode != "split":
+                r_dst = r_src
+            else:
+                q_dst = proxy_probs.gather(1, idx_dst)
+                m_dst = masks.gather(1, idx_dst).to(q_dst.dtype)
+                r_dst = q_dst * (m_dst - L_full)
+            delta_dst = (1.0 - self.alpha) * r_dst + self.alpha * ww_dst
+        else:
+            delta_dst = ww_dst
+
+        if self.eos_token_id is not None and self.eos_token_id < scores.shape[-1]:
+            active = scores.argmax(dim=-1).ne(self.eos_token_id).to(delta_dst.dtype)
+            delta_dst.mul_(active.unsqueeze(-1))
+
+        scores.scatter_add_(1, idx_dst, (self.lam * delta_dst).to(scores.dtype))
+        return scores
+
+
 __all__ = [
     "RadioactiveLogitsProcessor",
     "ADSLogitsProcessor",
+    "LoRAADSLogitsProcessor",
     "CachedProxyModel",
 ]
