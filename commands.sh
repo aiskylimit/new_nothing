@@ -1,4 +1,4 @@
-#2
+#2 -f-/mnt/local/aiskylimit_new_nothing/adfp/experiments/final/ +a
 #adfp-lora
 #v1
 
