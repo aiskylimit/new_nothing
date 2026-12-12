@@ -1,4 +1,4 @@
-#1 +120
+#2 -0-10
 #adfp-gate
 #v1
 
@@ -9,7 +9,6 @@
 #2 -f-/mnt/local/aiskylimit_new_nothing/adfp/trace_collect_parts/trace_collect.7z.000 +a
 
 # sleep 20
-kill -9 402596 406189 402597
 # kill -9 $(nvidia-smi -i 0,1,2,3 --query-compute-apps=pid --format=csv,noheader)
 nvidia-smi
 
