@@ -402,6 +402,7 @@ def _compute_surrogates(
     m_proxy: torch.Tensor,
     L_proxy: torch.Tensor,
     teacher_logits: torch.Tensor,
+    teacher_logits_raw: torch.Tensor,
     W_p_raw: torch.Tensor,
     W_p_norm: torch.Tensor,
     mean_wp_norm_sq: float,
@@ -410,6 +411,8 @@ def _compute_surrogates(
     x_pre_norm: torch.Tensor | None,
     topk: int,
     alphas: Sequence[float] = (0.2, 0.4, 0.6, 0.8),
+    self_taus: Sequence[float] = (1.0, 1.5, 2.0),
+    teacher_alphas: Sequence[float] = (0.4, 0.6, 0.8),
 ) -> Tuple[Dict[str, torch.Tensor], Dict[str, float]]:
     """Compute all ADFP and LoRA-ADFP surrogates in proxy/teacher vocab space."""
     v_p = min(q_proxy.numel(), W_p_raw.shape[0])
@@ -499,6 +502,54 @@ def _compute_surrogates(
     ww_norm_noflip = torch.zeros_like(r)
     ww_norm_noflip[idx_t] = noflip_vals
     surrogates["lora_norm_split_noflip"] = ww_norm_noflip
+
+    # Gate 1c: Teacher lm_head top-k split + shrinkage
+    v_t_lim = min(v_p, W_t_norm.shape[0], teacher_logits_raw.numel())
+    idx_p_t = idx_p[idx_p < v_t_lim]
+    idx_t_t = idx_t[idx_t < v_t_lim]
+    q_kp_t = q[idx_p_t]
+    m_kp_t = m[idx_p_t]
+    L_kp_t = (q_kp_t * m_kp_t).sum() / q_kp_t.sum().clamp(min=1e-12)
+    r_kp_t = q_kp_t * (m_kp_t - L_kp_t)
+    v_t_split = torch.matmul(r_kp_t, W_t_norm[idx_p_t])
+    ww_t_topk_split = torch.zeros_like(r)
+    ww_t_topk_split[idx_t_t] = torch.matmul(W_t_norm[idx_t_t], v_t_split)
+    surrogates["lora_teacher_norm_split_a1"] = ww_t_topk_split
+
+    for ta in teacher_alphas:
+        ta_f = float(ta)
+        d_ta = torch.zeros_like(r)
+        d_ta[idx_t_t] = (1.0 - ta_f) * r[idx_t_t] + ta_f * ww_t_topk_split[idx_t_t]
+        surrogates[f"lora_teacher_norm_split_a{ta_f:g}"] = d_ta
+
+    # Gate 1b: Zero-cost teacher baselines (0 proxy, 0 train)
+    z_t_raw = teacher_logits_raw[:v_t_lim].float()
+    m_t_lim = m[:v_t_lim]
+    for tau in self_taus:
+        tau_f = float(tau)
+        tau_tag = f"{tau_f:g}"
+        p_tau = F.softmax(z_t_raw / max(tau_f, 1e-6), dim=-1)
+        L_tau = (p_tau * m_t_lim).sum()
+        r_tau = p_tau * (m_t_lim - L_tau)
+
+        out_self_adfp = torch.zeros_like(r)
+        out_self_adfp[:v_t_lim] = r_tau
+        surrogates[f"self_proxy_teacher_tau{tau_tag}"] = out_self_adfp
+
+        p_tk = p_tau[idx_t_t]
+        m_tk = m_t_lim[idx_t_t]
+        L_tk = (p_tk * m_tk).sum() / p_tk.sum().clamp(min=1e-12)
+        r_tk_zero = p_tk * (m_tk - L_tk)
+        v_self = torch.matmul(r_tk_zero, W_t_norm[idx_t_t])
+        ww_self = torch.matmul(W_t_norm[idx_t_t], v_self)
+        out_self_lora = torch.zeros_like(r)
+        out_self_lora[idx_t_t] = 0.2 * r_tau[idx_t_t] + 0.8 * ww_self
+        self_lora_name = (
+            "self_lora_teacher_a0.8"
+            if abs(tau_f - 1.0) < 1e-9
+            else f"self_lora_teacher_tau{tau_tag}_a0.8"
+        )
+        surrogates[self_lora_name] = out_self_lora
 
     # 7. RMSNorm-corrected LoRA NTK surrogate (when available)
     if norm_gamma is not None and x_pre_norm is not None:
@@ -614,10 +665,27 @@ def print_summary_table(payload: Dict[str, Any]) -> None:
             f"FD check (eps vs 2*eps): cos={fd_check.get('cos_sim'):.6f}, "
             f"rel_l2={fd_check.get('rel_l2'):.2e}"
         )
+    proxy_fd_check = payload.get("proxy_fd_self_check")
+    if proxy_fd_check:
+        print(
+            f"Proxy FD check (eps vs 2*eps): cos={proxy_fd_check.get('cos_sim'):.6f}, "
+            f"rel_l2={proxy_fd_check.get('rel_l2'):.2e}"
+        )
     structural = overall.get("structural", {})
     if structural:
         parts = [f"{k}={v:.4f}" for k, v in sorted(structural.items())]
         print("Structural:", " | ".join(parts))
+
+    by_ent = payload.get("by_entropy", {})
+    if by_ent:
+        canonical = [b for b, _, _ in _ENTROPY_BUCKETS if b in by_ent]
+        extras = [b for b in by_ent.keys() if b not in canonical]
+        b_names = canonical + extras
+        b_counts = {b: int(by_ent[b].get("num_positions", 0)) for b in b_names}
+        print("Entropy bins: " + " | ".join(f"{b}={b_counts[b]}" for b in b_names))
+    else:
+        b_names = []
+        b_counts = {}
 
     header = f"{'Surrogate':<28} {'ParetoEff':>10} {'Pearson':>10} {'Spearman':>10} {'Top1':>8} {'Sign':>8}"
     print(header)
@@ -632,20 +700,17 @@ def print_summary_table(payload: Dict[str, Any]) -> None:
             f"{_fmt(stats.get('sign_match')):>8}"
         )
 
-    by_ent = payload.get("by_entropy", {})
     if by_ent:
         print("\nBy proxy entropy (pareto_eff):")
-        canonical = [b for b, _, _ in _ENTROPY_BUCKETS if b in by_ent]
-        extras = [b for b in by_ent.keys() if b not in canonical]
-        b_names = canonical + extras
-        sub_hdr = f"{'Surrogate':<28} " + " ".join(f"{b:>14}" for b in b_names)
+        col_hdrs = [f"{b}(n={b_counts[b]})" for b in b_names]
+        sub_hdr = f"{'Surrogate':<28} " + " ".join(f"{lbl:>20}" for lbl in col_hdrs)
         print(sub_hdr)
         for name in overall.get("surrogates", {}).keys():
             vals = []
             for b in b_names:
                 v = by_ent[b].get("surrogates", {}).get(name, {}).get("pareto_eff")
                 vals.append(f"{v:.4f}" if isinstance(v, (int, float)) else "n/a")
-            print(f"{name:<28} " + " ".join(f"{v:>14}" for v in vals))
+            print(f"{name:<28} " + " ".join(f"{v:>20}" for v in vals))
 
 
 def summarize_directory(summary_dir: Path) -> None:
@@ -680,6 +745,32 @@ def summarize_directory(summary_dir: Path) -> None:
             v = p.get("overall", {}).get("surrogates", {}).get(s_name, {}).get("pareto_eff")
             vals.append(f"{v:.4f}" if isinstance(v, (int, float)) else "n/a")
         print(f"{s_name:<28} " + " ".join(f"{v:>20}" for v in vals))
+
+    # Gate 2 Oracle Verdict summary (when proxy_exact_fd was evaluated)
+    for name, p in payloads:
+        surr_map = p.get("overall", {}).get("surrogates", {})
+        if "proxy_exact_fd" in surr_map and "adfp_orig" in surr_map:
+            oracle = surr_map["proxy_exact_fd"]
+            adfp = surr_map["adfp_orig"]
+            op = oracle.get("pareto_eff")
+            ap = adfp.get("pareto_eff")
+            print(f"\n=== GATE 2 CROSS-FAMILY ORACLE VERDICT ({name}) ===")
+            print(
+                f"Qwen_exact_FD (proxy_exact_fd): ParetoEff={op:.4f} | "
+                f"Pearson={oracle.get('pearson_topk'):.4f} | Spearman={oracle.get('spearman_topk'):.4f}"
+            )
+            print(
+                f"Qwen_adfp_orig (adfp_orig):     ParetoEff={ap:.4f} | "
+                f"Pearson={adfp.get('pearson_topk'):.4f} | Spearman={adfp.get('spearman_topk'):.4f}"
+            )
+            if isinstance(op, (int, float)) and isinstance(ap, (int, float)):
+                diff = op - ap
+                verdict = (
+                    "PASS (cross-family Sigma_h transfers positively)"
+                    if diff > 0
+                    else "FAIL (Sigma_h is architecture-specific; proxy_exact_fd < adfp_orig)"
+                )
+                print(f"Delta ParetoEff (Oracle - ADFP): {diff:+.4f} -> {verdict}")
 
 
 def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
@@ -782,15 +873,67 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
         args.proxy_model, label="proxy"
     ) == resolve_local_model_path(args.student_model, label="student")
 
+    oracle_proxy_active = bool(args.oracle_proxy_lora and not same_proxy_student)
+    resolved_proxy_lora_mode = "disabled"
     if same_proxy_student:
         proxy_model = student_model
         proxy_tokenizer = student_tokenizer
     else:
-        proxy_spec = ModelSpec(name=args.proxy_model, dtype="bfloat16")
+        proxy_dtype = "float32" if oracle_proxy_active else "bfloat16"
+        proxy_spec = ModelSpec(name=args.proxy_model, dtype=proxy_dtype)
         proxy_tokenizer = load_tokenizer(proxy_spec, padding_side="left")
         proxy_model = load_causal_lm(proxy_spec)
         _maybe_resize_embeddings(proxy_model, len(proxy_tokenizer))
-        proxy_model.eval().to(device)
+        if oracle_proxy_active:
+            if hasattr(proxy_model, "config"):
+                proxy_model.config.use_cache = False
+            p_ckpt_dir = (
+                _discover_lora_checkpoint(
+                    args.exp_root, args.dataset, args.proxy_model, args.proxy_lora_dir
+                )
+                if args.proxy_lora_mode == "checkpoint"
+                else None
+            )
+            if p_ckpt_dir is not None:
+                proxy_model = PeftModel.from_pretrained(
+                    proxy_model, p_ckpt_dir, is_trainable=True, local_files_only=True
+                )
+                resolved_proxy_lora_mode = f"checkpoint({p_ckpt_dir.parent.name})"
+            else:
+                if args.proxy_lora_mode == "checkpoint":
+                    print(
+                        f"[Gate 2] No proxy checkpoint found for {args.proxy_model} ({args.dataset}); "
+                        f"falling back to warmup={args.warmup_steps} steps.",
+                        flush=True,
+                    )
+                p_lora_cfg = LoraConfig(
+                    r=128,
+                    lora_alpha=128,
+                    lora_dropout=0.0,
+                    bias="none",
+                    task_type="CAUSAL_LM",
+                    target_modules=_LORA_TARGET_MODULES,
+                )
+                proxy_model = get_peft_model(proxy_model, p_lora_cfg)
+                if args.proxy_lora_mode in ("warmup", "checkpoint") and args.warmup_steps > 0:
+                    proxy_model.to(device)
+                    _run_lora_warmup(
+                        proxy_model,
+                        proxy_tokenizer,
+                        traces[args.num_traces :] or traces,
+                        dataset=args.dataset,
+                        warmup_steps=args.warmup_steps,
+                        max_seq_len=args.max_seq_len,
+                        device=device,
+                    )
+                    resolved_proxy_lora_mode = f"warmup({args.warmup_steps})"
+                else:
+                    resolved_proxy_lora_mode = "init"
+            proxy_model.eval().to(device)
+            for p_name, p_param in proxy_model.named_parameters():
+                p_param.requires_grad_("lora_" in p_name)
+        else:
+            proxy_model.eval().to(device)
 
     # Unembedding matrices (float32 on GPU)
     W_p_raw = proxy_model.get_output_embeddings().weight.detach().to(device=device, dtype=torch.float32)
@@ -843,6 +986,28 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
     s_map_idx = t2s_map.clone()
     s_map_idx[s_map_idx < 0] = s_vocab
 
+    if oracle_proxy_active:
+        t2p_overlap = compute_overlap(teacher_tokenizer, proxy_tokenizer)
+        t2p_map = t2p_overlap.source_to_target.to(device)
+        if t2p_map.shape[0] < t_vocab:
+            pad_tp = torch.full((t_vocab,), -1, device=device, dtype=torch.long)
+            pad_tp[: t2p_map.shape[0]] = t2p_map
+            t2p_map = pad_tp
+        else:
+            t2p_map = t2p_map[:t_vocab]
+
+        p_vocab_len = len(proxy_tokenizer)
+        p_shared_mask = torch.zeros(p_vocab_len, dtype=torch.bool, device=device)
+        for tok_str, idx in proxy_tokenizer.get_vocab().items():
+            if tok_str in t2p_overlap.shared_token_strings and idx < p_vocab_len:
+                p_shared_mask[idx] = True
+        p_map_idx = t2p_map.clone()
+        p_map_idx[p_map_idx < 0] = p_vocab_len
+    else:
+        t2p_map = None
+        p_shared_mask = None
+        p_map_idx = None
+
     add_system = args.dataset == "oasst1"
     builder = PromptBuilder(system_prompt=OASST1_SYSTEM_PROMPT if add_system else None)
     rng = random.Random(args.seed)
@@ -851,6 +1016,7 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
     per_trace = max(1, (args.num_positions + len(eval_traces) - 1) // len(eval_traces))
     records: List[Dict[str, Any]] = []
     fd_self_check: Dict[str, float] | None = None
+    proxy_fd_self_check: Dict[str, float] | None = None
 
     pbar = tqdm(total=args.num_positions, desc=f"Step 0 NTK ({Path(args.student_model).name})")
     try:
@@ -877,23 +1043,45 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
             s_end_to_idx = {int(end): i for i, (_, end) in enumerate(s_offsets)}
             s_enc_len = len(s_ids_list)
 
-            # Align teacher response token positions to student token positions by response-relative offset
+            # Align teacher response token positions to student (and proxy when oracle active)
             resp_start_t = len(prompt_t)
             resp_start_s = len(prompt_s)
+            if oracle_proxy_active:
+                prompt_p = _prompt_from_row(builder, proxy_tokenizer, row, add_system=add_system)
+                full_p = prompt_p + resp_txt
+                p_enc = proxy_tokenizer(full_p, add_special_tokens=False, return_offsets_mapping=True)
+                p_ids_list = p_enc["input_ids"]
+                p_offsets = p_enc["offset_mapping"]
+                p_end_to_idx = {int(end): i for i, (_, end) in enumerate(p_offsets)}
+                p_enc_len = len(p_ids_list)
+                resp_start_p = len(prompt_p)
+            else:
+                p_ids_list = []
+                p_end_to_idx = {}
+                p_enc_len = 0
+                resp_start_p = 0
+
             aligned_pairs = []
             for t_pos, (_, t_end) in enumerate(t_offsets):
                 if t_end <= resp_start_t or t_pos < 1 or t_pos >= len(t_ids_list) - 1:
                     continue
                 rel_end = int(t_end) - resp_start_t
                 s_pos = s_end_to_idx.get(resp_start_s + rel_end)
-                if s_pos is not None and 1 <= s_pos < s_enc_len - 1:
-                    aligned_pairs.append((t_pos, s_pos))
+                if s_pos is None or not (1 <= s_pos < s_enc_len - 1):
+                    continue
+                if oracle_proxy_active:
+                    p_pos = p_end_to_idx.get(resp_start_p + rel_end)
+                    if p_pos is None or not (1 <= p_pos < p_enc_len - 1):
+                        continue
+                    aligned_pairs.append((t_pos, s_pos, p_pos))
+                else:
+                    aligned_pairs.append((t_pos, s_pos, -1))
 
             # Truncate candidate positions to max_seq_len
             aligned_pairs = [
-                (tp, sp)
-                for tp, sp in aligned_pairs
-                if tp < args.max_seq_len and sp < args.max_seq_len
+                (tp, sp, pp)
+                for tp, sp, pp in aligned_pairs
+                if tp < args.max_seq_len and sp < args.max_seq_len and (not oracle_proxy_active or pp < args.max_seq_len)
             ]
             if not aligned_pairs:
                 continue
@@ -912,10 +1100,15 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
                         proxy_logits_seq = student_model(
                             input_ids=t_prefix_full, use_cache=False
                         ).logits[0].float()
+                elif oracle_proxy_active:
+                    with proxy_model.disable_adapter():
+                        proxy_logits_seq = proxy_model(
+                            input_ids=t_prefix_full, use_cache=False
+                        ).logits[0].float()
                 else:
                     proxy_logits_seq = proxy_model(input_ids=t_prefix_full, use_cache=False).logits[0].float()
 
-            for t_pos, s_pos in chosen:
+            for t_pos, s_pos, p_pos in chosen:
                 if len(records) >= args.num_positions:
                     break
 
@@ -968,7 +1161,8 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
                     )
                     fd_self_check = {"cos_sim": cos_chk, "rel_l2": rel_l2}
 
-                t_logits_pos = teacher_logits_seq[t_pos] / max(args.temperature, 1e-6)
+                t_logits_raw_pos = teacher_logits_seq[t_pos]
+                t_logits_pos = t_logits_raw_pos / max(args.temperature, 1e-6)
                 p_logits_pos = proxy_logits_seq[t_pos]
 
                 v_p = min(p_logits_pos.numel(), teacher_mask.numel())
@@ -984,6 +1178,7 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
                     m_proxy=m_proxy,
                     L_proxy=L_proxy,
                     teacher_logits=t_logits_pos[:v_p],
+                    teacher_logits_raw=t_logits_raw_pos,
                     W_p_raw=W_p_raw,
                     W_p_norm=W_p_norm,
                     mean_wp_norm_sq=mean_wp_norm_sq,
@@ -992,7 +1187,47 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
                     x_pre_norm=x_pre_norm,
                     topk=args.topk,
                     alphas=args.alphas,
+                    self_taus=args.self_taus,
                 )
+
+                if oracle_proxy_active:
+                    p_prefix = torch.tensor(
+                        [p_ids_list[: p_pos + 1]], dtype=torch.long, device=device
+                    )
+                    p_vocab_out = proxy_model.get_output_embeddings().weight.shape[0]
+                    p_green = torch.zeros(p_vocab_out + 1, device=device, dtype=torch.bool)
+                    p_green.scatter_(0, p_map_idx[:t_vocab_m], teacher_mask[:t_vocab_m])
+                    p_green = p_green[:p_vocab_out]
+                    p_shared = p_shared_mask[:p_vocab_out]
+
+                    def _proxy_loss_fn(logits_1d: torch.Tensor) -> torch.Tensor:
+                        q_p = F.softmax(logits_1d, dim=-1)
+                        g_mass = (q_p * p_green.to(q_p.dtype)).sum()
+                        s_mass = (q_p * p_shared.to(q_p.dtype)).sum().clamp(min=1e-12)
+                        return g_mass / s_mass
+
+                    delta_proxy_exact, _, _, p_grad_norm = compute_exact_lora_ntk(
+                        proxy_model, p_prefix, p_pos, _proxy_loss_fn, eps=1e-3
+                    )
+                    if proxy_fd_self_check is None and p_grad_norm > 0.0:
+                        delta_p_2eps, _, _, _ = compute_exact_lora_ntk(
+                            proxy_model, p_prefix, p_pos, _proxy_loss_fn, eps=2e-3
+                        )
+                        p_cos = float(
+                            F.cosine_similarity(
+                                delta_proxy_exact.unsqueeze(0), delta_p_2eps.unsqueeze(0)
+                            ).item()
+                        )
+                        p_rel = float(
+                            (delta_proxy_exact - delta_p_2eps).norm().item()
+                            / max(delta_proxy_exact.norm().item(), 1e-12)
+                        )
+                        proxy_fd_self_check = {"cos_sim": p_cos, "rel_l2": p_rel}
+
+                    valid_tp = (t2p_map[:v_p] >= 0) & (t2p_map[:v_p] < delta_proxy_exact.numel())
+                    proxy_exact_fd_t = torch.zeros_like(surrogates["adfp_orig"])
+                    proxy_exact_fd_t[:v_p][valid_tp] = delta_proxy_exact[t2p_map[:v_p][valid_tp]]
+                    surrogates["proxy_exact_fd"] = proxy_exact_fd_t
 
                 # Candidate set: top-k teacher tokens mapped to student vocab
                 k = min(args.topk, v_p)
@@ -1070,14 +1305,18 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
             "same_proxy_student": same_proxy_student,
             "lora_mode_requested": args.lora_mode,
             "lora_mode_resolved": resolved_lora_mode,
+            "oracle_proxy_lora": oracle_proxy_active,
+            "proxy_lora_mode_resolved": resolved_proxy_lora_mode,
             "traces_path": str(traces_path) if traces_path else "generated",
             "hash_path": str(hash_path) if hash_path else "default(seed=42,gamma=0.5)",
             "topk": args.topk,
             "alphas": list(args.alphas),
+            "self_taus": list(args.self_taus),
             "temperature": args.temperature,
             "seed": args.seed,
         },
         "fd_self_check": fd_self_check,
+        "proxy_fd_self_check": proxy_fd_self_check,
         "overall": overall,
         "by_entropy": by_entropy,
     }
@@ -1129,6 +1368,25 @@ def build_parser() -> argparse.ArgumentParser:
         default=[0.2, 0.4, 0.6, 0.8],
         help="Damping/shrinkage weights for (1 - alpha) * r + alpha * WW^T r.",
     )
+    parser.add_argument(
+        "--self-taus",
+        nargs="+",
+        type=float,
+        default=[1.0, 1.5, 2.0],
+        help="Temperatures for Gate 1 zero-cost teacher self-proxy baselines.",
+    )
+    parser.add_argument(
+        "--oracle-proxy-lora",
+        action="store_true",
+        help="Gate 2: compute exact LoRA NTK on proxy model and evaluate on student ground-truth.",
+    )
+    parser.add_argument(
+        "--proxy-lora-mode",
+        type=str,
+        default="checkpoint",
+        choices=["init", "warmup", "checkpoint"],
+    )
+    parser.add_argument("--proxy-lora-dir", type=Path, default=None)
     parser.add_argument("--temperature", type=float, default=0.7)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--use-gold-solutions", action="store_true")

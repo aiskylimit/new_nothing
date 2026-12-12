@@ -1,5 +1,5 @@
-#2 +a
-#adfp-lora
+#1 +120
+#adfp-gate
 #v2
 
 
