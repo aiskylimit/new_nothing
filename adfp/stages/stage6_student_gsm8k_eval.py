@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
 import gc
 import inspect
 import json
 import os
 import re
-import shutil
-import tempfile
+import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,15 +39,6 @@ _LORA_WEIGHT_FILES = (
     "adapter_model.bin",
     "model.safetensors",
     "pytorch_model.bin",
-)
-_LORA_KEY_PARTS = frozenset(
-    {"lora_A", "lora_B", "lora_embedding_A", "lora_embedding_B", "lora_magnitude_vector"}
-)
-_FROZEN_EMBED_SUFFIXES = (
-    "lm_head.weight",
-    "lm_head.bias",
-    "embed_tokens.weight",
-    "wte.weight",
 )
 _CHECKPOINT_RE = re.compile(r"^checkpoint-(\d+)$")
 _GSM8K_NUM_PATTERN = re.compile(r"[-+]?\d+(?:,\d{3})*(?:\.\d+)?(?:/\d+)?")
@@ -363,6 +352,41 @@ def _build_split_prompts(
     return items
 
 
+def _all_ranks_ok(accelerator: Accelerator, ok: bool) -> bool:
+    """Return True iff every rank passed True into this collective check."""
+    if accelerator.num_processes <= 1:
+        return ok
+    flag = torch.tensor(
+        [1 if ok else 0], dtype=torch.int64, device=accelerator.device
+    )
+    reduced = accelerator.reduce(flag, reduction="sum")
+    return int(reduced.item()) == accelerator.num_processes
+
+
+def _check_vllm_lora_keys(lora_dir: Path) -> str | None:
+    """Validate safetensors LoRA keys against vLLM's name parser without loading weights."""
+    weight_path = lora_dir / "adapter_model.safetensors"
+    if not weight_path.is_file():
+        return None
+    try:
+        from safetensors import safe_open
+        from vllm.lora.utils import parse_fine_tuned_lora_name
+    except ImportError:
+        return None
+    try:
+        with safe_open(str(weight_path), framework="pt", device="cpu") as f:
+            for key in f.keys():
+                try:
+                    parse_fine_tuned_lora_name(key, None)
+                except ValueError as exc:
+                    return f"{type(exc).__name__}: {exc}"
+                except (TypeError, AttributeError):
+                    return None
+    except Exception as exc:
+        return f"{type(exc).__name__}: {exc}"
+    return None
+
+
 def _isolate_gpu_for_vllm_worker(local_rank: int) -> str | None:
     """Restrict CUDA_VISIBLE_DEVICES to the single GPU of local_rank for vLLM workers."""
     prev = os.environ.get("CUDA_VISIBLE_DEVICES")
@@ -373,169 +397,6 @@ def _isolate_gpu_for_vllm_worker(local_rank: int) -> str | None:
         target = str(local_rank)
     os.environ["CUDA_VISIBLE_DEVICES"] = target
     return prev
-
-
-def _is_lora_weight_key(key: str) -> bool:
-    """Return True if a checkpoint tensor key belongs to LoRA adapter weights."""
-    return any(part in _LORA_KEY_PARTS for part in key.split("."))
-
-
-def _is_frozen_embedding_or_lm_head_key(key: str) -> bool:
-    """Return True if key is a frozen embedding/lm_head weight saved by PEFT."""
-    parts = key.split(".")
-    if "modules_to_save" in parts or "original_module" in parts:
-        return False
-    return any(key == suf or key.endswith("." + suf) for suf in _FROZEN_EMBED_SUFFIXES)
-
-
-def _find_adapter_weight_file(lora_dir: Path) -> Path | None:
-    """Locate the primary PEFT adapter weight file in lora_dir."""
-    for fname in ("adapter_model.safetensors", "adapter_model.bin"):
-        candidate = lora_dir / fname
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def _load_torch_bin_state(weight_path: Path) -> dict[str, Any]:
-    """Load a PyTorch .bin adapter state dict safely on CPU."""
-    try:
-        state = torch.load(weight_path, map_location="cpu", weights_only=True)
-    except (TypeError, RuntimeError):
-        state = torch.load(weight_path, map_location="cpu", weights_only=False)
-    if not isinstance(state, dict):
-        raise ValueError(f"Expected dict state in {weight_path}, got {type(state).__name__}")
-    return state
-
-
-def _read_adapter_key_shapes(weight_path: Path) -> dict[str, tuple[int, ...]]:
-    """Read tensor keys and shapes from an adapter checkpoint without loading large tensors."""
-    if weight_path.suffix == ".safetensors":
-        from safetensors import safe_open
-
-        shapes: dict[str, tuple[int, ...]] = {}
-        with safe_open(str(weight_path), framework="pt", device="cpu") as f:
-            for key in f.keys():
-                shapes[key] = tuple(f.get_slice(key).get_shape())
-        return shapes
-
-    state = _load_torch_bin_state(weight_path)
-    return {k: tuple(v.shape) for k, v in state.items() if isinstance(v, torch.Tensor)}
-
-
-def _get_base_model_vocab_size(base_model: str) -> int | None:
-    """Inspect local base model config vocab_size without loading weights."""
-    try:
-        resolved_base = resolve_local_model_path(base_model, label="model")
-        model_cfg = AutoConfig.from_pretrained(resolved_base, local_files_only=True)
-        model_vocab = getattr(model_cfg, "vocab_size", None)
-        return int(model_vocab) if model_vocab is not None else None
-    except Exception:
-        return None
-
-
-def _inspect_vllm_lora_compat(
-    ckpt: StudentCheckpoint,
-    model_vocab: int | None,
-) -> tuple[str, list[str]]:
-    """Classify an adapter checkpoint for vLLM LoRA compatibility.
-
-    Returns ("clean" | "sanitize" | "unsupported", details).
-    """
-    if ckpt.has_modules_to_save:
-        return "unsupported", ["modules_to_save is set"]
-
-    weight_path = _find_adapter_weight_file(ckpt.lora_dir)
-    if weight_path is None:
-        return "unsupported", ["missing adapter_model weight file"]
-
-    try:
-        key_shapes = _read_adapter_key_shapes(weight_path)
-    except Exception as exc:
-        return "unsupported", [f"failed reading adapter weights: {exc}"]
-
-    lora_keys: list[str] = []
-    frozen_embed_keys: list[str] = []
-    other_keys: list[str] = []
-
-    for key in key_shapes:
-        if _is_lora_weight_key(key):
-            lora_keys.append(key)
-        elif _is_frozen_embedding_or_lm_head_key(key):
-            frozen_embed_keys.append(key)
-        else:
-            other_keys.append(key)
-
-    if not lora_keys:
-        return "unsupported", ["no LoRA weight tensors found"]
-    if not frozen_embed_keys and not other_keys:
-        return "clean", []
-    if other_keys:
-        return "unsupported", sorted(other_keys)
-
-    if model_vocab is None:
-        return "unsupported", ["cannot verify embedding shape because model vocab_size is unknown"]
-
-    vocab_limit = int(model_vocab)
-    for key in sorted(frozen_embed_keys):
-        shape = key_shapes[key]
-        if not shape or shape[0] > vocab_limit:
-            return "unsupported", [f"{key} shape={shape} exceeds model_vocab={vocab_limit}"]
-
-    return "sanitize", sorted(frozen_embed_keys)
-
-
-@contextmanager
-def _prepare_vllm_lora_dir(
-    ckpt: StudentCheckpoint,
-    model_vocab: int | None,
-    *,
-    log: bool = False,
-):
-    """Yield a vLLM-compatible LoRA directory, stripping frozen embed/lm_head keys in a tempdir if needed."""
-    mode, details = _inspect_vllm_lora_compat(ckpt, model_vocab)
-    if mode == "clean":
-        yield ckpt.lora_dir
-        return
-    if mode != "sanitize":
-        raise RuntimeError(f"Checkpoint {ckpt.lora_dir} is not vLLM-LoRA compatible: {details}")
-
-    weight_path = _find_adapter_weight_file(ckpt.lora_dir)
-    if weight_path is None:
-        raise RuntimeError(f"Missing adapter weight file in {ckpt.lora_dir}")
-
-    from safetensors.torch import save_file
-
-    with tempfile.TemporaryDirectory(prefix="stage6_vllm_lora_") as tmp_dir:
-        tmp_path = Path(tmp_dir)
-        shutil.copy2(ckpt.lora_dir / "adapter_config.json", tmp_path / "adapter_config.json")
-
-        filtered_tensors: dict[str, torch.Tensor] = {}
-        if weight_path.suffix == ".safetensors":
-            from safetensors import safe_open
-
-            with safe_open(str(weight_path), framework="pt", device="cpu") as f:
-                for key in f.keys():
-                    if _is_lora_weight_key(key):
-                        filtered_tensors[key] = f.get_tensor(key)
-        else:
-            state = _load_torch_bin_state(weight_path)
-            for key, value in state.items():
-                if isinstance(value, torch.Tensor) and _is_lora_weight_key(key):
-                    filtered_tensors[key] = value
-
-        save_file(
-            filtered_tensors,
-            str(tmp_path / "adapter_model.safetensors"),
-            metadata={"format": "pt"},
-        )
-        if log:
-            print(
-                f"[Stage 6 vLLM] Stripped frozen non-LoRA keys {details} for "
-                f"{ckpt.run_dir.name} into temporary adapter dir.",
-                flush=True,
-            )
-        yield tmp_path
 
 
 def _resolve_backend(
@@ -565,24 +426,22 @@ def _resolve_backend(
         print(f"[Stage 6] {msg} Falling back to HF.", flush=True)
         return "hf"
 
-    model_vocab = _get_base_model_vocab_size(base_model)
-    if model_vocab is not None and len(student_tokenizer) > model_vocab:
-        msg = (
-            f"Tokenizer vocab ({len(student_tokenizer)}) > model vocab ({model_vocab})."
-        )
-        if requested_backend == "vllm":
-            raise RuntimeError(msg + " Re-run with --backend hf.")
-        print(f"[Stage 6] {msg} Falling back to HF.", flush=True)
-        return "hf"
-
-    for ckpt in group_ckpts:
-        mode, details = _inspect_vllm_lora_compat(ckpt, model_vocab)
-        if mode == "unsupported":
-            msg = f"LoRA adapter {ckpt.run_dir.name} has vLLM-incompatible weights: {details}."
+    try:
+        resolved_base = resolve_local_model_path(base_model, label="model")
+        model_cfg = AutoConfig.from_pretrained(resolved_base, local_files_only=True)
+        model_vocab = getattr(model_cfg, "vocab_size", None)
+        if model_vocab is not None and len(student_tokenizer) > int(model_vocab):
+            msg = (
+                f"Tokenizer vocab ({len(student_tokenizer)}) > model vocab ({model_vocab})."
+            )
             if requested_backend == "vllm":
                 raise RuntimeError(msg + " Re-run with --backend hf.")
             print(f"[Stage 6] {msg} Falling back to HF.", flush=True)
             return "hf"
+    except RuntimeError:
+        raise
+    except Exception:
+        pass
 
     return "vllm"
 
@@ -666,61 +525,72 @@ def _eval_group_vllm(
     vllm_max_model_len: int | None,
     vllm_enforce_eager: bool,
     vllm_chunk_size: int,
-) -> None:
-    """Evaluate all checkpoints sharing a base model using vLLM LoRA."""
+) -> Tuple[List[Path], List[Tuple[StudentCheckpoint, str]]]:
+    """Evaluate all checkpoints sharing a base model using vLLM LoRA, skipping failing ones."""
     from vllm import LLM, SamplingParams
     from vllm.inputs import TokensPrompt
     from vllm.lora.request import LoRARequest
 
-    prev_cuda_visible = None
-    prev_v1_mp = None
-    tp_size = vllm_tp_size
-    if accelerator.num_processes > 1:
-        if vllm_tp_size != 1:
-            raise ValueError(
-                "Do not combine accelerate multi-process launch with --vllm-tp-size > 1."
-            )
-        tp_size = 1
-        prev_cuda_visible = _isolate_gpu_for_vllm_worker(accelerator.local_process_index)
-        prev_v1_mp = os.environ.get("VLLM_ENABLE_V1_MULTIPROCESSING")
-        os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "1"
+    if accelerator.num_processes > 1 and vllm_tp_size != 1:
+        raise ValueError(
+            "Do not combine accelerate multi-process launch with --vllm-tp-size > 1."
+        )
 
     max_lora_rank = max(16, max((ckpt.lora_rank for ckpt, _ in group_tasks), default=16))
     resolved_base = resolve_local_model_path(base_model, label="model")
-    llm_kwargs: dict[str, Any] = dict(
-        model=resolved_base,
-        dtype=cfg.student_dtype,
-        tensor_parallel_size=tp_size,
-        gpu_memory_utilization=vllm_gpu_memory_utilization,
-        enforce_eager=vllm_enforce_eager,
-        enable_prefix_caching=False,
-        enable_lora=True,
-        max_lora_rank=max_lora_rank,
-        seed=cfg.seed,
-        trust_remote_code=False,
-    )
-    if vllm_max_model_len is not None and vllm_max_model_len > 0:
-        llm_kwargs["max_model_len"] = vllm_max_model_len
-    try:
-        from vllm.engine.arg_utils import EngineArgs
 
-        if "async_scheduling" in inspect.signature(EngineArgs.__init__).parameters:
-            llm_kwargs["async_scheduling"] = False
-    except Exception:
-        pass
-
-    try:
-        llm = LLM(**llm_kwargs)
-    finally:
+    def _create_llm():
+        prev_cuda_visible = None
+        prev_v1_mp = None
+        tp_size = vllm_tp_size
         if accelerator.num_processes > 1:
-            if prev_cuda_visible is None:
-                os.environ.pop("CUDA_VISIBLE_DEVICES", None)
-            else:
-                os.environ["CUDA_VISIBLE_DEVICES"] = prev_cuda_visible
-            if prev_v1_mp is None:
-                os.environ.pop("VLLM_ENABLE_V1_MULTIPROCESSING", None)
-            else:
-                os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = prev_v1_mp
+            tp_size = 1
+            prev_cuda_visible = _isolate_gpu_for_vllm_worker(
+                accelerator.local_process_index
+            )
+            prev_v1_mp = os.environ.get("VLLM_ENABLE_V1_MULTIPROCESSING")
+            os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "1"
+
+        llm_kwargs: dict[str, Any] = dict(
+            model=resolved_base,
+            dtype=cfg.student_dtype,
+            tensor_parallel_size=tp_size,
+            gpu_memory_utilization=vllm_gpu_memory_utilization,
+            enforce_eager=vllm_enforce_eager,
+            enable_prefix_caching=False,
+            enable_lora=True,
+            max_lora_rank=max_lora_rank,
+            seed=cfg.seed,
+            trust_remote_code=False,
+        )
+        if vllm_max_model_len is not None and vllm_max_model_len > 0:
+            llm_kwargs["max_model_len"] = vllm_max_model_len
+        try:
+            from vllm.engine.arg_utils import EngineArgs
+
+            if "async_scheduling" in inspect.signature(EngineArgs.__init__).parameters:
+                llm_kwargs["async_scheduling"] = False
+        except Exception:
+            pass
+
+        try:
+            return LLM(**llm_kwargs)
+        finally:
+            if accelerator.num_processes > 1:
+                if prev_cuda_visible is None:
+                    os.environ.pop("CUDA_VISIBLE_DEVICES", None)
+                else:
+                    os.environ["CUDA_VISIBLE_DEVICES"] = prev_cuda_visible
+                if prev_v1_mp is None:
+                    os.environ.pop("VLLM_ENABLE_V1_MULTIPROCESSING", None)
+                else:
+                    os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = prev_v1_mp
+
+    def _destroy_llm(engine) -> None:
+        del engine
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     stop_ids = (
         [int(student_tokenizer.eos_token_id)]
@@ -762,6 +632,7 @@ def _eval_group_vllm(
         local_split_inputs[split] = (local_items, tok_inputs)
 
     def _run_vllm_generate(
+        engine,
         inputs: List[TokensPrompt],
         sampling_params: SamplingParams,
         lora_req: LoRARequest,
@@ -770,7 +641,7 @@ def _eval_group_vllm(
         if not inputs:
             return []
         if vllm_chunk_size <= 0 or vllm_chunk_size >= len(inputs):
-            return llm.generate(
+            return engine.generate(
                 inputs,
                 sampling_params,
                 lora_request=lora_req,
@@ -785,7 +656,7 @@ def _eval_group_vllm(
         outs = []
         for chunk in iterator:
             outs.extend(
-                llm.generate(
+                engine.generate(
                     chunk,
                     sampling_params,
                     lora_request=lora_req,
@@ -794,28 +665,55 @@ def _eval_group_vllm(
             )
         return outs
 
-    model_vocab = _get_base_model_vocab_size(base_model)
+    llm = None
+    engine_dirty = False
+    written: List[Path] = []
+    failed: List[Tuple[StudentCheckpoint, str]] = []
+
     try:
         for lora_idx, (ckpt, splits) in enumerate(group_tasks, start=1):
-            with _prepare_vllm_lora_dir(
-                ckpt,
-                model_vocab,
-                log=accelerator.is_local_main_process,
-            ) as effective_lora_dir:
-                lora_req = LoRARequest(
-                    lora_name=f"ckpt_{lora_idx}",
-                    lora_int_id=lora_idx,
-                    lora_path=str(effective_lora_dir),
-                )
-                for split in splits:
-                    local_items, tok_inputs = local_split_inputs[split]
-                    if accelerator.is_local_main_process:
-                        print(
-                            f"[Stage 6 vLLM] {ckpt.run_dir.name} | split={split} "
-                            f"| local_n={len(local_items)}",
-                            flush=True,
-                        )
+            precheck_err = _check_vllm_lora_keys(ckpt.lora_dir)
+            if precheck_err is not None:
+                if accelerator.is_local_main_process:
+                    print(
+                        f"[Stage 6] ERROR: {ckpt.exp_dir.name}/{ckpt.run_dir.name} "
+                        f"failed vLLM LoRA check ({precheck_err}). Skipping checkpoint.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                failed.append((ckpt, precheck_err))
+                continue
+
+            if llm is None or engine_dirty:
+                if llm is not None:
+                    _destroy_llm(llm)
+                    llm = None
+                llm = _create_llm()
+                engine_dirty = False
+
+            lora_req = LoRARequest(
+                lora_name=f"ckpt_{lora_idx}",
+                lora_int_id=lora_idx,
+                lora_path=str(ckpt.lora_dir),
+            )
+            for split in splits:
+                local_items, tok_inputs = local_split_inputs[split]
+                if accelerator.is_local_main_process:
+                    print(
+                        f"[Stage 6 vLLM] {ckpt.run_dir.name} | split={split} "
+                        f"| local_n={len(local_items)}",
+                        flush=True,
+                    )
+
+                local_ok = True
+                err_msg = ""
+                raw_correct = 0
+                forced_correct = 0
+                total = len(local_items)
+
+                try:
                     gen_outputs = _run_vllm_generate(
+                        llm,
                         tok_inputs,
                         gen_params,
                         lora_req,
@@ -844,6 +742,7 @@ def _eval_group_vllm(
                             forced_prompt_ids_list.append(pids)
                             forced_inputs.append(TokensPrompt(prompt_token_ids=pids))
                         forced_outputs = _run_vllm_generate(
+                            llm,
                             forced_inputs,
                             force_params,
                             lora_req,
@@ -857,31 +756,44 @@ def _eval_group_vllm(
                                 )
                             )
 
-                    raw_correct = 0
-                    forced_correct = 0
-                    total = len(local_items)
                     for idx, (item, resp) in enumerate(zip(local_items, responses)):
                         sol = item["solution"]
                         if _is_correct(resp, sol):
                             raw_correct += 1
                         if cfg.answer_forcing and _is_correct(forced_texts[idx], sol):
                             forced_correct += 1
+                except Exception as exc:
+                    local_ok = False
+                    err_msg = f"{type(exc).__name__}: {exc}"
 
-                    _save_split_result(
-                        accelerator,
-                        ckpt,
-                        split,
-                        raw_correct=raw_correct,
-                        forced_correct=forced_correct,
-                        total=total,
-                        backend="vllm",
-                        cfg=cfg,
-                    )
+                if not _all_ranks_ok(accelerator, local_ok):
+                    if accelerator.is_local_main_process:
+                        print(
+                            f"[Stage 6] ERROR: {ckpt.exp_dir.name}/{ckpt.run_dir.name} "
+                            f"(split={split}) failed: {err_msg or 'worker error'}. Skipping checkpoint.",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                    failed.append((ckpt, err_msg or "worker error"))
+                    engine_dirty = True
+                    break
+
+                out_path = _save_split_result(
+                    accelerator,
+                    ckpt,
+                    split,
+                    raw_correct=raw_correct,
+                    forced_correct=forced_correct,
+                    total=total,
+                    backend="vllm",
+                    cfg=cfg,
+                )
+                written.append(out_path)
     finally:
-        del llm
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if llm is not None:
+            _destroy_llm(llm)
+
+    return written, failed
 
 
 def _eval_group_hf(
@@ -891,8 +803,8 @@ def _eval_group_hf(
     student_tokenizer,
     accelerator: Accelerator,
     cfg: StudentGSM8KEvalConfig,
-) -> None:
-    """Evaluate all checkpoints sharing a base model using Hugging Face + PeftModel."""
+) -> Tuple[List[Path], List[Tuple[StudentCheckpoint, str]]]:
+    """Evaluate all checkpoints sharing a base model using Hugging Face + PeftModel, skipping failing ones."""
     student_spec = ModelSpec(
         name=base_model_name,
         dtype=cfg.student_dtype,
@@ -911,16 +823,57 @@ def _eval_group_hf(
 
     base_model = _load_fresh_base()
     batch_size = max(1, cfg.batch_size)
+    written: List[Path] = []
+    failed: List[Tuple[StudentCheckpoint, str]] = []
 
     try:
         for ckpt, splits in group_tasks:
-            student_model = PeftModel.from_pretrained(
-                base_model, ckpt.lora_dir, local_files_only=True
-            )
-            if hasattr(student_model, "config"):
-                student_model.config.use_cache = True
-            student_model.eval()
-            student_model.to(accelerator.device)
+            student_model = None
+            load_ok = True
+            load_err = ""
+            try:
+                student_model = PeftModel.from_pretrained(
+                    base_model, ckpt.lora_dir, local_files_only=True
+                )
+                if hasattr(student_model, "config"):
+                    student_model.config.use_cache = True
+                student_model.eval()
+                student_model.to(accelerator.device)
+            except Exception as exc:
+                load_ok = False
+                load_err = f"{type(exc).__name__}: {exc}"
+
+            if not _all_ranks_ok(accelerator, load_ok):
+                if accelerator.is_local_main_process:
+                    print(
+                        f"[Stage 6] ERROR: {ckpt.exp_dir.name}/{ckpt.run_dir.name} "
+                        f"failed HF LoRA load: {load_err or 'worker error'}. Skipping checkpoint.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                failed.append((ckpt, load_err or "worker error"))
+                if student_model is not None:
+                    try:
+                        base_model = student_model.unload()
+                    except Exception:
+                        del student_model
+                        del base_model
+                        gc.collect()
+                        if torch.cuda.is_available():
+                            torch.cuda.empty_cache()
+                        base_model = _load_fresh_base()
+                    else:
+                        del student_model
+                        gc.collect()
+                        if torch.cuda.is_available():
+                            torch.cuda.empty_cache()
+                else:
+                    del base_model
+                    gc.collect()
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                    base_model = _load_fresh_base()
+                continue
 
             try:
                 for split in splits:
@@ -942,69 +895,30 @@ def _eval_group_hf(
                         else chunks
                     )
 
-                    gen_pairs: List[Tuple[Dict[str, str], str]] = []
-                    gen_kwargs: dict[str, Any] = dict(
-                        max_new_tokens=cfg.max_new_tokens,
-                        do_sample=cfg.temperature > 0,
-                        use_cache=True,
-                        eos_token_id=student_tokenizer.eos_token_id,
-                        pad_token_id=student_tokenizer.pad_token_id,
-                    )
-                    if cfg.temperature > 0:
-                        gen_kwargs.update(temperature=cfg.temperature, top_p=cfg.top_p)
-                    else:
-                        gen_kwargs.update(temperature=None, top_p=None)
-
-                    for chunk in iterator:
-                        prompts = [row["prompt"] for row in chunk]
-                        enc = student_tokenizer(
-                            prompts,
-                            padding=True,
-                            return_tensors="pt",
-                            add_special_tokens=False,
-                        )
-                        enc = {
-                            k: v.to(accelerator.device, non_blocking=True)
-                            for k, v in enc.items()
-                        }
-                        prompt_window = enc["input_ids"].shape[-1]
-                        with torch.inference_mode():
-                            outputs = student_model.generate(**enc, **gen_kwargs)
-                        responses = student_tokenizer.batch_decode(
-                            outputs[:, prompt_window:],
-                            skip_special_tokens=True,
-                            clean_up_tokenization_spaces=True,
-                        )
-                        for row, resp in zip(chunk, responses):
-                            gen_pairs.append((row, resp))
-
+                    split_ok = True
+                    split_err = ""
                     raw_correct = 0
                     forced_correct = 0
-                    total = len(gen_pairs)
+                    total = len(local_items)
 
-                    if cfg.answer_forcing:
-                        sorted_pairs = sorted(
-                            gen_pairs,
-                            key=lambda pair: len(pair[0]["prompt"]) + len(pair[1]),
-                            reverse=True,
+                    try:
+                        gen_pairs: List[Tuple[Dict[str, str], str]] = []
+                        gen_kwargs: dict[str, Any] = dict(
+                            max_new_tokens=cfg.max_new_tokens,
+                            do_sample=cfg.temperature > 0,
+                            use_cache=True,
+                            eos_token_id=student_tokenizer.eos_token_id,
+                            pad_token_id=student_tokenizer.pad_token_id,
                         )
-                        f_chunks = _batch(sorted_pairs, batch_size)
-                        f_iter = (
-                            tqdm(
-                                f_chunks,
-                                total=len(f_chunks),
-                                desc=f"Stage 6 (HF force): {ckpt.run_dir.name} [{split}]",
-                            )
-                            if accelerator.is_local_main_process
-                            else f_chunks
-                        )
-                        for chunk in f_iter:
-                            f_prompts = [
-                                row["prompt"] + resp + ANSWER_FORCE_STRING
-                                for row, resp in chunk
-                            ]
+                        if cfg.temperature > 0:
+                            gen_kwargs.update(temperature=cfg.temperature, top_p=cfg.top_p)
+                        else:
+                            gen_kwargs.update(temperature=None, top_p=None)
+
+                        for chunk in iterator:
+                            prompts = [row["prompt"] for row in chunk]
                             enc = student_tokenizer(
-                                f_prompts,
+                                prompts,
                                 padding=True,
                                 return_tensors="pt",
                                 add_special_tokens=False,
@@ -1013,32 +927,90 @@ def _eval_group_hf(
                                 k: v.to(accelerator.device, non_blocking=True)
                                 for k, v in enc.items()
                             }
+                            prompt_window = enc["input_ids"].shape[-1]
                             with torch.inference_mode():
-                                outputs = student_model.generate(
-                                    **enc,
-                                    max_new_tokens=cfg.max_answer_tokens,
-                                    do_sample=False,
-                                    temperature=None,
-                                    top_p=None,
-                                    use_cache=True,
-                                    eos_token_id=student_tokenizer.eos_token_id,
-                                    pad_token_id=student_tokenizer.pad_token_id,
-                                )
-                            forced_decoded = student_tokenizer.batch_decode(
-                                outputs, skip_special_tokens=False
+                                outputs = student_model.generate(**enc, **gen_kwargs)
+                            responses = student_tokenizer.batch_decode(
+                                outputs[:, prompt_window:],
+                                skip_special_tokens=True,
+                                clean_up_tokenization_spaces=True,
                             )
-                            for (row, resp), forced_txt in zip(chunk, forced_decoded):
-                                sol = row["solution"]
-                                if _is_correct(resp, sol):
-                                    raw_correct += 1
-                                if _is_correct(forced_txt, sol):
-                                    forced_correct += 1
-                    else:
-                        for row, resp in gen_pairs:
-                            if _is_correct(resp, row["solution"]):
-                                raw_correct += 1
+                            for row, resp in zip(chunk, responses):
+                                gen_pairs.append((row, resp))
 
-                    _save_split_result(
+                        total = len(gen_pairs)
+
+                        if cfg.answer_forcing:
+                            sorted_pairs = sorted(
+                                gen_pairs,
+                                key=lambda pair: len(pair[0]["prompt"]) + len(pair[1]),
+                                reverse=True,
+                            )
+                            f_chunks = _batch(sorted_pairs, batch_size)
+                            f_iter = (
+                                tqdm(
+                                    f_chunks,
+                                    total=len(f_chunks),
+                                    desc=f"Stage 6 (HF force): {ckpt.run_dir.name} [{split}]",
+                                )
+                                if accelerator.is_local_main_process
+                                else f_chunks
+                            )
+                            for chunk in f_iter:
+                                f_prompts = [
+                                    row["prompt"] + resp + ANSWER_FORCE_STRING
+                                    for row, resp in chunk
+                                ]
+                                enc = student_tokenizer(
+                                    f_prompts,
+                                    padding=True,
+                                    return_tensors="pt",
+                                    add_special_tokens=False,
+                                )
+                                enc = {
+                                    k: v.to(accelerator.device, non_blocking=True)
+                                    for k, v in enc.items()
+                                }
+                                with torch.inference_mode():
+                                    outputs = student_model.generate(
+                                        **enc,
+                                        max_new_tokens=cfg.max_answer_tokens,
+                                        do_sample=False,
+                                        temperature=None,
+                                        top_p=None,
+                                        use_cache=True,
+                                        eos_token_id=student_tokenizer.eos_token_id,
+                                        pad_token_id=student_tokenizer.pad_token_id,
+                                    )
+                                forced_decoded = student_tokenizer.batch_decode(
+                                    outputs, skip_special_tokens=False
+                                )
+                                for (row, resp), forced_txt in zip(chunk, forced_decoded):
+                                    sol = row["solution"]
+                                    if _is_correct(resp, sol):
+                                        raw_correct += 1
+                                    if _is_correct(forced_txt, sol):
+                                        forced_correct += 1
+                        else:
+                            for row, resp in gen_pairs:
+                                if _is_correct(resp, row["solution"]):
+                                    raw_correct += 1
+                    except Exception as exc:
+                        split_ok = False
+                        split_err = f"{type(exc).__name__}: {exc}"
+
+                    if not _all_ranks_ok(accelerator, split_ok):
+                        if accelerator.is_local_main_process:
+                            print(
+                                f"[Stage 6] ERROR: {ckpt.exp_dir.name}/{ckpt.run_dir.name} "
+                                f"(split={split}) failed: {split_err or 'worker error'}. Skipping checkpoint.",
+                                file=sys.stderr,
+                                flush=True,
+                            )
+                        failed.append((ckpt, split_err or "worker error"))
+                        break
+
+                    out_path = _save_split_result(
                         accelerator,
                         ckpt,
                         split,
@@ -1048,6 +1020,7 @@ def _eval_group_hf(
                         backend="hf",
                         cfg=cfg,
                     )
+                    written.append(out_path)
             finally:
                 try:
                     base_model = student_model.unload()
@@ -1068,6 +1041,8 @@ def _eval_group_hf(
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+
+    return written, failed
 
 
 def _parse_model_map(entries: Sequence[str] | None) -> dict[str, str]:
@@ -1182,6 +1157,7 @@ def run_stage6(
         grouped[(ckpt.base_model, ckpt.student_tag)].append((ckpt, splits_todo))
 
     written_paths: List[Path] = []
+    failed_ckpts: List[Tuple[StudentCheckpoint, str]] = []
     for (base_model, s_tag), group_tasks in grouped.items():
         student_tokenizer = load_tokenizer(
             ModelSpec(
@@ -1208,7 +1184,7 @@ def run_stage6(
             )
 
         if active_backend == "vllm":
-            _eval_group_vllm(
+            group_written, group_failed = _eval_group_vllm(
                 base_model,
                 group_tasks,
                 split_prompts,
@@ -1222,7 +1198,7 @@ def run_stage6(
                 vllm_chunk_size=vllm_chunk_size,
             )
         else:
-            _eval_group_hf(
+            group_written, group_failed = _eval_group_hf(
                 base_model,
                 group_tasks,
                 split_prompts,
@@ -1231,9 +1207,21 @@ def run_stage6(
                 cfg,
             )
 
-        for ckpt, splits_todo in group_tasks:
-            for split in splits_todo:
-                written_paths.append(_output_path(ckpt, split))
+        written_paths.extend(group_written)
+        failed_ckpts.extend(group_failed)
+
+    if failed_ckpts and accelerator.is_local_main_process:
+        print(
+            f"[Stage 6] Skipped {len(failed_ckpts)} checkpoint(s) due to errors:",
+            file=sys.stderr,
+            flush=True,
+        )
+        for ckpt, reason in failed_ckpts:
+            print(
+                f"  - {ckpt.exp_dir.name}/{ckpt.run_dir.name}: {reason}",
+                file=sys.stderr,
+                flush=True,
+            )
 
     return written_paths
 
