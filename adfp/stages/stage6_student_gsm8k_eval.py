@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import gc
 import inspect
 import json
 import os
 import re
+import shutil
+import tempfile
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +41,15 @@ _LORA_WEIGHT_FILES = (
     "adapter_model.bin",
     "model.safetensors",
     "pytorch_model.bin",
+)
+_LORA_KEY_PARTS = frozenset(
+    {"lora_A", "lora_B", "lora_embedding_A", "lora_embedding_B", "lora_magnitude_vector"}
+)
+_FROZEN_EMBED_SUFFIXES = (
+    "lm_head.weight",
+    "lm_head.bias",
+    "embed_tokens.weight",
+    "wte.weight",
 )
 _CHECKPOINT_RE = re.compile(r"^checkpoint-(\d+)$")
 _GSM8K_NUM_PATTERN = re.compile(r"[-+]?\d+(?:,\d{3})*(?:\.\d+)?(?:/\d+)?")
@@ -363,6 +375,169 @@ def _isolate_gpu_for_vllm_worker(local_rank: int) -> str | None:
     return prev
 
 
+def _is_lora_weight_key(key: str) -> bool:
+    """Return True if a checkpoint tensor key belongs to LoRA adapter weights."""
+    return any(part in _LORA_KEY_PARTS for part in key.split("."))
+
+
+def _is_frozen_embedding_or_lm_head_key(key: str) -> bool:
+    """Return True if key is a frozen embedding/lm_head weight saved by PEFT."""
+    parts = key.split(".")
+    if "modules_to_save" in parts or "original_module" in parts:
+        return False
+    return any(key == suf or key.endswith("." + suf) for suf in _FROZEN_EMBED_SUFFIXES)
+
+
+def _find_adapter_weight_file(lora_dir: Path) -> Path | None:
+    """Locate the primary PEFT adapter weight file in lora_dir."""
+    for fname in ("adapter_model.safetensors", "adapter_model.bin"):
+        candidate = lora_dir / fname
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _load_torch_bin_state(weight_path: Path) -> dict[str, Any]:
+    """Load a PyTorch .bin adapter state dict safely on CPU."""
+    try:
+        state = torch.load(weight_path, map_location="cpu", weights_only=True)
+    except (TypeError, RuntimeError):
+        state = torch.load(weight_path, map_location="cpu", weights_only=False)
+    if not isinstance(state, dict):
+        raise ValueError(f"Expected dict state in {weight_path}, got {type(state).__name__}")
+    return state
+
+
+def _read_adapter_key_shapes(weight_path: Path) -> dict[str, tuple[int, ...]]:
+    """Read tensor keys and shapes from an adapter checkpoint without loading large tensors."""
+    if weight_path.suffix == ".safetensors":
+        from safetensors import safe_open
+
+        shapes: dict[str, tuple[int, ...]] = {}
+        with safe_open(str(weight_path), framework="pt", device="cpu") as f:
+            for key in f.keys():
+                shapes[key] = tuple(f.get_slice(key).get_shape())
+        return shapes
+
+    state = _load_torch_bin_state(weight_path)
+    return {k: tuple(v.shape) for k, v in state.items() if isinstance(v, torch.Tensor)}
+
+
+def _get_base_model_vocab_size(base_model: str) -> int | None:
+    """Inspect local base model config vocab_size without loading weights."""
+    try:
+        resolved_base = resolve_local_model_path(base_model, label="model")
+        model_cfg = AutoConfig.from_pretrained(resolved_base, local_files_only=True)
+        model_vocab = getattr(model_cfg, "vocab_size", None)
+        return int(model_vocab) if model_vocab is not None else None
+    except Exception:
+        return None
+
+
+def _inspect_vllm_lora_compat(
+    ckpt: StudentCheckpoint,
+    model_vocab: int | None,
+) -> tuple[str, list[str]]:
+    """Classify an adapter checkpoint for vLLM LoRA compatibility.
+
+    Returns ("clean" | "sanitize" | "unsupported", details).
+    """
+    if ckpt.has_modules_to_save:
+        return "unsupported", ["modules_to_save is set"]
+
+    weight_path = _find_adapter_weight_file(ckpt.lora_dir)
+    if weight_path is None:
+        return "unsupported", ["missing adapter_model weight file"]
+
+    try:
+        key_shapes = _read_adapter_key_shapes(weight_path)
+    except Exception as exc:
+        return "unsupported", [f"failed reading adapter weights: {exc}"]
+
+    lora_keys: list[str] = []
+    frozen_embed_keys: list[str] = []
+    other_keys: list[str] = []
+
+    for key in key_shapes:
+        if _is_lora_weight_key(key):
+            lora_keys.append(key)
+        elif _is_frozen_embedding_or_lm_head_key(key):
+            frozen_embed_keys.append(key)
+        else:
+            other_keys.append(key)
+
+    if not lora_keys:
+        return "unsupported", ["no LoRA weight tensors found"]
+    if not frozen_embed_keys and not other_keys:
+        return "clean", []
+    if other_keys:
+        return "unsupported", sorted(other_keys)
+
+    if model_vocab is None:
+        return "unsupported", ["cannot verify embedding shape because model vocab_size is unknown"]
+
+    vocab_limit = int(model_vocab)
+    for key in sorted(frozen_embed_keys):
+        shape = key_shapes[key]
+        if not shape or shape[0] > vocab_limit:
+            return "unsupported", [f"{key} shape={shape} exceeds model_vocab={vocab_limit}"]
+
+    return "sanitize", sorted(frozen_embed_keys)
+
+
+@contextmanager
+def _prepare_vllm_lora_dir(
+    ckpt: StudentCheckpoint,
+    model_vocab: int | None,
+    *,
+    log: bool = False,
+):
+    """Yield a vLLM-compatible LoRA directory, stripping frozen embed/lm_head keys in a tempdir if needed."""
+    mode, details = _inspect_vllm_lora_compat(ckpt, model_vocab)
+    if mode == "clean":
+        yield ckpt.lora_dir
+        return
+    if mode != "sanitize":
+        raise RuntimeError(f"Checkpoint {ckpt.lora_dir} is not vLLM-LoRA compatible: {details}")
+
+    weight_path = _find_adapter_weight_file(ckpt.lora_dir)
+    if weight_path is None:
+        raise RuntimeError(f"Missing adapter weight file in {ckpt.lora_dir}")
+
+    from safetensors.torch import save_file
+
+    with tempfile.TemporaryDirectory(prefix="stage6_vllm_lora_") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        shutil.copy2(ckpt.lora_dir / "adapter_config.json", tmp_path / "adapter_config.json")
+
+        filtered_tensors: dict[str, torch.Tensor] = {}
+        if weight_path.suffix == ".safetensors":
+            from safetensors import safe_open
+
+            with safe_open(str(weight_path), framework="pt", device="cpu") as f:
+                for key in f.keys():
+                    if _is_lora_weight_key(key):
+                        filtered_tensors[key] = f.get_tensor(key)
+        else:
+            state = _load_torch_bin_state(weight_path)
+            for key, value in state.items():
+                if isinstance(value, torch.Tensor) and _is_lora_weight_key(key):
+                    filtered_tensors[key] = value
+
+        save_file(
+            filtered_tensors,
+            str(tmp_path / "adapter_model.safetensors"),
+            metadata={"format": "pt"},
+        )
+        if log:
+            print(
+                f"[Stage 6 vLLM] Stripped frozen non-LoRA keys {details} for "
+                f"{ckpt.run_dir.name} into temporary adapter dir.",
+                flush=True,
+            )
+        yield tmp_path
+
+
 def _resolve_backend(
     requested_backend: str,
     base_model: str,
@@ -390,22 +565,24 @@ def _resolve_backend(
         print(f"[Stage 6] {msg} Falling back to HF.", flush=True)
         return "hf"
 
-    try:
-        resolved_base = resolve_local_model_path(base_model, label="model")
-        model_cfg = AutoConfig.from_pretrained(resolved_base, local_files_only=True)
-        model_vocab = getattr(model_cfg, "vocab_size", None)
-        if model_vocab is not None and len(student_tokenizer) > int(model_vocab):
-            msg = (
-                f"Tokenizer vocab ({len(student_tokenizer)}) > model vocab ({model_vocab})."
-            )
+    model_vocab = _get_base_model_vocab_size(base_model)
+    if model_vocab is not None and len(student_tokenizer) > model_vocab:
+        msg = (
+            f"Tokenizer vocab ({len(student_tokenizer)}) > model vocab ({model_vocab})."
+        )
+        if requested_backend == "vllm":
+            raise RuntimeError(msg + " Re-run with --backend hf.")
+        print(f"[Stage 6] {msg} Falling back to HF.", flush=True)
+        return "hf"
+
+    for ckpt in group_ckpts:
+        mode, details = _inspect_vllm_lora_compat(ckpt, model_vocab)
+        if mode == "unsupported":
+            msg = f"LoRA adapter {ckpt.run_dir.name} has vLLM-incompatible weights: {details}."
             if requested_backend == "vllm":
                 raise RuntimeError(msg + " Re-run with --backend hf.")
             print(f"[Stage 6] {msg} Falling back to HF.", flush=True)
             return "hf"
-    except RuntimeError:
-        raise
-    except Exception:
-        pass
 
     return "vllm"
 
@@ -617,83 +794,89 @@ def _eval_group_vllm(
             )
         return outs
 
+    model_vocab = _get_base_model_vocab_size(base_model)
     try:
         for lora_idx, (ckpt, splits) in enumerate(group_tasks, start=1):
-            lora_req = LoRARequest(
-                lora_name=f"ckpt_{lora_idx}",
-                lora_int_id=lora_idx,
-                lora_path=str(ckpt.lora_dir),
-            )
-            for split in splits:
-                local_items, tok_inputs = local_split_inputs[split]
-                if accelerator.is_local_main_process:
-                    print(
-                        f"[Stage 6 vLLM] {ckpt.run_dir.name} | split={split} "
-                        f"| local_n={len(local_items)}",
-                        flush=True,
-                    )
-                gen_outputs = _run_vllm_generate(
-                    tok_inputs,
-                    gen_params,
-                    lora_req,
-                    f"Stage 6 (vLLM): {ckpt.run_dir.name} [{split}]",
+            with _prepare_vllm_lora_dir(
+                ckpt,
+                model_vocab,
+                log=accelerator.is_local_main_process,
+            ) as effective_lora_dir:
+                lora_req = LoRARequest(
+                    lora_name=f"ckpt_{lora_idx}",
+                    lora_int_id=lora_idx,
+                    lora_path=str(effective_lora_dir),
                 )
-                responses: List[str] = []
-                for req_out in gen_outputs:
-                    gen_ids = req_out.outputs[0].token_ids if req_out.outputs else []
-                    responses.append(
-                        student_tokenizer.decode(
-                            gen_ids,
-                            skip_special_tokens=True,
-                            clean_up_tokenization_spaces=True,
+                for split in splits:
+                    local_items, tok_inputs = local_split_inputs[split]
+                    if accelerator.is_local_main_process:
+                        print(
+                            f"[Stage 6 vLLM] {ckpt.run_dir.name} | split={split} "
+                            f"| local_n={len(local_items)}",
+                            flush=True,
                         )
-                    )
-
-                forced_texts: List[str] = []
-                if cfg.answer_forcing:
-                    forced_prompt_ids_list: List[List[int]] = []
-                    forced_inputs: List[TokensPrompt] = []
-                    for item, resp in zip(local_items, responses):
-                        full_prompt = item["prompt"] + resp + ANSWER_FORCE_STRING
-                        pids = student_tokenizer.encode(
-                            full_prompt, add_special_tokens=False
-                        )
-                        forced_prompt_ids_list.append(pids)
-                        forced_inputs.append(TokensPrompt(prompt_token_ids=pids))
-                    forced_outputs = _run_vllm_generate(
-                        forced_inputs,
-                        force_params,
+                    gen_outputs = _run_vllm_generate(
+                        tok_inputs,
+                        gen_params,
                         lora_req,
-                        f"Stage 6 (vLLM force): {ckpt.run_dir.name} [{split}]",
+                        f"Stage 6 (vLLM): {ckpt.run_dir.name} [{split}]",
                     )
-                    for pids, req_out in zip(forced_prompt_ids_list, forced_outputs):
-                        f_ids = list(req_out.outputs[0].token_ids) if req_out.outputs else []
-                        forced_texts.append(
+                    responses: List[str] = []
+                    for req_out in gen_outputs:
+                        gen_ids = req_out.outputs[0].token_ids if req_out.outputs else []
+                        responses.append(
                             student_tokenizer.decode(
-                                pids + f_ids, skip_special_tokens=False
+                                gen_ids,
+                                skip_special_tokens=True,
+                                clean_up_tokenization_spaces=True,
                             )
                         )
 
-                raw_correct = 0
-                forced_correct = 0
-                total = len(local_items)
-                for idx, (item, resp) in enumerate(zip(local_items, responses)):
-                    sol = item["solution"]
-                    if _is_correct(resp, sol):
-                        raw_correct += 1
-                    if cfg.answer_forcing and _is_correct(forced_texts[idx], sol):
-                        forced_correct += 1
+                    forced_texts: List[str] = []
+                    if cfg.answer_forcing:
+                        forced_prompt_ids_list: List[List[int]] = []
+                        forced_inputs: List[TokensPrompt] = []
+                        for item, resp in zip(local_items, responses):
+                            full_prompt = item["prompt"] + resp + ANSWER_FORCE_STRING
+                            pids = student_tokenizer.encode(
+                                full_prompt, add_special_tokens=False
+                            )
+                            forced_prompt_ids_list.append(pids)
+                            forced_inputs.append(TokensPrompt(prompt_token_ids=pids))
+                        forced_outputs = _run_vllm_generate(
+                            forced_inputs,
+                            force_params,
+                            lora_req,
+                            f"Stage 6 (vLLM force): {ckpt.run_dir.name} [{split}]",
+                        )
+                        for pids, req_out in zip(forced_prompt_ids_list, forced_outputs):
+                            f_ids = list(req_out.outputs[0].token_ids) if req_out.outputs else []
+                            forced_texts.append(
+                                student_tokenizer.decode(
+                                    pids + f_ids, skip_special_tokens=False
+                                )
+                            )
 
-                _save_split_result(
-                    accelerator,
-                    ckpt,
-                    split,
-                    raw_correct=raw_correct,
-                    forced_correct=forced_correct,
-                    total=total,
-                    backend="vllm",
-                    cfg=cfg,
-                )
+                    raw_correct = 0
+                    forced_correct = 0
+                    total = len(local_items)
+                    for idx, (item, resp) in enumerate(zip(local_items, responses)):
+                        sol = item["solution"]
+                        if _is_correct(resp, sol):
+                            raw_correct += 1
+                        if cfg.answer_forcing and _is_correct(forced_texts[idx], sol):
+                            forced_correct += 1
+
+                    _save_split_result(
+                        accelerator,
+                        ckpt,
+                        split,
+                        raw_correct=raw_correct,
+                        forced_correct=forced_correct,
+                        total=total,
+                        backend="vllm",
+                        cfg=cfg,
+                    )
     finally:
         del llm
         gc.collect()
