@@ -26,6 +26,7 @@ from data.gsm8k import GSM8KProvider
 from data.oasst1 import OASST1Provider
 from hashing import BigramHash, HashConfig, load_hash_config
 from models.loader import load_causal_lm
+from models.logits import _detect_logits_to_keep_kwargs
 from models.prompts import OASST1_SYSTEM_PROMPT, PromptBuilder
 from utils.env import set_global_seed
 from utils.io import read_jsonl_rows
@@ -298,6 +299,9 @@ def compute_exact_lora_ntk(
     loss_fn,
     *,
     eps: float = 1e-3,
+    trainable_params: Sequence[torch.nn.Parameter] | None = None,
+    orig_params: Sequence[torch.Tensor] | None = None,
+    keep_kwargs: dict[str, Any] | None = None,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, float]:
     """Compute exact 1-step LoRA NTK logit perturbation via 1 VJP + central FD JVP.
 
@@ -307,41 +311,65 @@ def compute_exact_lora_ntk(
         pos_idx: Token logit index (predicting token at pos_idx + 1).
         loss_fn: Callable mapping logits_1d [V] -> scalar target L(z).
         eps: Central finite difference step size along unit gradient direction.
+        trainable_params: Optional pre-filtered list of trainable LoRA params.
+        orig_params: Optional pre-cloned baseline tensors matching trainable_params.
+        keep_kwargs: Optional dict e.g. {'logits_to_keep': 1} when pos_idx is last token.
 
     Returns:
         Tuple of (delta_exact [V], u_ntk [V], probs_q [V], grad_norm).
     """
-    trainable_params = [p for p in model.parameters() if p.requires_grad]
-    if not trainable_params:
+    params = (
+        list(trainable_params)
+        if trainable_params is not None
+        else [p for p in model.parameters() if p.requires_grad]
+    )
+    if not params:
         raise RuntimeError("No trainable LoRA parameters found on model.")
 
+    use_keep = bool(keep_kwargs) and pos_idx == (input_ids.shape[1] - 1)
+    fwd_kwargs: dict[str, Any] = {"use_cache": False}
+    if use_keep and keep_kwargs is not None:
+        fwd_kwargs.update(keep_kwargs)
+
+    def _extract_pos_logits() -> torch.Tensor:
+        out_logits = model(input_ids=input_ids, **fwd_kwargs).logits
+        idx = -1 if (use_keep or out_logits.shape[1] == 1) else pos_idx
+        return out_logits[0, idx, :].float()
+
     model.zero_grad(set_to_none=True)
-    logits = model(input_ids=input_ids, use_cache=False).logits[0, pos_idx, :].float()
+    logits = _extract_pos_logits()
     probs_q = F.softmax(logits.detach(), dim=-1)
     target_l = loss_fn(logits)
-    grads = torch.autograd.grad(target_l, trainable_params, allow_unused=False)
+    grads = torch.autograd.grad(target_l, params, allow_unused=False)
 
-    sq_norm = sum(float((g.detach().float() ** 2).sum().item()) for g in grads)
-    grad_norm = math.sqrt(sq_norm)
+    norms = torch._foreach_norm(grads)
+    grad_norm = float(torch.linalg.vector_norm(torch.stack(list(norms))).item())
     if grad_norm == 0.0:
         zeros = torch.zeros_like(logits.detach())
         return zeros, zeros, probs_q, 0.0
 
     inv_norm = 1.0 / grad_norm
-    orig_params = [p.detach().clone() for p in trainable_params]
+    saved = (
+        list(orig_params)
+        if orig_params is not None
+        else [p.detach().clone() for p in params]
+    )
+    grads_cast = (
+        list(grads)
+        if all(g.dtype == p.dtype for g, p in zip(grads, params))
+        else [g.to(p.dtype) for g, p in zip(grads, params)]
+    )
     try:
         with torch.no_grad():
-            for p, orig, g in zip(trainable_params, orig_params, grads):
-                p.copy_(orig).add_(g.to(p.dtype), alpha=eps * inv_norm)
-            z_plus = model(input_ids=input_ids, use_cache=False).logits[0, pos_idx, :].float()
+            torch._foreach_add_(params, grads_cast, alpha=eps * inv_norm)
+            z_plus = _extract_pos_logits()
 
-            for p, orig, g in zip(trainable_params, orig_params, grads):
-                p.copy_(orig).add_(g.to(p.dtype), alpha=-eps * inv_norm)
-            z_minus = model(input_ids=input_ids, use_cache=False).logits[0, pos_idx, :].float()
+            torch._foreach_copy_(params, saved)
+            torch._foreach_add_(params, grads_cast, alpha=-eps * inv_norm)
+            z_minus = _extract_pos_logits()
     finally:
         with torch.no_grad():
-            for p, orig in zip(trainable_params, orig_params):
-                p.copy_(orig)
+            torch._foreach_copy_(params, saved)
 
     u_ntk = ((z_plus - z_minus) / (2.0 * eps)) * grad_norm
     delta_exact = u_ntk - (probs_q * u_ntk).sum()
@@ -610,6 +638,60 @@ def _compute_surrogates(
     return surrogates, diag_stats
 
 
+def _score_surrogates_on_cpu(
+    surrogates: Dict[str, torch.Tensor],
+    cand_t_idx: torch.Tensor,
+    p_cand: torch.Tensor,
+    d_exact_cand: torch.Tensor,
+    *,
+    exclude: Sequence[str] = (),
+) -> Dict[str, Dict[str, Any]]:
+    """Transfer candidate vectors once to CPU and score all surrogates without GPU syncs."""
+    names = [n for n in surrogates.keys() if n not in exclude]
+    if not names:
+        return {}
+    mat_cpu = torch.stack([surrogates[n][cand_t_idx] for n in names], dim=0).detach().cpu()
+    p_cpu = p_cand.detach().cpu()
+    exact_cpu = d_exact_cand.detach().cpu()
+
+    exact_centered = exact_cpu - (p_cpu * exact_cpu).sum()
+    active_sign = exact_centered.abs() > 1e-12
+    has_active_sign = bool(int(active_sign.sum().item()) > 0)
+    top1_exact = int(exact_cpu.argmax().item())
+    ones_w = torch.ones_like(p_cpu)
+    exact_ranks = _rankdata(exact_cpu)
+
+    pos_metrics: Dict[str, Dict[str, Any]] = {}
+    for idx, s_name in enumerate(names):
+        d_surr = mat_cpu[idx]
+        pareto = _weighted_corr(d_surr, exact_cpu, p_cpu)
+        pearson = _weighted_corr(d_surr, exact_cpu, ones_w)
+        spearman = (
+            _weighted_corr(_rankdata(d_surr), exact_ranks, ones_w)
+            if d_surr.numel() >= 2
+            else None
+        )
+        top1_match = 1.0 if int(d_surr.argmax().item()) == top1_exact else 0.0
+        if has_active_sign:
+            surr_centered = d_surr - (p_cpu * d_surr).sum()
+            sign_match = float(
+                ((surr_centered[active_sign] * exact_centered[active_sign]) > 0)
+                .float()
+                .mean()
+                .item()
+            )
+        else:
+            sign_match = None
+        pos_metrics[s_name] = {
+            "pareto_eff": pareto,
+            "pearson_topk": pearson,
+            "spearman_topk": spearman,
+            "top1_match": top1_match,
+            "sign_match": sign_match,
+        }
+    return pos_metrics
+
+
 def _summarize_metric_list(records: Sequence[Dict[str, Any]], surrogate_names: Sequence[str]) -> Dict[str, Any]:
     """Aggregate per-position correlation and accuracy metrics."""
     out: Dict[str, Any] = {"num_positions": len(records), "surrogates": {}, "structural": {}}
@@ -863,11 +945,15 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
             resolved_lora_mode = f"warmup({args.warmup_steps})"
 
     student_model.eval().to(device)
+    student_trainable: List[torch.nn.Parameter] = []
     for name, param in student_model.named_parameters():
         if "lora_" in name:
             param.requires_grad_(True)
+            student_trainable.append(param)
         else:
             param.requires_grad_(False)
+    student_orig_params = [p.detach().clone() for p in student_trainable]
+    student_keep_kwargs = _detect_logits_to_keep_kwargs(student_model, 1)
 
     same_proxy_student = resolve_local_model_path(
         args.proxy_model, label="proxy"
@@ -875,6 +961,9 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
 
     oracle_proxy_active = bool(args.oracle_proxy_lora and not same_proxy_student)
     resolved_proxy_lora_mode = "disabled"
+    proxy_trainable: List[torch.nn.Parameter] = []
+    proxy_orig_params: List[torch.Tensor] = []
+    proxy_keep_kwargs: dict[str, Any] = {}
     if same_proxy_student:
         proxy_model = student_model
         proxy_tokenizer = student_tokenizer
@@ -931,7 +1020,12 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
                     resolved_proxy_lora_mode = "init"
             proxy_model.eval().to(device)
             for p_name, p_param in proxy_model.named_parameters():
-                p_param.requires_grad_("lora_" in p_name)
+                is_lora = "lora_" in p_name
+                p_param.requires_grad_(is_lora)
+                if is_lora:
+                    proxy_trainable.append(p_param)
+            proxy_orig_params = [p.detach().clone() for p in proxy_trainable]
+            proxy_keep_kwargs = _detect_logits_to_keep_kwargs(proxy_model, 1)
         else:
             proxy_model.eval().to(device)
 
@@ -1015,6 +1109,8 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
     # Sample positions evenly across eval_traces
     per_trace = max(1, (args.num_positions + len(eval_traces) - 1) // len(eval_traces))
     records: List[Dict[str, Any]] = []
+    proxy_records: List[Dict[str, Any]] = []
+    collect_proxy_eval = bool(oracle_proxy_active and args.proxy_output is not None)
     fd_self_check: Dict[str, float] | None = None
     proxy_fd_self_check: Dict[str, float] | None = None
 
@@ -1139,7 +1235,14 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
 
                 hook_state["x"] = None
                 delta_exact, _, _, grad_norm = compute_exact_lora_ntk(
-                    student_model, s_prefix, s_pos, _loss_fn, eps=1e-3
+                    student_model,
+                    s_prefix,
+                    s_pos,
+                    _loss_fn,
+                    eps=1e-3,
+                    trainable_params=student_trainable,
+                    orig_params=student_orig_params,
+                    keep_kwargs=student_keep_kwargs,
                 )
                 if grad_norm == 0.0:
                     continue
@@ -1150,7 +1253,14 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
 
                 if fd_self_check is None:
                     delta_2eps, _, _, _ = compute_exact_lora_ntk(
-                        student_model, s_prefix, s_pos, _loss_fn, eps=2e-3
+                        student_model,
+                        s_prefix,
+                        s_pos,
+                        _loss_fn,
+                        eps=2e-3,
+                        trainable_params=student_trainable,
+                        orig_params=student_orig_params,
+                        keep_kwargs=student_keep_kwargs,
                     )
                     cos_chk = float(
                         F.cosine_similarity(delta_exact.unsqueeze(0), delta_2eps.unsqueeze(0)).item()
@@ -1207,11 +1317,25 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
                         return g_mass / s_mass
 
                     delta_proxy_exact, _, _, p_grad_norm = compute_exact_lora_ntk(
-                        proxy_model, p_prefix, p_pos, _proxy_loss_fn, eps=1e-3
+                        proxy_model,
+                        p_prefix,
+                        p_pos,
+                        _proxy_loss_fn,
+                        eps=1e-3,
+                        trainable_params=proxy_trainable,
+                        orig_params=proxy_orig_params,
+                        keep_kwargs=proxy_keep_kwargs,
                     )
                     if proxy_fd_self_check is None and p_grad_norm > 0.0:
                         delta_p_2eps, _, _, _ = compute_exact_lora_ntk(
-                            proxy_model, p_prefix, p_pos, _proxy_loss_fn, eps=2e-3
+                            proxy_model,
+                            p_prefix,
+                            p_pos,
+                            _proxy_loss_fn,
+                            eps=2e-3,
+                            trainable_params=proxy_trainable,
+                            orig_params=proxy_orig_params,
+                            keep_kwargs=proxy_keep_kwargs,
                         )
                         p_cos = float(
                             F.cosine_similarity(
@@ -1242,38 +1366,9 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
 
                 p_cand = F.softmax(t_logits_pos[cand_t_idx], dim=-1)
                 d_exact_cand = delta_exact[cand_s_idx]
-                p_mean_exact = (p_cand * d_exact_cand).sum()
-                exact_centered = d_exact_cand - p_mean_exact
-                top1_exact = int(d_exact_cand.argmax().item())
-
-                pos_metrics: Dict[str, Dict[str, Any]] = {}
-                ones_w = torch.ones_like(p_cand)
-                for s_name, s_vec in surrogates.items():
-                    d_surr = s_vec[cand_t_idx]
-                    pareto = _weighted_corr(d_surr, d_exact_cand, p_cand)
-                    pearson = _weighted_corr(d_surr, d_exact_cand, ones_w)
-                    spearman = _spearman_corr(d_surr, d_exact_cand)
-                    top1_match = 1.0 if int(d_surr.argmax().item()) == top1_exact else 0.0
-
-                    surr_centered = d_surr - (p_cand * d_surr).sum()
-                    active_sign = exact_centered.abs() > 1e-12
-                    if int(active_sign.sum().item()) > 0:
-                        sign_match = float(
-                            ((surr_centered[active_sign] * exact_centered[active_sign]) > 0)
-                            .float()
-                            .mean()
-                            .item()
-                        )
-                    else:
-                        sign_match = None
-
-                    pos_metrics[s_name] = {
-                        "pareto_eff": pareto,
-                        "pearson_topk": pearson,
-                        "spearman_topk": spearman,
-                        "top1_match": top1_match,
-                        "sign_match": sign_match,
-                    }
+                pos_metrics = _score_surrogates_on_cpu(
+                    surrogates, cand_t_idx, p_cand, d_exact_cand
+                )
 
                 records.append(
                     {
@@ -1283,6 +1378,32 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
                         "structural": struct_stats,
                     }
                 )
+
+                if collect_proxy_eval and p_grad_norm > 0.0:
+                    p_cand_t = t_logits_pos[:v_p].topk(k).indices
+                    p_mapped = t2p_map[p_cand_t]
+                    p_valid = (p_mapped >= 0) & (p_mapped < delta_proxy_exact.numel())
+                    p_cand_t = p_cand_t[p_valid]
+                    p_cand_p = p_mapped[p_valid]
+                    if p_cand_t.numel() >= 4:
+                        p_w_proxy = F.softmax(t_logits_pos[p_cand_t], dim=-1)
+                        d_p_exact_cand = delta_proxy_exact[p_cand_p]
+                        p_pos_metrics = _score_surrogates_on_cpu(
+                            surrogates,
+                            p_cand_t,
+                            p_w_proxy,
+                            d_p_exact_cand,
+                            exclude=("proxy_exact_fd",),
+                        )
+                        proxy_records.append(
+                            {
+                                "proxy_entropy": proxy_entropy,
+                                "grad_norm": p_grad_norm,
+                                "metrics": p_pos_metrics,
+                                "structural": struct_stats,
+                            }
+                        )
+
                 pbar.update(1)
     finally:
         pbar.close()
@@ -1324,6 +1445,39 @@ def run_diagnostic(args: argparse.Namespace) -> Dict[str, Any]:
     if args.output is not None:
         _atomic_write_json(args.output, payload)
     print_summary_table(payload)
+
+    if collect_proxy_eval and args.proxy_output is not None and proxy_records:
+        p_surr_names = list(proxy_records[0]["metrics"].keys())
+        p_overall = _summarize_metric_list(proxy_records, p_surr_names)
+        p_by_ent: Dict[str, Any] = {}
+        for b_label, lo, hi in _ENTROPY_BUCKETS:
+            b_recs = [r for r in proxy_records if lo <= r["proxy_entropy"] < hi]
+            p_by_ent[b_label] = _summarize_metric_list(b_recs, p_surr_names)
+        proxy_payload: Dict[str, Any] = {
+            "config": {
+                "dataset": args.dataset,
+                "student_model": args.proxy_model,
+                "proxy_model": args.proxy_model,
+                "teacher_model": args.teacher_model,
+                "same_proxy_student": True,
+                "lora_mode_requested": args.proxy_lora_mode,
+                "lora_mode_resolved": resolved_proxy_lora_mode,
+                "oracle_proxy_lora": False,
+                "proxy_lora_mode_resolved": "self",
+                "traces_path": str(traces_path) if traces_path else "generated",
+                "hash_path": str(hash_path) if hash_path else "default(seed=42,gamma=0.5)",
+                "topk": args.topk,
+                "alphas": list(args.alphas),
+                "self_taus": list(args.self_taus),
+                "temperature": args.temperature,
+                "seed": args.seed,
+            },
+            "fd_self_check": proxy_fd_self_check,
+            "overall": p_overall,
+            "by_entropy": p_by_ent,
+        }
+        _atomic_write_json(args.proxy_output, proxy_payload)
+        print_summary_table(proxy_payload)
 
     del student_model, teacher_model
     if not same_proxy_student:
@@ -1391,6 +1545,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--use-gold-solutions", action="store_true")
     parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument(
+        "--proxy-output",
+        type=Path,
+        default=None,
+        help="Optional output JSON for Gate 1 metrics evaluated on the proxy LoRA when --oracle-proxy-lora is active.",
+    )
     return parser
 
 
