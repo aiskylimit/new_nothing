@@ -10,9 +10,10 @@
 # gold token t the KD weight min(p_T(y_t) / p_S(y_t), 1) and its CE the rest; trust_bern draws that weight as 0/1:
 #    shuf_e10_eventkd_csd_trust     EventKD with csd (span loss 1.0) + trust   vs run23's shuf_e10_eventkd_csd
 #    shuf_e10_eventkd_csd_trustb    the same with trust_bern
+#    shuf_e10_eventkd_csd_span2_trust[b]  the same with span loss 2.0   vs run23's shuf_e10_eventkd_csd_span2 (best)
 #    shuf_e10_ours_csd_kd0.9_trust  csd, no span loss + trust                  vs run22's shuf_e10_csd
 #    shuf_e10_ours_csd_kd0.9_trustb the same with trust_bern
-# = 8 jobs, ~2 h each, 2 per GPU. Each queue first waits for the run23 queue of its GPU.
+# = 10 jobs, ~2 h each, 2-3 per GPU. Each queue first waits for the run23 queue of its GPU.
 # GPUS="0 1 2 3" picks the GPUs. A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is
 # skipped; FORCE=1 runs it again.
 # Console output: log2/bio_sel_random_<shuf|b3>_e10_<job>.log;
@@ -94,6 +95,7 @@ done
 for tw in trust trust_bern; do
     sfx=$([ ${tw} = trust ] && echo trust || echo trustb)
     add bio_sel_random_shuf_e10_eventkd_csd_${sfx} "${BASE} KD_TYPE=csd KD_RATIO=0.9 W_SPAN=1.0 KD_TOKEN_WEIGHT=${tw} ${BAM}"
+    add bio_sel_random_shuf_e10_eventkd_csd_span2_${sfx} "${BASE} KD_TYPE=csd KD_RATIO=0.9 W_SPAN=2.0 KD_TOKEN_WEIGHT=${tw} ${BAM}"
     add bio_sel_random_shuf_e10_ours_csd_kd0.9_${sfx} "${BASE} KD_TYPE=csd KD_RATIO=0.9 W_SPAN=0 KD_TOKEN_WEIGHT=${tw} ${BAM}"
 done
 
