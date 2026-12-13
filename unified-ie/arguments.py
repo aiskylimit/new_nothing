@@ -99,6 +99,10 @@ def add_data_args(parser: argparse.ArgumentParser):
     group.add_argument("--curriculum-buckets", type=int, default=0,
                        help="with --curriculum-epochs: cut the stored order into B equal parts (easy .. hard) and "
                             "shuffle inside each part every epoch; 0 = walk the stored order as is")
+    group.add_argument("--curriculum-mix", type=str, default=None,
+                       help="with --curriculum-buckets B: per dataset, the percent of its rows in each part, e.g. "
+                            "bc5cdr=50-30-20,phee=30-30-40,ddi=20-40-40; rows are dealt at random every epoch, "
+                            "no stored order (CurriculumSampler)")
     group.add_argument("--dynamic-pad", action="store_true",
                        help="pad each batch to its longest row (rounded up to 64) instead of --max-length; "
                             "ignored with the span loss or --student-gen")
@@ -169,10 +173,13 @@ def add_hp_args(parser: argparse.ArgumentParser):
                        help="constant: loss = (1 - kd_ratio) CE + kd_ratio KD; anneal: BAM teacher annealing "
                             "(Clark et al. 2019), the KD weight falls linearly from 1 to 0 over training and "
                             "--kd-ratio is ignored")
-    group.add_argument("--kd-token-weight", type=str, default="none", choices=["none", "teacher"],
+    group.add_argument("--kd-token-weight", type=str, default="none",
+                       choices=["none", "teacher", "trust", "trust_bern"],
                        help="none: every label token gets the KD weight; teacher: token t gets kd_ratio * w_t with "
                             "w_t = the teacher's probability of the gold token, and its CE gets the rest, "
-                            "(1 - kd_ratio * w_t) CE_t + kd_ratio * w_t KD_t (fkl and sfkl only)")
+                            "(1 - kd_ratio * w_t) CE_t + kd_ratio * w_t KD_t (fkl, sfkl and csd only); trust: the "
+                            "same with w_t = min(p_T(gold) / p_S(gold), 1) (TrOPD's trust region on gold tokens); "
+                            "trust_bern: w_t a 0/1 draw with that probability")
     group.add_argument("--kd-gap", type=str, default="none", choices=["none", "dev", "test"],
                        help="none: one --kd-ratio for every row; dev / test: one KD ratio per source dataset (= per "
                             "teacher), --kd-ratio until the first evaluation, then set after every evaluation from the "

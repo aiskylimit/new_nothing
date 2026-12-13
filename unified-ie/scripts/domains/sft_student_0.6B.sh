@@ -10,6 +10,8 @@
 # TRAIN_ROWS=<json> (tools/build_selection.py): only those train rows, in that order, adds _rows<file name>;
 # CURRICULUM=K: the first K epochs walk them in file order (easy to hard), the rest shuffled, adds _cur<K>;
 # BUCKETS=B: those epochs cut the order into B equal parts, shuffled inside each part, adds _b<B>.
+# MIX=bc5cdr=50-30-20,phee=30-30-40,ddi=20-40-40: with BUCKETS, the parts hold those percents of each dataset's
+# rows, dealt at random every epoch (no easy-to-hard order), adds _mix<MIX>.
 # EPOCHS=5: training epochs; another value adds _e<EPOCHS>.
 # Data: processed_data/<domain>/all/qwen and data/<domain>/label_map.tsv. Saved under
 # results/qwen3/<domain>/sft_0.6B_all. Standalone: run9.sh-style GPU and PORT (defaults below).
@@ -55,9 +57,10 @@ DATASET=${DATASET:-}
 TRAIN_ROWS=${TRAIN_ROWS:-}
 CURRICULUM=${CURRICULUM:-0}
 BUCKETS=${BUCKETS:-0}
+MIX=${MIX:-}
 EVAL_MODE=${EVAL_MODE:-every}   # every: test answers after every epoch; best: only when dev improves
 SEED=${SEED:-42}               # another value adds _seed<SEED> to the save dir
-SAVE_PATH="${BASE_PATH}/results/qwen3/${DOMAIN}/sft_0.6B_${DATA}${DATASET:+_${DATASET}}$([ "${STUDENT_LORA}" != 0 ] && echo "_lora${STUDENT_LORA}")${STUDENT_LR:+_lr${STUDENT_LR}}${TRAIN_ROWS:+_rows$(basename ${TRAIN_ROWS} .json)}$([ "${CURRICULUM}" != 0 ] && echo "_cur${CURRICULUM}")$([ "${BUCKETS}" != 0 ] && echo "_b${BUCKETS}")$([ "${EPOCHS}" != 5 ] && echo "_e${EPOCHS}")$([ "${SEED}" != 42 ] && echo "_seed${SEED}")"
+SAVE_PATH="${BASE_PATH}/results/qwen3/${DOMAIN}/sft_0.6B_${DATA}${DATASET:+_${DATASET}}$([ "${STUDENT_LORA}" != 0 ] && echo "_lora${STUDENT_LORA}")${STUDENT_LR:+_lr${STUDENT_LR}}${TRAIN_ROWS:+_rows$(basename ${TRAIN_ROWS} .json)}$([ "${CURRICULUM}" != 0 ] && echo "_cur${CURRICULUM}")$([ "${BUCKETS}" != 0 ] && echo "_b${BUCKETS}")${MIX:+_mix${MIX//[=,]/}}$([ "${EPOCHS}" != 5 ] && echo "_e${EPOCHS}")$([ "${SEED}" != 42 ] && echo "_seed${SEED}")"
 
 OPTS=""
 # model
@@ -74,6 +77,7 @@ OPTS+=" --dev-num -1"
 [ -n "${TRAIN_ROWS}" ] && OPTS+=" --train-rows ${TRAIN_ROWS}"
 OPTS+=" --curriculum-epochs ${CURRICULUM}"
 OPTS+=" --curriculum-buckets ${BUCKETS}"
+[ -n "${MIX}" ] && OPTS+=" --curriculum-mix ${MIX}"
 # score each source dataset in its own labels; dev answers every epoch, test answers every epoch
 # (EVAL_MODE=every) or when the mean of the task scores on dev improves (best)
 OPTS+=" --label-map ${BASE_PATH}/data/${DOMAIN}/label_map.tsv"
