@@ -8,3 +8,5 @@ slurm-*.out
 *.log
 ads-finger-printing/
 data/*.json*
+cala/
+diagnostics/
