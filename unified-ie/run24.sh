@@ -1,18 +1,24 @@
 #! /bin/bash
-# TrOPD's trust region (arXiv 2606.01249) on gold tokens, on the bio "random" selection of run22-24 (2000 rows per
-# dataset, selections/specific_domain/n2000/random.json), shuffled, 10 epochs, LoRA r8, lr 2e-4, csd, constant KD 0.9,
-# H200 teachers. KD_TOKEN_WEIGHT=trust gives gold token t the KD weight min(p_T(y_t) / p_S(y_t), 1) and its CE the
-# rest; trust_bern draws that weight as 0/1:
+# Fills the gaps of run22/run23 on the bio "random" selection (2000 rows per dataset,
+# selections/specific_domain/n2000/random.json), LoRA r8, 10 epochs, H200 teachers:
+#    shuf_e10_ours_fkl_kd0.9        fkl, constant KD 0.9, no span loss, lr 2e-4 (the KD ratio and lr of the baselines)
+#    shuf_e10_ours_fkl_kd0.9_lr3e-4 the same at lr 3e-4 (run21/run22's Ours lr)
+#    b3_e10_eventkd_csd             EventKD with csd: KD 0.9, span loss 1.0, lr 2e-4, curriculum b3 (CURRICULUM=10 BUCKETS=3)
+#    b3_e10_eventkd_rkl             the same with rkl
+# Ours csd/rkl at KD 0.9 are not here: with no span loss they are the same command as run22's csd/rkl rows.
+# TrOPD's trust region (arXiv 2606.01249) on gold tokens, shuffled, csd, KD 0.9, lr 2e-4: KD_TOKEN_WEIGHT=trust gives
+# gold token t the KD weight min(p_T(y_t) / p_S(y_t), 1) and its CE the rest; trust_bern draws that weight as 0/1:
 #    shuf_e10_eventkd_csd_trust     EventKD with csd (span loss 1.0) + trust   vs run23's shuf_e10_eventkd_csd
 #    shuf_e10_eventkd_csd_trustb    the same with trust_bern
 #    shuf_e10_ours_csd_kd0.9_trust  csd, no span loss + trust                  vs run22's shuf_e10_csd
 #    shuf_e10_ours_csd_kd0.9_trustb the same with trust_bern
-# = 4 jobs, ~2 h each, one per GPU. Each queue first waits for the run24 queue of its GPU.
+# = 8 jobs, ~2 h each, 2 per GPU. Each queue first waits for the run23 queue of its GPU.
 # GPUS="0 1 2 3" picks the GPUs. A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is
 # skipped; FORCE=1 runs it again.
-# Console output: log2/bio_sel_random_shuf_e10_<job>.log;
-# results: grep -h 'RESULT test' log2/bio_sel_random_shuf_e10_*_trust*.log
-# SMOKE=1 bash run25.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
+# Console output: log2/bio_sel_random_<shuf|b3>_e10_<job>.log;
+# results: grep -h 'RESULT test' log2/bio_sel_random_shuf_e10_ours_fkl_*.log log2/bio_sel_random_b3_e10_eventkd_*.log \
+#          log2/bio_sel_random_shuf_e10_*_trust*.log
+# SMOKE=1 bash run24.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
 # into results_smoke/ and log2/smoke_*.log on port +1 (never skipped, no wait).
 cd "$(dirname "$0")"
 mkdir -p log2
@@ -69,6 +75,7 @@ LORA="STUDENT_LORA=8 STUDENT_LR=0.0002 EPOCHS=10"
 BIO="DOMAIN=specific_domain TEACHER_HOME=$(teacher_home specific_domain)"
 BAM="${BIO} bash scripts/general_domain/bam_0.6B_4B.sh all"
 BASE="TRAIN_ROWS=${SEL}/random.json CURRICULUM=0 ${LORA} KD_SCHEDULE=constant"
+B3="TRAIN_ROWS=${SEL}/random.json CURRICULUM=10 BUCKETS=3 ${LORA} KD_SCHEDULE=constant"
 
 # every job as <log name> "<env and command>", dealt round-robin to the GPUs
 GPU_LIST=(${GPUS:-0 1 2 3})
@@ -79,6 +86,11 @@ add () {  # add <log name> <env and command>
     JOBS[$g]+="$1|$2;"
     k=$((k + 1))
 }
+add bio_sel_random_shuf_e10_ours_fkl_kd0.9 "${BASE} KD_TYPE=fkl KD_RATIO=0.9 W_SPAN=0 ${BAM}"
+add bio_sel_random_shuf_e10_ours_fkl_kd0.9_lr3e-4 "${BASE} STUDENT_LR=0.0003 KD_TYPE=fkl KD_RATIO=0.9 W_SPAN=0 ${BAM}"
+for loss in csd rkl; do
+    add bio_sel_random_b3_e10_eventkd_${loss} "${B3} KD_TYPE=${loss} KD_RATIO=0.9 W_SPAN=1.0 ${BAM}"
+done
 for tw in trust trust_bern; do
     sfx=$([ ${tw} = trust ] && echo trust || echo trustb)
     add bio_sel_random_shuf_e10_eventkd_csd_${sfx} "${BASE} KD_TYPE=csd KD_RATIO=0.9 W_SPAN=1.0 KD_TOKEN_WEIGHT=${tw} ${BAM}"
@@ -87,10 +99,10 @@ done
 
 QUEUE_LOGS=() QUEUE_PIDS=()
 for gpu in "${GPU_LIST[@]}"; do
-    mark=log2/.${PREFIX}run25_gpu${gpu}_started
+    mark=log2/.${PREFIX}run24_gpu${gpu}_started
     cmd=": > ${mark}; " names=""
-    # wait for this GPU's run24 queue ("[.]" so the pattern does not match this queue's own command line)
-    [ "${SMOKE:-0}" = 1 ] || cmd+="while pgrep -f '[.]run24_gpu${gpu}_' > /dev/null; do sleep 300; done; "
+    # wait for this GPU's run23 queue ("[.]" so the pattern does not match this queue's own command line)
+    [ "${SMOKE:-0}" = 1 ] || cmd+="while pgrep -f '[.]run23_gpu${gpu}_' > /dev/null; do sleep 300; done; "
     IFS=';' read -ra list <<< "${JOBS[$gpu]}"
     for job in "${list[@]}"; do
         name=${job%%|*} run=${job#*|}
@@ -99,7 +111,7 @@ for gpu in "${GPU_LIST[@]}"; do
             echo "skip ${name}: already finished (${log}); FORCE=1 runs it again"
             continue
         fi
-        cmd+="GPU=${gpu} PORT=$((30300 + 10 * gpu + PORT_OFFSET)) ${run} > ${log} 2>&1; "
+        cmd+="GPU=${gpu} PORT=$((30200 + 10 * gpu + PORT_OFFSET)) ${run} > ${log} 2>&1; "
         QUEUE_LOGS+=("${log}") names+=" ${name}"
         rm -f ${log}
     done
@@ -119,7 +131,7 @@ for gpu in "${GPU_LIST[@]}"; do
 done
 
 if [ ${#QUEUE_PIDS[@]} = 0 ]; then
-    echo "every run25 job already finished; FORCE=1 runs them again"
+    echo "every run24 job already finished; FORCE=1 runs them again"
     exit 0
 fi
 echo "results: grep -h 'RESULT test' ${QUEUE_LOGS[*]}"
@@ -131,4 +143,4 @@ TAIL=$!
 alive () { for p in "${QUEUE_PIDS[@]}"; do kill -0 ${p} 2>/dev/null && return 0; done; return 1; }
 while alive; do sleep 60; done
 kill ${TAIL} 2>/dev/null
-echo "run25 queues finished"
+echo "run24 queues finished"
