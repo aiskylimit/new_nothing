@@ -99,7 +99,7 @@ def skewed_reverse_kl(logits, teacher_logits, no_model_batch, lam=0.1):
     distil_loss = -torch.sum(x * mask.view(-1), dim=0) / torch.sum(mask.view(-1), dim=0)
     return distil_loss
 
-def csd(logits, teacher_logits, no_model_batch, mode="SS"):
+def csd(logits, teacher_logits, no_model_batch, mode="SS", token_weight=None):
     student_probs = F.softmax(logits, dim=-1)
     teacher_probs = F.softmax(teacher_logits, dim=-1)
     if mode == "SS":
@@ -113,6 +113,8 @@ def csd(logits, teacher_logits, no_model_batch, mode="SS"):
         loss = (loss1 + loss2) / 2
         
     x = torch.sum(loss, dim=-1).view(-1) ## summation over vocab
+    if token_weight is not None:
+        x = x * token_weight.view(-1)
     mask = (no_model_batch["label"] != -100).int()
     distil_loss = torch.sum(x * mask.view(-1), dim=0) / torch.sum(mask.view(-1), dim=0)
     return distil_loss

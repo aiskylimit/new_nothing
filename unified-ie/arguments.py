@@ -169,10 +169,13 @@ def add_hp_args(parser: argparse.ArgumentParser):
                        help="constant: loss = (1 - kd_ratio) CE + kd_ratio KD; anneal: BAM teacher annealing "
                             "(Clark et al. 2019), the KD weight falls linearly from 1 to 0 over training and "
                             "--kd-ratio is ignored")
-    group.add_argument("--kd-token-weight", type=str, default="none", choices=["none", "teacher"],
+    group.add_argument("--kd-token-weight", type=str, default="none",
+                       choices=["none", "teacher", "trust", "trust_bern"],
                        help="none: every label token gets the KD weight; teacher: token t gets kd_ratio * w_t with "
                             "w_t = the teacher's probability of the gold token, and its CE gets the rest, "
-                            "(1 - kd_ratio * w_t) CE_t + kd_ratio * w_t KD_t (fkl and sfkl only)")
+                            "(1 - kd_ratio * w_t) CE_t + kd_ratio * w_t KD_t (fkl, sfkl and csd only); trust: the "
+                            "same with w_t = min(p_T(gold) / p_S(gold), 1) (TrOPD's trust region on gold tokens); "
+                            "trust_bern: w_t a 0/1 draw with that probability")
     group.add_argument("--kd-gap", type=str, default="none", choices=["none", "dev", "test"],
                        help="none: one --kd-ratio for every row; dev / test: one KD ratio per source dataset (= per "
                             "teacher), --kd-ratio until the first evaluation, then set after every evaluation from the "

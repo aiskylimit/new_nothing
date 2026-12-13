@@ -24,6 +24,9 @@
 #                         l1 = absolute difference, as the EventKD paper writes it (adds _l1 to the run dir)
 #   KD_TOKEN_WEIGHT=none  teacher = each label token's KD weight times the teacher's probability of the gold
 #                         token, its CE gets the rest (learn the gold label where the teacher is wrong or unsure)
+#                         trust = weight min(p_T(gold) / p_S(gold), 1) (TrOPD's trust region on gold tokens:
+#                         less KD where the teacher trusts the gold token less than the student); trust_bern = a
+#                         0/1 draw with that probability. fkl, sfkl and csd; adds _tw / _trust / _trustb
 #   KD_GAP=none           dev / test = one KD ratio per teacher instead of KD_RATIO (KD_RATIO until the first
 #                         evaluation, then 0.5 to 0.9 from the student's F1 gap to that teacher on dev or test;
 #                         mto.GapKD). test is an oracle, not a result. Needs KD_SCHEDULE=constant, W_SPAN=0;
@@ -166,7 +169,7 @@ EPOCHS=${EPOCHS:-5}
 # length
 MAX_LENGTH=768
 # runtime
-RUN=${KD_TYPE}_${KD_SCHEDULE}$([ "${KD_SCHEDULE}" = constant ] && echo "_kd${KD_RATIO}")$([ "${KD_TOKEN_WEIGHT}" = teacher ] && echo "_tw")$([ "${KD_GAP}" != none ] && echo "_kdgap${KD_GAP}")_span${W_SPAN}$([ "${W_SPAN}" != 0 ] && echo "_${SPAN_LOCATE}")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_SCHEDULE}" = constant ] && echo "_spanconst")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_DIST}" != mse ] && echo "_${SPAN_DIST}")${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")$([ "${MTO}" = fairgrad ] && echo "${FAIRGRAD_ALPHA}")$([ "${W_FDD}" != 0 ] && echo "_fdd${W_FDD}")
+RUN=${KD_TYPE}_${KD_SCHEDULE}$([ "${KD_SCHEDULE}" = constant ] && echo "_kd${KD_RATIO}")$([ "${KD_TOKEN_WEIGHT}" = teacher ] && echo "_tw")$([ "${KD_TOKEN_WEIGHT}" = trust ] && echo "_trust")$([ "${KD_TOKEN_WEIGHT}" = trust_bern ] && echo "_trustb")$([ "${KD_GAP}" != none ] && echo "_kdgap${KD_GAP}")_span${W_SPAN}$([ "${W_SPAN}" != 0 ] && echo "_${SPAN_LOCATE}")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_SCHEDULE}" = constant ] && echo "_spanconst")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_DIST}" != mse ] && echo "_${SPAN_DIST}")${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")$([ "${MTO}" = fairgrad ] && echo "${FAIRGRAD_ALPHA}")$([ "${W_FDD}" != 0 ] && echo "_fdd${W_FDD}")
 [ "${S_LAYERS}" != "25 28" ] || [ "${T_LAYERS}" != "33 36" ] && RUN+="_L${S_LAYERS// /-}to${T_LAYERS// /-}"
 [ -n "${TRAIN_ROWS}" ] && RUN+="_rows$(basename ${TRAIN_ROWS} .json)"
 [ "${CURRICULUM}" != 0 ] && RUN+="_cur${CURRICULUM}"

@@ -229,11 +229,28 @@ def teacher_gold_prob(teacher_logits, label):
         return logp.exp() * (label != -100)
 
 
+def trust_weight(teacher_logits, logits, label, sample):
+    """--kd-token-weight trust / trust_bern: w_t = min(p_T(y_t) / p_S(y_t), 1) for the gold token y_t, the
+    acceptance rule of speculative decoding as TrOPD (arXiv 2606.01249) uses it, here on gold tokens: where the
+    teacher trusts the gold token less than the student does, its KD weight drops and CE takes over. trust_bern
+    draws a 0/1 mask with that probability (TrOPD's form). 0 where the label is -100; no gradient."""
+    with torch.no_grad():
+        idx = label.clamp(min=0).unsqueeze(-1)
+        t, s = teacher_logits.float(), logits.float()
+        logp_t = t.gather(-1, idx).squeeze(-1) - torch.logsumexp(t, dim=-1)
+        logp_s = s.gather(-1, idx).squeeze(-1) - torch.logsumexp(s, dim=-1)
+        w = (logp_t - logp_s).clamp(max=0).exp()
+        if sample:
+            w = torch.bernoulli(w)
+        return w * (label != -100)
+
+
 def get_distil_loss(args, teacher_logits, no_model_batch, logits, token_weight=None):
     if args.model_parallel:
         raise NotImplementedError
-    elif token_weight is not None and not ("sfkl" in args.type or "fkl" in args.type or args.type == "kd"):
-        raise NotImplementedError("--kd-token-weight works with fkl and sfkl only")
+    elif token_weight is not None and not ("sfkl" in args.type or "fkl" in args.type or args.type == "kd"
+                                           or "csd" in args.type):
+        raise NotImplementedError("--kd-token-weight works with fkl, sfkl and csd only")
     else:
         if "sfkl" in args.type:
             distil_loss = skewed_forward_kl(logits, teacher_logits, no_model_batch, lam=args.skew_alpha,
@@ -249,7 +266,7 @@ def get_distil_loss(args, teacher_logits, no_model_batch, logits, token_weight=N
         elif "rkl" in args.type:
             distil_loss = reverse_kl(logits, teacher_logits, no_model_batch)
         elif "csd" in args.type:
-            distil_loss = csd(logits, teacher_logits, no_model_batch)
+            distil_loss = csd(logits, teacher_logits, no_model_batch, token_weight=token_weight)
         elif "amid" in args.type:
             distil_loss = amid(logits, teacher_logits, no_model_batch, args)
         elif "no" in args.type:
@@ -762,6 +779,9 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
                     token_weight = None
                     if args.kd_token_weight == "teacher":
                         token_weight = teacher_gold_prob(teacher_logits, label_batch["label"])
+                    elif args.kd_token_weight in ("trust", "trust_bern"):
+                        token_weight = trust_weight(teacher_logits, logits, label_batch["label"],
+                                                    args.kd_token_weight == "trust_bern")
                     elif gap_kd is not None:
                         # --kd-gap: the KD ratio of each row's dataset as token weights, with kd_ratio 1 below,
                         # so token t of a dataset-k row gets (1 - kd_k) CE_t + kd_k KD_t
