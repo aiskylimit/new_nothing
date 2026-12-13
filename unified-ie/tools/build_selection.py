@@ -14,7 +14,10 @@ train token. Each file lists the rows of <domain>/all/qwen/train.jsonl (what tra
 (percentile, ties at random), so the datasets interleave; --curriculum-epochs walks that order, the shuffled
 runs ignore it.
   python tools/build_selection.py --domain specific_domain --n 2000
-writes selections/<domain>/n<N>/{random,correct,strat}.json: {"rows": [...], "datasets": {name: count}, ...}."""
+writes selections/<domain>/n<N>/{random,correct,strat}.json: {"rows": [...], "datasets": {name: count}, ...}.
+--random-only: only random.json, with no teacher dumps (a domain that has none, run26.sh); rows of
+<domain>/<--data>/qwen/train.jsonl in random order, min(N, rows) per dataset (GENEVA has 1872 < 2000).
+  python tools/build_selection.py --domain general_domain --data mt_v2 --n 2000 --random-only"""
 import argparse
 import glob
 import json
@@ -36,6 +39,22 @@ def dump_rows(dumps, dataset, ckpt):
     return {r["row"]: r for r in rows}
 
 
+def random_only(a, out, path):
+    names = [r["dataset"] for r in read_jsonl(path)]
+    rng = random.Random(a.seed)
+    rows, counts = [], {}
+    for d in sorted(set(names)):
+        mine = [i for i, x in enumerate(names) if x == d]
+        counts[d] = min(a.n, len(mine))
+        rows += rng.sample(mine, counts[d])
+    rng.shuffle(rows)
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "random.json"), "w") as f:
+        json.dump({"selection": "random", "n_per_dataset": a.n, "seed": a.seed, "order": "random",
+                   "source": path, "datasets": counts, "rows": rows}, f)
+    print(f"wrote {out}/random.json from {path}: {counts}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--domain", default="specific_domain")
@@ -44,10 +63,15 @@ def main():
     ap.add_argument("--strat", default="0.25,0.35,0.4", help="share of easy, middle, hard rows in strat")
     ap.add_argument("--dumps", default=None, help="default teacher_train_outputs/<domain>")
     ap.add_argument("--out", default=None, help="default selections/<domain>/n<N>")
+    ap.add_argument("--data", default="all", help="data folder the student trains on (mt_v2 for general_domain)")
+    ap.add_argument("--random-only", action="store_true", help="only random.json, no teacher dumps needed")
     a = ap.parse_args()
     dumps = a.dumps or os.path.join("teacher_train_outputs", a.domain)
     out = a.out or os.path.join("selections", a.domain, f"n{a.n}")
     base = os.path.join("processed_data", a.domain)
+    if a.random_only:
+        random_only(a, out, os.path.join(base, a.data, "qwen", "train.jsonl"))
+        return
 
     # row of all/train.jsonl for each (prompt, response); the per-task folders hold the same rows
     all_rows = read_jsonl(os.path.join(base, "all", "qwen", "train.jsonl"))
