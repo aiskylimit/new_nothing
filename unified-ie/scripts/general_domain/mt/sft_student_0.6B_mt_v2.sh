@@ -12,6 +12,8 @@
 # none = one token mean over the batch. Saved under sft_0.6B_mt_v2[_subset0.5]_mto<MTO>.
 # DATASET=<name> (ace, geneva, maven, rams, conll03, ontonotes, tacred, fewrel): only that dataset's rows, the SFT
 # baseline of a single-teacher KD run (bam_0.6B_4B.sh with the same DATASET); saved under sft_0.6B_mt_v2_<name>.
+# TRAIN_ROWS=<json> (tools/build_selection.py): only those train rows, adds _rows<file name>; EPOCHS=5: another
+# value adds _e<EPOCHS>.
 # Standalone: run.sh-style GPU and PORT (defaults below).
 
 GPUS=(${GPU:-7})
@@ -30,6 +32,7 @@ BASE_PATH=.
 SUBSET=${SUBSET:-}
 MTO=${MTO:-none}
 DATASET=${DATASET:-}
+TRAIN_ROWS=${TRAIN_ROWS:-}
 # model
 CKPT_NAME="qwen3-0.6B"
 CKPT="Qwen/Qwen3-0.6B"
@@ -45,13 +48,13 @@ STUDENT_LORA=${STUDENT_LORA:-0}           # 8 = LoRA student of the EventKD pape
 LR=${STUDENT_LR:-${LR}}                   # STUDENT_LR=0.0002 overrides the lr, adds _lr<value>
 GRAD_ACC=2
 EVAL_BATCH_SIZE=128
-EPOCHS=5
+EPOCHS=${EPOCHS:-5}
 # length
 MAX_LENGTH=768
 # runtime
 EVAL_MODE=${EVAL_MODE:-every}   # every: test answers after every epoch; best: only when dev improves
 SEED=${SEED:-42}               # another value adds _seed<SEED> to the save dir
-SAVE_PATH="${BASE_PATH}/results/qwen3/general_domain/sft_0.6B_${DATA}${DATASET:+_${DATASET}}${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")$([ "${STUDENT_LORA}" != 0 ] && echo "_lora${STUDENT_LORA}")${STUDENT_LR:+_lr${STUDENT_LR}}$([ "${SEED}" != 42 ] && echo "_seed${SEED}")"
+SAVE_PATH="${BASE_PATH}/results/qwen3/general_domain/sft_0.6B_${DATA}${DATASET:+_${DATASET}}${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")$([ "${STUDENT_LORA}" != 0 ] && echo "_lora${STUDENT_LORA}")${STUDENT_LR:+_lr${STUDENT_LR}}${TRAIN_ROWS:+_rows$(basename ${TRAIN_ROWS} .json)}$([ "${EPOCHS}" != 5 ] && echo "_e${EPOCHS}")$([ "${SEED}" != 42 ] && echo "_seed${SEED}")"
 
 OPTS=""
 # model
@@ -66,6 +69,7 @@ OPTS+=" --num-workers 0"
 OPTS+=" --dev-num -1"
 [ -n "${SUBSET}" ] && OPTS+=" --subset-alpha ${SUBSET}"
 [ -n "${DATASET}" ] && OPTS+=" --datasets ${DATASET}"
+[ -n "${TRAIN_ROWS}" ] && OPTS+=" --train-rows ${TRAIN_ROWS}"
 # score each source dataset in its own labels (EE and NER maps); dev answers every epoch, test answers
 # every epoch (EVAL_MODE=every) or when the mean of the three task scores on dev improves (best)
 OPTS+=" --label-map ${BASE_PATH}/data/general_domain/ee_label_map.tsv,${BASE_PATH}/data/general_domain/ner_label_map.tsv"
