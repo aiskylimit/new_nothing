@@ -99,6 +99,10 @@ def add_data_args(parser: argparse.ArgumentParser):
     group.add_argument("--curriculum-buckets", type=int, default=0,
                        help="with --curriculum-epochs: cut the stored order into B equal parts (easy .. hard) and "
                             "shuffle inside each part every epoch; 0 = walk the stored order as is")
+    group.add_argument("--curriculum-mix", type=str, default=None,
+                       help="with --curriculum-buckets B: per dataset, the percent of its rows in each part, e.g. "
+                            "bc5cdr=50-30-20,phee=30-30-40,ddi=20-40-40; rows are dealt at random every epoch, "
+                            "no stored order (CurriculumSampler)")
     group.add_argument("--dynamic-pad", action="store_true",
                        help="pad each batch to its longest row (rounded up to 64) instead of --max-length; "
                             "ignored with the span loss or --student-gen")

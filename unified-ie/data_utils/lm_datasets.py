@@ -505,12 +505,35 @@ class CurriculumSampler(torch.utils.data.Sampler):
     drop_last=True) would. Rows are split across ranks by stride.
     --curriculum-buckets B: a curriculum epoch cuts the stored order into B equal consecutive parts (easy,
     ..., hard) and shuffles the rows inside each part, a new shuffle every epoch; the parts still come
-    easy to hard."""
+    easy to hard.
+    --curriculum-mix "bc5cdr=50-30-20,phee=30-30-40,ddi=20-40-40": the parts are no longer cut from the
+    stored order. Every curriculum epoch deals each dataset's rows at random into the B parts by its
+    percentages (bc5cdr: 50% of its rows to part 1, 30% to part 2, 20% to part 3), so every row is seen once
+    per epoch; each part is then shuffled and the parts run 1, ..., B."""
 
-    def __init__(self, dataset, epochs, rank, num_replicas, seed=0, buckets=0):
+    def __init__(self, dataset, epochs, rank, num_replicas, seed=0, buckets=0, mix=None):
         self.n, self.curriculum_epochs, self.buckets = len(dataset), epochs, buckets
         self.rank, self.num_replicas, self.seed, self.epoch = rank, num_replicas, seed, 0
         self.num_samples = self.n // num_replicas
+        self.groups = None
+        if mix:
+            self.shares = {d: [int(x) for x in v.split("-")] for d, v in (kv.split("=") for kv in mix.split(","))}
+            assert all(len(v) == buckets and sum(v) == 100 for v in self.shares.values()), \
+                f"--curriculum-mix {mix}: every dataset needs {buckets} (--curriculum-buckets) percentages summing to 100"
+            self.groups = {}
+            for i, x in enumerate(dataset.raw[:self.n]):
+                self.groups.setdefault(x["dataset"], []).append(i)
+            assert set(self.groups) <= set(self.shares), f"--curriculum-mix {mix} misses {set(self.groups) - set(self.shares)}"
+            sizes = [[len(rows) * c // 100 for c in self.cumulative(d)] for d, rows in sorted(self.groups.items())]
+            print_rank(f"CurriculumSampler mix: rows per part " + "; ".join(
+                f"{d} " + "/".join(str(c[b + 1] - c[b]) for b in range(buckets))
+                for d, c in zip(sorted(self.groups), sizes)))
+
+    def cumulative(self, d):
+        c = [0]
+        for x in self.shares[d]:
+            c.append(c[-1] + x)
+        return c
 
     def set_epoch(self, epoch):
         self.epoch = epoch
@@ -521,6 +544,14 @@ class CurriculumSampler(torch.utils.data.Sampler):
         g.manual_seed(self.seed + self.epoch)
         if self.epoch >= self.curriculum_epochs:
             indices = torch.randperm(self.n, generator=g).tolist()
+        elif self.groups is not None:
+            parts = [[] for _ in range(self.buckets)]
+            for d, rows in sorted(self.groups.items()):
+                rows = [rows[i] for i in torch.randperm(len(rows), generator=g).tolist()]
+                c = [len(rows) * x // 100 for x in self.cumulative(d)]
+                for b in range(self.buckets):
+                    parts[b] += rows[c[b]:c[b + 1]]
+            indices = [p[i] for p in parts for i in torch.randperm(len(p), generator=g).tolist()]
         elif self.buckets > 1:
             cuts = [self.n * b // self.buckets for b in range(self.buckets + 1)]
             indices = [cuts[b] + i for b in range(self.buckets)

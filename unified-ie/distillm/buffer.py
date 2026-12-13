@@ -20,10 +20,12 @@ class ReplayBuffer:
         self.bs = args.batch_size
         if args.model_type in ["gpt2", "llama"]:
             self.data = namedtuple("Generation", \
-               field_names=["input_ids", "attention_mask", "position_ids", "label", "loss_mask", "prompt_attention_mask"])
+               field_names=["input_ids", "attention_mask", "position_ids", "label", "loss_mask", "prompt_attention_mask",
+                            "dataset", "task"])
         else:
             self.data = namedtuple("Generation", \
-               field_names=["input_ids", "attention_mask", "label", "loss_mask", "prompt_attention_mask"])
+               field_names=["input_ids", "attention_mask", "label", "loss_mask", "prompt_attention_mask",
+                            "dataset", "task"])
             
     def __len__(self):
         return len(self.replay_memory)
@@ -46,8 +48,10 @@ class ReplayBuffer:
                 "input_ids": input_ids, "attention_mask": attention_mask
             }
             
+        # each row keeps its source dataset (picks the teacher with --teacher-peft-paths) and task
         no_model_data = {
-            "label": label, "loss_mask": loss_mask
+            "label": label, "loss_mask": loss_mask,
+            "dataset": [d.dataset for d in data], "task": [d.task for d in data]
         }
         gen_data = {"attention_mask": prompt_attention_mask}
         
@@ -59,7 +63,8 @@ class ReplayBuffer:
             model_data[k] = model_data[k].to(device)
 
         for k in no_model_data:
-            no_model_data[k] = no_model_data[k].to(device)
+            if isinstance(no_model_data[k], torch.Tensor):
+                no_model_data[k] = no_model_data[k].to(device)
 
         for k in gen_data:
             gen_data[k] = gen_data[k].to(device)
@@ -72,16 +77,20 @@ class ReplayBuffer:
         for k in model_data:
             model_data_cpu[k] = model_data[k].to(device)
         
-        for k in no_model_data:
+        for k in ("label", "loss_mask"):
             no_model_data_cpu[k] = no_model_data[k].to(device)
+        datasets = no_model_data.get("dataset", [None] * len(no_model_data["label"]))
+        tasks = no_model_data.get("task", [None] * len(no_model_data["label"]))
 
         prompt_attention_mask = gen_data["attention_mask"].to(device)
         
         for idx in range(model_data_cpu["input_ids"].size(0)):
             if self.args.model_type in ["gpt2", "llama"]:
                 e = self.data(model_data_cpu["input_ids"][idx], model_data_cpu["attention_mask"][idx], model_data_cpu["position_ids"][idx],
-                              no_model_data_cpu["label"][idx], no_model_data_cpu["loss_mask"][idx], prompt_attention_mask[idx])
+                              no_model_data_cpu["label"][idx], no_model_data_cpu["loss_mask"][idx], prompt_attention_mask[idx],
+                              datasets[idx], tasks[idx])
             else:
                 e = self.data(model_data_cpu["input_ids"][idx], model_data_cpu["attention_mask"][idx],
-                              no_model_data_cpu["label"][idx], no_model_data_cpu["loss_mask"][idx], prompt_attention_mask[idx])
+                              no_model_data_cpu["label"][idx], no_model_data_cpu["loss_mask"][idx], prompt_attention_mask[idx],
+                              datasets[idx], tasks[idx])
             self.replay_memory.append(e)

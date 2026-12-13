@@ -13,7 +13,9 @@
 # Each part is a switch (env variable, default = BAM); the run dir is named after them:
 #   KD_SCHEDULE=anneal    BAM teacher annealing (KD weight 1 -> 0); constant = fixed KD_RATIO
 #   KD_TYPE=fkl           forward KL, BAM's loss; sfkl = skewed forward KL of EventKD
-#                         (also rkl, srkl, csd, amid: the KD baselines of run11.sh)
+#                         (also rkl, srkl, csd, amid: the KD baselines of run11.sh); adaptive-<loss> (adaptive-sfkl,
+#                         adaptive-csd) = full DistiLLM: that loss plus its adaptive student-generated rows with a
+#                         replay buffer (--student-gen); needs W_SPAN=0
 #   W_SPAN=0              span loss off; 1.0 = EventKD span loss on teacher layers 33/36 (spans: EE trigger,
 #                         type, argument, role; NER entity, type; RE subject, relation, object)
 #   SPAN_LOCATE=response  with W_SPAN > 0: every span where the answer JSON writes it; legacy = the original
@@ -53,6 +55,8 @@
 #                         adds _cur<K> to the run dir
 #   BUCKETS=0             with CURRICULUM: B = cut the order into B equal parts (easy .. hard), shuffled inside each
 #                         part every epoch; adds _b<B> to the run dir
+#   MIX=                  with BUCKETS: percent of each dataset's rows per part, e.g. bc5cdr=50-30-20,phee=30-30-40,
+#                         ddi=20-40-40, dealt at random every epoch (no easy-to-hard order); adds _mix<MIX> to the run dir
 #   TEACHERS=             name=lora_dir,...; empty = best dev epoch of each teacher run in results/ below
 #   TEACHER_HOME=         dir that holds the teacher runs (sft_4B_*); empty = results/qwen3/<DOMAIN>
 #   EVAL_MODE=every       test answers after every epoch (the table takes the epoch with the best dev);
@@ -122,6 +126,7 @@ SUBSET=${SUBSET:-}
 TRAIN_ROWS=${TRAIN_ROWS:-}
 CURRICULUM=${CURRICULUM:-0}
 BUCKETS=${BUCKETS:-0}
+MIX=${MIX:-}
 S_LAYERS=${S_LAYERS:-25 28}
 T_LAYERS=${T_LAYERS:-33 36}
 DATASET=${DATASET:-}
@@ -174,6 +179,7 @@ RUN=${KD_TYPE}_${KD_SCHEDULE}$([ "${KD_SCHEDULE}" = constant ] && echo "_kd${KD_
 [ -n "${TRAIN_ROWS}" ] && RUN+="_rows$(basename ${TRAIN_ROWS} .json)"
 [ "${CURRICULUM}" != 0 ] && RUN+="_cur${CURRICULUM}"
 [ "${BUCKETS}" != 0 ] && RUN+="_b${BUCKETS}"
+[ -n "${MIX}" ] && RUN+="_mix${MIX//[=,]/}"
 [ "${STUDENT_LORA}" != 0 ] && RUN+="_lora${STUDENT_LORA}"
 [ -n "${STUDENT_LR:-}" ] && RUN+="_lr${STUDENT_LR}"
 [ "${EPOCHS}" != 5 ] && RUN+="_e${EPOCHS}"
@@ -199,6 +205,7 @@ OPTS+=" --dev-num -1"
 [ -n "${TRAIN_ROWS}" ] && OPTS+=" --train-rows ${TRAIN_ROWS}"
 OPTS+=" --curriculum-epochs ${CURRICULUM}"
 OPTS+=" --curriculum-buckets ${BUCKETS}"
+[ -n "${MIX}" ] && OPTS+=" --curriculum-mix ${MIX}"
 # score each source dataset in its own labels; dev answers every epoch, test answers every epoch (EVAL_MODE=every)
 # or when the dev score (mean per-dataset F1; for mt_v2 the mean of the EE, NER and RE scores) improves (best)
 OPTS+=" --label-map ${LABEL_MAP}"
@@ -240,8 +247,10 @@ OPTS+=" --seed ${SEED}"
 # deepspeed
 OPTS+=" --deepspeed"
 OPTS+=" --deepspeed_config ${BASE_PATH}/configs/deepspeed/ds_config_bf16.json"
-# type: KD loss on the logits (no student generation)
+# type: KD loss on the logits
 OPTS+=" --type ${KD_TYPE}"
+# adaptive-*: DistiLLM's student-generated rows, sampled with top_k 0, top_p 1.0, temperature 1.0 (the defaults)
+[[ "${KD_TYPE}" == adaptive* ]] && OPTS+=" --student-gen"
 # STUDENT_LORA > 0: LoRA student as in the EventKD paper (rank STUDENT_LORA, alpha 16, dropout 0.1, every
 # projection), lr 1e-4; 0 = full fine-tuning
 [ "${STUDENT_LORA}" != 0 ] && OPTS+=" --peft lora --peft-lora-r ${STUDENT_LORA} --peft-lora-alpha 16 --peft-lora-dropout 0.1"

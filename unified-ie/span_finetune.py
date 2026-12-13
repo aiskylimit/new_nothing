@@ -604,7 +604,8 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
                                   seed=args.seed, log_dir=os.path.join(args.save, "balanced_epochs"))
     elif args.curriculum_epochs > 0:
         sampler = CurriculumSampler(dataset["train"], args.curriculum_epochs, rank=dp_rank,
-                                    num_replicas=dp_world_size, seed=args.seed, buckets=args.curriculum_buckets)
+                                    num_replicas=dp_world_size, seed=args.seed, buckets=args.curriculum_buckets,
+                                    mix=args.curriculum_mix)
     else:
         sampler = DistributedSampler(dataset["train"], shuffle=True, drop_last=True, rank=dp_rank, num_replicas=dp_world_size)
     train_dataloader = DataLoader(
@@ -719,6 +720,7 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
 
                     model_batch = student_generator.run_sample(model, gen_data)
                     no_model_batch["label"] = model_batch.pop("no_model_batch")
+                    no_model_batch["loss_mask"] = (no_model_batch["label"] != -100).float()
                     
                     if args.model_type in ["opt"]:
                         model_batch.pop('position_ids')
@@ -1045,8 +1047,12 @@ def main():
         # every train dataset needs its teacher, and a name that matches no dataset is a typo
         names, rows = set(teacher_peft_paths(args)), set(r["dataset"] for r in dataset["train"].raw)
         assert names == rows, f"--teacher-peft-paths has {sorted(names)}, the train rows are from {sorted(rows)}"
-        # student-generated batches come from the replay buffer, which drops the rows' dataset
-        assert "adaptive" not in args.type and "mixed" not in args.type, "--teacher-peft-paths needs gold batches"
+        # adaptive (DistiLLM): student-generated rows keep their dataset, so each still gets its own teacher
+        assert "mixed" not in args.type, "--teacher-peft-paths: mixed is not supported, adaptive is"
+    if "adaptive" in args.type and args.do_train:
+        # the span loss and --mto read gold-only fields (span offsets in the gold answer, the per-row task split)
+        assert args.student_gen and args.w_span_loss == 0 and args.mto == "none", \
+            "adaptive needs --student-gen, --w-span-loss 0 and --mto none"
 
     if args.teacher_model_path is not None:
         teacher_model = get_teacher_model(args, device)
