@@ -1,8 +1,6 @@
 #! /bin/bash
 # Fills the gaps of run22/run23 on the bio "random" selection (2000 rows per dataset,
 # selections/specific_domain/n2000/random.json), LoRA r8, 10 epochs, H200 teachers:
-#    shuf_e10_ours_fkl_kd0.9        fkl, constant KD 0.9, no span loss, lr 2e-4 (the KD ratio and lr of the baselines)
-#    shuf_e10_ours_fkl_kd0.9_lr3e-4 the same at lr 3e-4 (run21/run22's Ours lr)
 #    b3_e10_eventkd_csd             EventKD with csd: KD 0.9, span loss 1.0, lr 2e-4, curriculum b3 (CURRICULUM=10 BUCKETS=3)
 #    b3_e10_eventkd_rkl             the same with rkl
 # Ours csd/rkl at KD 0.9 are not here: with no span loss they are the same command as run22's csd/rkl rows.
@@ -13,12 +11,11 @@
 #    shuf_e10_eventkd_csd_span2_trust[b]  the same with span loss 2.0   vs run23's shuf_e10_eventkd_csd_span2 (best)
 #    shuf_e10_ours_csd_kd0.9_trust  csd, no span loss + trust                  vs run22's shuf_e10_csd
 #    shuf_e10_ours_csd_kd0.9_trustb the same with trust_bern
-# = 10 jobs, ~2 h each, 2-3 per GPU. Each queue first waits for the run23 queue of its GPU.
+# = 8 jobs, ~2 h each, 2 per GPU. Each queue first waits for the run23 queue of its GPU.
 # GPUS="0 1 2 3" picks the GPUs. A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is
 # skipped; FORCE=1 runs it again.
 # Console output: log2/bio_sel_random_<shuf|b3>_e10_<job>.log;
-# results: grep -h 'RESULT test' log2/bio_sel_random_shuf_e10_ours_fkl_*.log log2/bio_sel_random_b3_e10_eventkd_*.log \
-#          log2/bio_sel_random_shuf_e10_*_trust*.log
+# results: grep -h 'RESULT test' log2/bio_sel_random_b3_e10_eventkd_*.log log2/bio_sel_random_shuf_e10_*_trust*.log
 # SMOKE=1 bash run24.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
 # into results_smoke/ and log2/smoke_*.log on port +1 (never skipped, no wait).
 cd "$(dirname "$0")"
@@ -87,8 +84,6 @@ add () {  # add <log name> <env and command>
     JOBS[$g]+="$1|$2;"
     k=$((k + 1))
 }
-add bio_sel_random_shuf_e10_ours_fkl_kd0.9 "${BASE} KD_TYPE=fkl KD_RATIO=0.9 W_SPAN=0 ${BAM}"
-add bio_sel_random_shuf_e10_ours_fkl_kd0.9_lr3e-4 "${BASE} STUDENT_LR=0.0003 KD_TYPE=fkl KD_RATIO=0.9 W_SPAN=0 ${BAM}"
 for loss in csd rkl; do
     add bio_sel_random_b3_e10_eventkd_${loss} "${B3} KD_TYPE=${loss} KD_RATIO=0.9 W_SPAN=1.0 ${BAM}"
 done
