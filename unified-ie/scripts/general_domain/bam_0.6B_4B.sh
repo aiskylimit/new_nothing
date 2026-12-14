@@ -28,7 +28,9 @@
 #                         token, its CE gets the rest (learn the gold label where the teacher is wrong or unsure)
 #                         trust = weight min(p_T(gold) / p_S(gold), 1) (TrOPD's trust region on gold tokens:
 #                         less KD where the teacher trusts the gold token less than the student); trust_bern = a
-#                         0/1 draw with that probability. fkl, sfkl and csd; adds _tw / _trust / _trustb
+#                         0/1 draw with that probability; trust_hard = 1 where p_T(gold) >= p_S(gold), else 0.
+#                         fkl, sfkl, rkl, srkl and csd; adds _tw / _trust / _trustb / _trusth
+#   TRUST_POW=1           trust / trust_bern: weight to this power (2 = cut KD harder); other values add _tpow<P>
 #   KD_GAP=none           dev / test = one KD ratio per teacher instead of KD_RATIO (KD_RATIO until the first
 #                         evaluation, then 0.5 to 0.9 from the student's F1 gap to that teacher on dev or test;
 #                         mto.GapKD). test is an oracle, not a result. Needs KD_SCHEDULE=constant, W_SPAN=0;
@@ -117,6 +119,7 @@ SPAN_LOCATE=${SPAN_LOCATE:-response}
 SPAN_SCHEDULE=${SPAN_SCHEDULE:-kd}
 SPAN_DIST=${SPAN_DIST:-mse}
 KD_TOKEN_WEIGHT=${KD_TOKEN_WEIGHT:-none}
+TRUST_POW=${TRUST_POW:-1}
 KD_GAP=${KD_GAP:-none}
 MTO=${MTO:-none}
 FAIRGRAD_ALPHA=${FAIRGRAD_ALPHA:-2.0}
@@ -174,7 +177,7 @@ EPOCHS=${EPOCHS:-5}
 # length
 MAX_LENGTH=768
 # runtime
-RUN=${KD_TYPE}_${KD_SCHEDULE}$([ "${KD_SCHEDULE}" = constant ] && echo "_kd${KD_RATIO}")$([ "${KD_TOKEN_WEIGHT}" = teacher ] && echo "_tw")$([ "${KD_TOKEN_WEIGHT}" = trust ] && echo "_trust")$([ "${KD_TOKEN_WEIGHT}" = trust_bern ] && echo "_trustb")$([ "${KD_GAP}" != none ] && echo "_kdgap${KD_GAP}")_span${W_SPAN}$([ "${W_SPAN}" != 0 ] && echo "_${SPAN_LOCATE}")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_SCHEDULE}" = constant ] && echo "_spanconst")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_DIST}" != mse ] && echo "_${SPAN_DIST}")${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")$([ "${MTO}" = fairgrad ] && echo "${FAIRGRAD_ALPHA}")$([ "${W_FDD}" != 0 ] && echo "_fdd${W_FDD}")
+RUN=${KD_TYPE}_${KD_SCHEDULE}$([ "${KD_SCHEDULE}" = constant ] && echo "_kd${KD_RATIO}")$([ "${KD_TOKEN_WEIGHT}" = teacher ] && echo "_tw")$([ "${KD_TOKEN_WEIGHT}" = trust ] && echo "_trust")$([ "${KD_TOKEN_WEIGHT}" = trust_bern ] && echo "_trustb")$([ "${KD_TOKEN_WEIGHT}" = trust_hard ] && echo "_trusth")$([ "${TRUST_POW}" != 1 ] && echo "_tpow${TRUST_POW}")$([ "${KD_GAP}" != none ] && echo "_kdgap${KD_GAP}")_span${W_SPAN}$([ "${W_SPAN}" != 0 ] && echo "_${SPAN_LOCATE}")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_SCHEDULE}" = constant ] && echo "_spanconst")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_DIST}" != mse ] && echo "_${SPAN_DIST}")${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")$([ "${MTO}" = fairgrad ] && echo "${FAIRGRAD_ALPHA}")$([ "${W_FDD}" != 0 ] && echo "_fdd${W_FDD}")
 [ "${S_LAYERS}" != "25 28" ] || [ "${T_LAYERS}" != "33 36" ] && RUN+="_L${S_LAYERS// /-}to${T_LAYERS// /-}"
 [ -n "${TRAIN_ROWS}" ] && RUN+="_rows$(basename ${TRAIN_ROWS} .json)"
 [ "${CURRICULUM}" != 0 ] && RUN+="_cur${CURRICULUM}"
@@ -226,6 +229,7 @@ OPTS+=" --epochs ${EPOCHS}"
 OPTS+=" --kd-schedule ${KD_SCHEDULE}"
 OPTS+=" --kd-ratio ${KD_RATIO}"
 OPTS+=" --kd-token-weight ${KD_TOKEN_WEIGHT}"
+OPTS+=" --trust-power ${TRUST_POW}"
 OPTS+=" --kd-gap ${KD_GAP}"
 OPTS+=" --mto ${MTO}"
 OPTS+=" --fairgrad-alpha ${FAIRGRAD_ALPHA}"

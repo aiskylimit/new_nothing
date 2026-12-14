@@ -174,12 +174,15 @@ def add_hp_args(parser: argparse.ArgumentParser):
                             "(Clark et al. 2019), the KD weight falls linearly from 1 to 0 over training and "
                             "--kd-ratio is ignored")
     group.add_argument("--kd-token-weight", type=str, default="none",
-                       choices=["none", "teacher", "trust", "trust_bern"],
+                       choices=["none", "teacher", "trust", "trust_bern", "trust_hard"],
                        help="none: every label token gets the KD weight; teacher: token t gets kd_ratio * w_t with "
                             "w_t = the teacher's probability of the gold token, and its CE gets the rest, "
-                            "(1 - kd_ratio * w_t) CE_t + kd_ratio * w_t KD_t (fkl, sfkl and csd only); trust: the "
+                            "(1 - kd_ratio * w_t) CE_t + kd_ratio * w_t KD_t (fkl, sfkl, rkl, srkl and csd only); trust: the "
                             "same with w_t = min(p_T(gold) / p_S(gold), 1) (TrOPD's trust region on gold tokens); "
-                            "trust_bern: w_t a 0/1 draw with that probability")
+                            "trust_bern: w_t a 0/1 draw with that probability; trust_hard: w_t = 1 where "
+                            "p_T(gold) >= p_S(gold), else 0")
+    group.add_argument("--trust-power", type=float, default=1.0,
+                       help="trust / trust_bern: w_t = min(p_T(gold) / p_S(gold), 1) ** power")
     group.add_argument("--kd-gap", type=str, default="none", choices=["none", "dev", "test"],
                        help="none: one --kd-ratio for every row; dev / test: one KD ratio per source dataset (= per "
                             "teacher), --kd-ratio until the first evaluation, then set after every evaluation from the "

@@ -7,13 +7,9 @@
 # jobs per domain (log2/<vn|general>_sel_random_<order>_e10_<job>.log):
 #    shuf_e10_sft                   SFT (CE only)
 #    shuf_e10_rkl / srkl / csd      RKL, DistiLLM loss (skewed RKL), CSD
-#    shuf_e10_eventkd_csd           EventKD with csd (span loss 1.0, layers 25/28 <-> 33/36)
-#    tmix_e10_csd / eventkd_csd     task-mix curriculum, 3 parts per epoch, each dataset's rows dealt at random
-#                                   by its task: NER 50/30/20 %, EE 30/30/40 %, RE 20/40/40 % (MIX, as run24)
-#    shuf_e10_eventkd_csd_Lcka / Llast / Lmid   span layer pairs 16/24/27 <-> 19/32/35, 28 <-> 36, 14/21 <-> 18/27
-#    shuf_e10_adaptive_sfkl / csd   full DistiLLM (student-generated rows, replay buffer), no span loss
-# = 2 x 12 = 24 jobs on GPUs 4, 5, 7 (GPUS="..." picks others). vn ~2 h a job as bio; general ~2.6x the rows plus
-# 8 dev/test sets every epoch, roughly 6 h or more; adaptive slower (no dynamic padding). A job whose console log
+#    shuf_e10_eventkd_csd           EventKD with csd (span loss 1.0), no gate (EventKD's trust runs: run27)
+# = 2 x 5 = 10 jobs on GPUs 0, 1, 2, 3, 6 (GPUS="..." picks others). vn ~2 h a job as bio; general ~2.6x the rows plus
+# 8 dev/test sets every epoch, roughly 6 h or more. A job whose console log
 # already holds a finished run (WorkerState.SUCCEEDED) is skipped; FORCE=1 runs it again.
 # results: grep -h 'RESULT test' log2/vn_sel_random_*_e10_*.log log2/general_sel_random_*_e10_*.log
 # SMOKE=1 bash run26.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
@@ -86,13 +82,9 @@ declare -A DENV=([vn]="DOMAIN=vietnamese TEACHER_HOME=$(teacher_home vietnamese)
 declare -A DATA=([vn]=all [general]=mt_v2)
 declare -A SFT=([vn]="bash scripts/domains/sft_student_0.6B.sh vietnamese"
                 [general]="bash scripts/general_domain/mt/sft_student_0.6B_mt_v2.sh")
-declare -A MIXES=([vn]="vlsp2021=50-30-20,bkee=30-30-40,vlsp2020=20-40-40"
-                  [general]="conll03=50-30-20,ontonotes=50-30-20,ace=30-30-40,geneva=30-30-40,maven=30-30-40,rams=30-30-40,tacred=20-40-40,fewrel=20-40-40")
-declare -A LAYERS=([cka]="S_LAYERS='16 24 27' T_LAYERS='19 32 35'" [last]="S_LAYERS=28 T_LAYERS=36"
-                   [mid]="S_LAYERS='14 21' T_LAYERS='18 27'")
 
 # every job as <log name> "<env and command>", dealt round-robin to the GPUs
-GPU_LIST=(${GPUS:-4 5 7})
+GPU_LIST=(${GPUS:-0 1 2 3 6})
 declare -A JOBS
 k=0
 add () {  # add <log name> <env and command>
@@ -102,21 +94,12 @@ add () {  # add <log name> <env and command>
 }
 for d in vn general; do
     shuf="TRAIN_ROWS=${SEL[$d]} CURRICULUM=0"
-    tmix="TRAIN_ROWS=${SEL[$d]} CURRICULUM=10 BUCKETS=3 MIX=${MIXES[$d]}"
     bam="${DENV[$d]} ${BAM} ${DATA[$d]}"
     add ${d}_sel_random_shuf_e10_sft "${shuf} ${LORA} ${SFT[$d]}"
     for loss in rkl srkl csd; do
         add ${d}_sel_random_shuf_e10_${loss} "${shuf} ${KD} KD_TYPE=${loss} ${bam}"
     done
     add ${d}_sel_random_shuf_e10_eventkd_csd "${shuf} ${KD} KD_TYPE=csd W_SPAN=1.0 ${bam}"
-    add ${d}_sel_random_tmix_e10_csd "${tmix} ${KD} KD_TYPE=csd W_SPAN=0 ${bam}"
-    add ${d}_sel_random_tmix_e10_eventkd_csd "${tmix} ${KD} KD_TYPE=csd W_SPAN=1.0 ${bam}"
-    for l in cka last mid; do
-        add ${d}_sel_random_shuf_e10_eventkd_csd_L${l} "${shuf} ${KD} KD_TYPE=csd W_SPAN=1.0 ${LAYERS[$l]} ${bam}"
-    done
-    for loss in sfkl csd; do
-        add ${d}_sel_random_shuf_e10_adaptive_${loss} "${shuf} ${KD} KD_TYPE=adaptive-${loss} W_SPAN=0 ${bam}"
-    done
 done
 
 QUEUE_LOGS=() QUEUE_PIDS=()
