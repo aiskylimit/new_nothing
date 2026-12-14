@@ -1,20 +1,20 @@
 #! /bin/bash
 # Tuning the trust-region gate of run24 (KD_TOKEN_WEIGHT) on the bio "random" selection (2000 rows per dataset),
 # shuffled, 10 epochs, LoRA r8, lr 2e-4, csd, H200 teachers. Base rows: run24's shuf_e10_eventkd_csd_trustb (68.64,
-# span loss 1.0) and shuf_e10_ours_csd_kd0.9_trust (68.47, no span loss).
+# span loss 1.0). Only EventKD gets the gate; the baselines stay without it.
 #    KD 1.0 with the gate: without it KD 1.0 kills DDI (~3-5 F1, no CE); the gate hands CE back where w < 1
-#      shuf_e10_eventkd_csd_kd1.0_trustb    shuf_e10_ours_csd_kd1.0_trust
+#      shuf_e10_eventkd_csd_kd1.0_trustb
 #    hard gate, w = 1[p_T(gold) >= p_S(gold)]:
-#      shuf_e10_eventkd_csd_trusth          shuf_e10_ours_csd_kd0.9_trusth
+#      shuf_e10_eventkd_csd_trusth
 #    soft gate squared (TRUST_POW=2, cuts KD harder):
-#      shuf_e10_eventkd_csd_trust_p2        shuf_e10_ours_csd_kd0.9_trust_p2
+#      shuf_e10_eventkd_csd_trust_p2
 #    control, w = p_T(gold) (no student in the gate):
-#      shuf_e10_eventkd_csd_tw              shuf_e10_ours_csd_kd0.9_tw
-# = 8 jobs, ~2 h each, 1-2 per GPU on 0 1 2 3 6. Each queue first waits for the run24 queue of its GPU.
+#      shuf_e10_eventkd_csd_tw
+# = 4 jobs, ~2 h each, 1 per GPU on 0 1 2 3 6. Each queue first waits for the run24 queue of its GPU.
 # GPUS="0 1 2 3 6" (default) picks the GPUs. A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is
 # skipped; FORCE=1 runs it again.
 # Console output: log2/bio_sel_random_shuf_e10_<job>.log;
-# results: grep -h 'RESULT test' log2/bio_sel_random_shuf_e10_*_{kd1.0_trust*,trusth,trust_p2,tw}.log
+# results: grep -h 'RESULT test' log2/bio_sel_random_shuf_e10_eventkd_csd_{kd1.0_trustb,trusth,trust_p2,tw}.log
 # SMOKE=1 bash run25.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
 # into results_smoke/ and log2/smoke_*.log on port +1 (never skipped, no wait).
 cd "$(dirname "$0")"
@@ -83,15 +83,10 @@ add () {  # add <log name> <env and command>
     k=$((k + 1))
 }
 EK="${BASE} KD_TYPE=csd W_SPAN=1.0"   # EventKD with csd
-OC="${BASE} KD_TYPE=csd W_SPAN=0"     # Ours with csd
 add bio_sel_random_shuf_e10_eventkd_csd_kd1.0_trustb "${EK} KD_RATIO=1.0 KD_TOKEN_WEIGHT=trust_bern ${BAM}"
-add bio_sel_random_shuf_e10_ours_csd_kd1.0_trust "${OC} KD_RATIO=1.0 KD_TOKEN_WEIGHT=trust ${BAM}"
 add bio_sel_random_shuf_e10_eventkd_csd_trusth "${EK} KD_RATIO=0.9 KD_TOKEN_WEIGHT=trust_hard ${BAM}"
-add bio_sel_random_shuf_e10_ours_csd_kd0.9_trusth "${OC} KD_RATIO=0.9 KD_TOKEN_WEIGHT=trust_hard ${BAM}"
 add bio_sel_random_shuf_e10_eventkd_csd_trust_p2 "${EK} KD_RATIO=0.9 KD_TOKEN_WEIGHT=trust TRUST_POW=2 ${BAM}"
-add bio_sel_random_shuf_e10_ours_csd_kd0.9_trust_p2 "${OC} KD_RATIO=0.9 KD_TOKEN_WEIGHT=trust TRUST_POW=2 ${BAM}"
 add bio_sel_random_shuf_e10_eventkd_csd_tw "${EK} KD_RATIO=0.9 KD_TOKEN_WEIGHT=teacher ${BAM}"
-add bio_sel_random_shuf_e10_ours_csd_kd0.9_tw "${OC} KD_RATIO=0.9 KD_TOKEN_WEIGHT=teacher ${BAM}"
 
 QUEUE_LOGS=() QUEUE_PIDS=()
 for gpu in "${GPU_LIST[@]}"; do

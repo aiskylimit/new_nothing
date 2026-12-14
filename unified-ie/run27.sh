@@ -1,16 +1,12 @@
 #! /bin/bash
 # run24's trust-region gate (KD_TOKEN_WEIGHT, TrOPD on gold tokens) on vn (all) and general (mt_v2), same setup as
 # run26: "random" selection (2000 rows per dataset, GENEVA 1872), shuffled, LoRA r8, 10 epochs, lr 2e-4, KD 0.9,
-# H200 teachers. Per domain, vs run26's row without the gate:
-#    shuf_e10_csd_trust             csd + trust (bio's 2nd best)                  vs shuf_e10_csd
-#    shuf_e10_eventkd_csd_trustb    EventKD csd (span 1.0) + trust_bern (bio best) vs shuf_e10_eventkd_csd
-#    shuf_e10_rkl_trust             rkl + trust                                   vs shuf_e10_rkl
-#    shuf_e10_srkl_trust            DistiLLM's skewed rkl + trust                 vs shuf_e10_srkl
-# (rkl and srkl lead on vn in run26, so they get the gate too)
-# = 2 x 4 = 8 jobs on GPUs 0, 1, 2, 3, 6 (GPUS="..." picks others). Each queue first waits for the run26 queue of its GPU.
+# H200 teachers. Only EventKD gets the gate (the baselines stay without it); per domain:
+#    shuf_e10_eventkd_csd_trustb    EventKD csd (span 1.0) + trust_bern (bio best) vs run26's shuf_e10_eventkd_csd
+# = 2 jobs on GPUs 0, 1, 2, 3, 6 (GPUS="..." picks others). Each queue first waits for the run26 queue of its GPU.
 # vn ~2 h a job, general ~6 h. A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is
 # skipped; FORCE=1 runs it again.
-# results: grep -h 'RESULT test' log2/{vn,general}_sel_random_shuf_e10_*_trust*.log
+# results: grep -h 'RESULT test' log2/{vn,general}_sel_random_shuf_e10_eventkd_csd_trustb.log
 # SMOKE=1 bash run27.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
 # into results_smoke/ and log2/smoke_*.log on port +1 (never skipped, no wait).
 cd "$(dirname "$0")"
@@ -92,11 +88,7 @@ add () {  # add <log name> <env and command>
 for d in vn general; do
     shuf="TRAIN_ROWS=${SEL[$d]} CURRICULUM=0"
     bam="${DENV[$d]} ${BAM} ${DATA[$d]}"
-    add ${d}_sel_random_shuf_e10_csd_trust "${shuf} ${KD} KD_TYPE=csd W_SPAN=0 KD_TOKEN_WEIGHT=trust ${bam}"
     add ${d}_sel_random_shuf_e10_eventkd_csd_trustb "${shuf} ${KD} KD_TYPE=csd W_SPAN=1.0 KD_TOKEN_WEIGHT=trust_bern ${bam}"
-    for loss in rkl srkl; do
-        add ${d}_sel_random_shuf_e10_${loss}_trust "${shuf} ${KD} KD_TYPE=${loss} W_SPAN=0 KD_TOKEN_WEIGHT=trust ${bam}"
-    done
 done
 
 QUEUE_LOGS=() QUEUE_PIDS=()
