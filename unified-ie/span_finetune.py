@@ -229,19 +229,23 @@ def teacher_gold_prob(teacher_logits, label):
         return logp.exp() * (label != -100)
 
 
-def trust_weight(teacher_logits, logits, label, sample):
+def trust_weight(teacher_logits, logits, label, mode, power=1.0):
     """--kd-token-weight trust / trust_bern: w_t = min(p_T(y_t) / p_S(y_t), 1) for the gold token y_t, the
     acceptance rule of speculative decoding as TrOPD (arXiv 2606.01249) uses it, here on gold tokens: where the
     teacher trusts the gold token less than the student does, its KD weight drops and CE takes over. trust_bern
-    draws a 0/1 mask with that probability (TrOPD's form). 0 where the label is -100; no gradient."""
+    draws a 0/1 mask with that probability (TrOPD's form); trust_hard = 1 where p_T(y_t) >= p_S(y_t), else 0.
+    --trust-power p raises the soft weight to p (p > 1 cuts KD harder). 0 where the label is -100; no gradient."""
     with torch.no_grad():
         idx = label.clamp(min=0).unsqueeze(-1)
         t, s = teacher_logits.float(), logits.float()
         logp_t = t.gather(-1, idx).squeeze(-1) - torch.logsumexp(t, dim=-1)
         logp_s = s.gather(-1, idx).squeeze(-1) - torch.logsumexp(s, dim=-1)
-        w = (logp_t - logp_s).clamp(max=0).exp()
-        if sample:
-            w = torch.bernoulli(w)
+        if mode == "trust_hard":
+            w = (logp_t >= logp_s).float()
+        else:
+            w = (power * (logp_t - logp_s).clamp(max=0)).exp()
+            if mode == "trust_bern":
+                w = torch.bernoulli(w)
         return w * (label != -100)
 
 
@@ -781,9 +785,9 @@ def finetune(args, tokenizer: AutoTokenizer, model: deepspeed.DeepSpeedEngine, o
                     token_weight = None
                     if args.kd_token_weight == "teacher":
                         token_weight = teacher_gold_prob(teacher_logits, label_batch["label"])
-                    elif args.kd_token_weight in ("trust", "trust_bern"):
+                    elif args.kd_token_weight in ("trust", "trust_bern", "trust_hard"):
                         token_weight = trust_weight(teacher_logits, logits, label_batch["label"],
-                                                    args.kd_token_weight == "trust_bern")
+                                                    args.kd_token_weight, args.trust_power)
                     elif gap_kd is not None:
                         # --kd-gap: the KD ratio of each row's dataset as token weights, with kd_ratio 1 below,
                         # so token t of a dataset-k row gets (1 - kd_k) CE_t + kd_k KD_t
