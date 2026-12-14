@@ -177,7 +177,7 @@ def add_hp_args(parser: argparse.ArgumentParser):
                        choices=["none", "teacher", "trust", "trust_bern", "trust_hard"],
                        help="none: every label token gets the KD weight; teacher: token t gets kd_ratio * w_t with "
                             "w_t = the teacher's probability of the gold token, and its CE gets the rest, "
-                            "(1 - kd_ratio * w_t) CE_t + kd_ratio * w_t KD_t (fkl, sfkl and csd only); trust: the "
+                            "(1 - kd_ratio * w_t) CE_t + kd_ratio * w_t KD_t (fkl, sfkl, rkl, srkl and csd only); trust: the "
                             "same with w_t = min(p_T(gold) / p_S(gold), 1) (TrOPD's trust region on gold tokens); "
                             "trust_bern: w_t a 0/1 draw with that probability; trust_hard: w_t = 1 where "
                             "p_T(gold) >= p_S(gold), else 0")

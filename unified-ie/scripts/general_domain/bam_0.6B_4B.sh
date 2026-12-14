@@ -29,7 +29,7 @@
 #                         trust = weight min(p_T(gold) / p_S(gold), 1) (TrOPD's trust region on gold tokens:
 #                         less KD where the teacher trusts the gold token less than the student); trust_bern = a
 #                         0/1 draw with that probability; trust_hard = 1 where p_T(gold) >= p_S(gold), else 0.
-#                         fkl, sfkl and csd; adds _tw / _trust / _trustb / _trusth
+#                         fkl, sfkl, rkl, srkl and csd; adds _tw / _trust / _trustb / _trusth
 #   TRUST_POW=1           trust / trust_bern: weight to this power (2 = cut KD harder); other values add _tpow<P>
 #   KD_GAP=none           dev / test = one KD ratio per teacher instead of KD_RATIO (KD_RATIO until the first
 #                         evaluation, then 0.5 to 0.9 from the student's F1 gap to that teacher on dev or test;

@@ -253,14 +253,15 @@ def get_distil_loss(args, teacher_logits, no_model_batch, logits, token_weight=N
     if args.model_parallel:
         raise NotImplementedError
     elif token_weight is not None and not ("sfkl" in args.type or "fkl" in args.type or args.type == "kd"
-                                           or "csd" in args.type):
-        raise NotImplementedError("--kd-token-weight works with fkl, sfkl and csd only")
+                                           or "csd" in args.type or "rkl" in args.type):
+        raise NotImplementedError("--kd-token-weight works with fkl, sfkl, rkl, srkl and csd only")
     else:
         if "sfkl" in args.type:
             distil_loss = skewed_forward_kl(logits, teacher_logits, no_model_batch, lam=args.skew_alpha,
                                             token_weight=token_weight)
         elif "srkl" in args.type:
-            distil_loss = skewed_reverse_kl(logits, teacher_logits, no_model_batch, lam=args.skew_alpha)
+            distil_loss = skewed_reverse_kl(logits, teacher_logits, no_model_batch, lam=args.skew_alpha,
+                                            token_weight=token_weight)
         elif "jsd" in args.type:
             distil_loss = js_distance(logits, teacher_logits, no_model_batch)
         elif "tvd" in args.type:
@@ -268,7 +269,7 @@ def get_distil_loss(args, teacher_logits, no_model_batch, logits, token_weight=N
         elif "fkl" in args.type or args.type == "kd":
             distil_loss = forward_kl(logits, teacher_logits, no_model_batch, token_weight=token_weight)
         elif "rkl" in args.type:
-            distil_loss = reverse_kl(logits, teacher_logits, no_model_batch)
+            distil_loss = reverse_kl(logits, teacher_logits, no_model_batch, token_weight=token_weight)
         elif "csd" in args.type:
             distil_loss = csd(logits, teacher_logits, no_model_batch, token_weight=token_weight)
         elif "amid" in args.type:
