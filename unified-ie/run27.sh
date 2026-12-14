@@ -7,7 +7,7 @@
 #    shuf_e10_rkl_trust             rkl + trust                                   vs shuf_e10_rkl
 #    shuf_e10_srkl_trust            DistiLLM's skewed rkl + trust                 vs shuf_e10_srkl
 # (rkl and srkl lead on vn in run26, so they get the gate too)
-# = 2 x 4 = 8 jobs on GPUs 4, 5, 7 (GPUS="..." picks others). Each queue first waits for the run26 queue of its GPU.
+# = 2 x 4 = 8 jobs on GPUs 0, 1, 2, 3, 6 (GPUS="..." picks others). Each queue first waits for the run26 queue of its GPU.
 # vn ~2 h a job, general ~6 h. A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is
 # skipped; FORCE=1 runs it again.
 # results: grep -h 'RESULT test' log2/{vn,general}_sel_random_shuf_e10_*_trust*.log
@@ -81,7 +81,7 @@ declare -A DENV=([vn]="DOMAIN=vietnamese TEACHER_HOME=$(teacher_home vietnamese)
 declare -A DATA=([vn]=all [general]=mt_v2)
 
 # every job as <log name> "<env and command>", dealt round-robin to the GPUs
-GPU_LIST=(${GPUS:-4 5 7})
+GPU_LIST=(${GPUS:-0 1 2 3 6})
 declare -A JOBS
 k=0
 add () {  # add <log name> <env and command>

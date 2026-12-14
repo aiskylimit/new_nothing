@@ -12,7 +12,7 @@
 #                                   by its task: NER 50/30/20 %, EE 30/30/40 %, RE 20/40/40 % (MIX, as run24)
 #    shuf_e10_eventkd_csd_Lcka / Llast / Lmid   span layer pairs 16/24/27 <-> 19/32/35, 28 <-> 36, 14/21 <-> 18/27
 #    shuf_e10_adaptive_sfkl / csd   full DistiLLM (student-generated rows, replay buffer), no span loss
-# = 2 x 12 = 24 jobs on GPUs 4, 5, 7 (GPUS="..." picks others). vn ~2 h a job as bio; general ~2.6x the rows plus
+# = 2 x 12 = 24 jobs on GPUs 0, 1, 2, 3, 6 (GPUS="..." picks others). vn ~2 h a job as bio; general ~2.6x the rows plus
 # 8 dev/test sets every epoch, roughly 6 h or more; adaptive slower (no dynamic padding). A job whose console log
 # already holds a finished run (WorkerState.SUCCEEDED) is skipped; FORCE=1 runs it again.
 # results: grep -h 'RESULT test' log2/vn_sel_random_*_e10_*.log log2/general_sel_random_*_e10_*.log
@@ -92,7 +92,7 @@ declare -A LAYERS=([cka]="S_LAYERS='16 24 27' T_LAYERS='19 32 35'" [last]="S_LAY
                    [mid]="S_LAYERS='14 21' T_LAYERS='18 27'")
 
 # every job as <log name> "<env and command>", dealt round-robin to the GPUs
-GPU_LIST=(${GPUS:-4 5 7})
+GPU_LIST=(${GPUS:-0 1 2 3 6})
 declare -A JOBS
 k=0
 add () {  # add <log name> <env and command>

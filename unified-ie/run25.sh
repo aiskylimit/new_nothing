@@ -10,8 +10,8 @@
 #      shuf_e10_eventkd_csd_trust_p2        shuf_e10_ours_csd_kd0.9_trust_p2
 #    control, w = p_T(gold) (no student in the gate):
 #      shuf_e10_eventkd_csd_tw              shuf_e10_ours_csd_kd0.9_tw
-# = 8 jobs, ~2 h each, 2 per GPU. Each queue first waits for the run24 queue of its GPU.
-# GPUS="0 1 2 3" picks the GPUs. A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is
+# = 8 jobs, ~2 h each, 1-2 per GPU on 0 1 2 3 6. Each queue first waits for the run24 queue of its GPU.
+# GPUS="0 1 2 3 6" (default) picks the GPUs. A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is
 # skipped; FORCE=1 runs it again.
 # Console output: log2/bio_sel_random_shuf_e10_<job>.log;
 # results: grep -h 'RESULT test' log2/bio_sel_random_shuf_e10_*_{kd1.0_trust*,trusth,trust_p2,tw}.log
@@ -74,7 +74,7 @@ BAM="${BIO} bash scripts/general_domain/bam_0.6B_4B.sh all"
 BASE="TRAIN_ROWS=${SEL}/random.json CURRICULUM=0 ${LORA} KD_SCHEDULE=constant"
 
 # every job as <log name> "<env and command>", dealt round-robin to the GPUs
-GPU_LIST=(${GPUS:-0 1 2 3})
+GPU_LIST=(${GPUS:-0 1 2 3 6})
 declare -A JOBS
 k=0
 add () {  # add <log name> <env and command>
