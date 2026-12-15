@@ -1,17 +1,14 @@
 #! /bin/bash
-# tuning EventKD csd on vn and bio, same setup as run26 / run27 ("random" 2000 rows per dataset, shuffled, LoRA r8,
+# tuning EventKD csd on vn, same setup as run26 / run27 ("random" 2000 rows per dataset, shuffled, LoRA r8,
 # 10 epochs, lr 2e-4, KD 0.9, H200 teachers). Baselines stay without the gate.
 # vn: EventKD (52.39) and its best gate trusth (52.73) still trail CSD (53.43), the gap sits in BKEE trigger and
 # VLSP2020 RE, the part the gate does not touch is the span loss. So: lower span weight, lower KD, higher lr.
 #    vn shuf_e10_eventkd_csd_span0.5          W_SPAN 0.5, no gate (span weight alone)
 #    vn shuf_e10_eventkd_csd_trusth_span0.5   vn shuf_e10_eventkd_csd_trusth_span0.1
 #    vn shuf_e10_eventkd_csd_trusth_kd0.7     vn shuf_e10_eventkd_csd_trusth_lr3e-4
-# bio: best is EventKD trustb (68.64) vs CSD 68.03, tune around it:
-#    bio shuf_e10_eventkd_csd_trustb_span0.5  bio shuf_e10_eventkd_csd_trustb_kd0.8
-#    bio shuf_e10_eventkd_csd_trustb_lr3e-4   bio shuf_e10_eventkd_csd_trusth_span0.5
-# = 9 jobs on GPUs 2, 3, 6 (GPUS="..." picks others), ~2 h a job, ~6 h in all. No wait for other runs.
+# = 5 jobs on GPUs 2, 3, 6 (GPUS="..." picks others), ~2 h a job, ~4 h in all. No wait for other runs.
 # A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is skipped; FORCE=1 runs it again.
-# results: grep -h 'RESULT test.*tasks' log2/{bio,vn}_sel_random_shuf_e10_eventkd_csd_*{span0,kd0,lr3}*.log
+# results: grep -h 'RESULT test.*tasks' log2/vn_sel_random_shuf_e10_eventkd_csd_*{span0,kd0,lr3}*.log
 # SMOKE=1 bash run28.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
 # into results_smoke/ and log2/smoke_*.log on port +1 (never skipped).
 cd "$(dirname "$0")"
@@ -108,13 +105,6 @@ add vn_sel_random_shuf_e10_eventkd_csd_trusth_span0.5 "${ek} KD_RATIO=0.9 W_SPAN
 add vn_sel_random_shuf_e10_eventkd_csd_trusth_span0.1 "${ek} KD_RATIO=0.9 W_SPAN=0.1 KD_TOKEN_WEIGHT=trust_hard ${bam}"
 add vn_sel_random_shuf_e10_eventkd_csd_trusth_kd0.7 "${ek} KD_RATIO=0.7 W_SPAN=1.0 KD_TOKEN_WEIGHT=trust_hard ${bam}"
 add vn_sel_random_shuf_e10_eventkd_csd_trusth_lr3e-4 "${ek/STUDENT_LR=0.0002/STUDENT_LR=0.0003} KD_RATIO=0.9 W_SPAN=1.0 KD_TOKEN_WEIGHT=trust_hard ${bam}"
-d=bio
-ek="TRAIN_ROWS=${SEL[$d]} CURRICULUM=0 ${LORA} KD_SCHEDULE=constant KD_TYPE=csd"
-bam="${DENV[$d]} ${BAM} ${DATA[$d]}"
-add bio_sel_random_shuf_e10_eventkd_csd_trustb_span0.5 "${ek} KD_RATIO=0.9 W_SPAN=0.5 KD_TOKEN_WEIGHT=trust_bern ${bam}"
-add bio_sel_random_shuf_e10_eventkd_csd_trustb_kd0.8 "${ek} KD_RATIO=0.8 W_SPAN=1.0 KD_TOKEN_WEIGHT=trust_bern ${bam}"
-add bio_sel_random_shuf_e10_eventkd_csd_trustb_lr3e-4 "${ek/STUDENT_LR=0.0002/STUDENT_LR=0.0003} KD_RATIO=0.9 W_SPAN=1.0 KD_TOKEN_WEIGHT=trust_bern ${bam}"
-add bio_sel_random_shuf_e10_eventkd_csd_trusth_span0.5 "${ek} KD_RATIO=0.9 W_SPAN=0.5 KD_TOKEN_WEIGHT=trust_hard ${bam}"
 
 QUEUE_LOGS=() QUEUE_PIDS=()
 for gpu in "${GPU_LIST[@]}"; do
