@@ -6,9 +6,11 @@
 #    vn shuf_e10_eventkd_csd_span0.5          W_SPAN 0.5, no gate (span weight alone)
 #    vn shuf_e10_eventkd_csd_trusth_span0.5   vn shuf_e10_eventkd_csd_trusth_span0.1
 #    vn shuf_e10_eventkd_csd_trusth_kd0.7     vn shuf_e10_eventkd_csd_trusth_lr3e-4
-# = 5 jobs on GPUs 2, 3, 6 (GPUS="..." picks others), ~2 h a job, ~4 h in all. No wait for other runs.
+# plus the baselines still missing on the 2000-row data, bio and vn, no gate, KD 0.9 (run26 has sft, rkl, srkl, csd):
+#    <d>_sel_random_shuf_e10_{fkl,sfkl,amid,fdd}   (KD = fkl; FDD as run18: sfkl, layers 9/18 <-> 11/23)
+# = 13 jobs on GPUs 2, 3, 6 (GPUS="..." picks others), ~2 h a job, ~9 h in all. No wait for other runs.
 # A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is skipped; FORCE=1 runs it again.
-# results: grep -h 'RESULT test.*tasks' log2/vn_sel_random_shuf_e10_eventkd_csd_*{span0,kd0,lr3}*.log
+# results: grep -h 'RESULT test.*tasks' log2/vn_sel_random_shuf_e10_eventkd_csd_*{span0,kd0,lr3}*.log log2/{bio,vn}_sel_random_shuf_e10_{fkl,sfkl,amid,fdd}.log
 # SMOKE=1 bash run28.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
 # into results_smoke/ and log2/smoke_*.log on port +1 (never skipped).
 cd "$(dirname "$0")"
@@ -105,6 +107,14 @@ add vn_sel_random_shuf_e10_eventkd_csd_trusth_span0.5 "${ek} KD_RATIO=0.9 W_SPAN
 add vn_sel_random_shuf_e10_eventkd_csd_trusth_span0.1 "${ek} KD_RATIO=0.9 W_SPAN=0.1 KD_TOKEN_WEIGHT=trust_hard ${bam}"
 add vn_sel_random_shuf_e10_eventkd_csd_trusth_kd0.7 "${ek} KD_RATIO=0.7 W_SPAN=1.0 KD_TOKEN_WEIGHT=trust_hard ${bam}"
 add vn_sel_random_shuf_e10_eventkd_csd_trusth_lr3e-4 "${ek/STUDENT_LR=0.0002/STUDENT_LR=0.0003} KD_RATIO=0.9 W_SPAN=1.0 KD_TOKEN_WEIGHT=trust_hard ${bam}"
+for d in bio vn; do
+    base="TRAIN_ROWS=${SEL[$d]} CURRICULUM=0 ${KD}"
+    bam="${DENV[$d]} ${BAM} ${DATA[$d]}"
+    for loss in fkl sfkl amid; do
+        add ${d}_sel_random_shuf_e10_${loss} "${base} KD_TYPE=${loss} ${bam}"
+    done
+    add ${d}_sel_random_shuf_e10_fdd "${base} KD_TYPE=sfkl W_FDD=1.0 S_LAYERS=\"9 18\" T_LAYERS=\"11 23\" ${bam}"
+done
 
 QUEUE_LOGS=() QUEUE_PIDS=()
 for gpu in "${GPU_LIST[@]}"; do
