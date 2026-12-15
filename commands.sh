@@ -1,4 +1,4 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/log2/ +a
+#1 +10
 #log
 #v1
 
