@@ -1,4 +1,10 @@
-#i unified-ie.txt
+#d
+#datasets
+--hf-dataset datht/unified-ie /mnt/local/@PROJECT@/unified-ie
+#models
+--hf Qwen/Qwen3-0.6B /mnt/local/@PROJECT@/unified-ie/models/Qwen3-0.6B
+--hf Qwen/Qwen3-4B-Instruct-2507 /mnt/local/@PROJECT@/unified-ie/models/Qwen3-4B-Instruct-2507
+
 #log
 #v1
 
