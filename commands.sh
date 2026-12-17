@@ -1,11 +1,5 @@
-#d
-#datasets
---hf-dataset datht/unified-ie /mnt/local/@PROJECT@/unified-ie
-#models
---hf Qwen/Qwen3-0.6B /mnt/local/@PROJECT@/unified-ie/models/Qwen3-0.6B
---hf Qwen/Qwen3-4B-Instruct-2507 /mnt/local/@PROJECT@/unified-ie/models/Qwen3-4B-Instruct-2507
-
-#log
+#1 +120
+#unified
 #v1
 
 
@@ -40,8 +34,8 @@ export NCCL_DEBUG=WARN
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
 
-# cd ./unified-ie
-# bash ./project_commands.sh
+cd ./unified-ie
+bash ./project_commands.sh
 # GPU=0 bash dump_teachers.sh
 
 # cd ./adfp
