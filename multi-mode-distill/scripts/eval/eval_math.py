@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import multiprocessing
 import os
 import sys
@@ -17,6 +18,7 @@ from latex2sympy2_extended import NormalizationConfig
 from math_verify import ExprExtractionConfig, LatexExtractionConfig, parse, verify
 
 DEFAULT_MATH_TASKS = ("math500", "amc23", "aime24", "aime25", "aime26")
+DEFAULT_PASS_KS = (1, 3, 5)
 TASK_DIRECTORIES = {task: task for task in DEFAULT_MATH_TASKS}
 DATA_EXTENSIONS = (".parquet", ".jsonl", ".json", ".csv", ".arrow")
 METADATA_FILENAMES = {"dataset_info.json", "dataset_infos.json", "dataset_dict.json", "state.json"}
@@ -244,18 +246,32 @@ def format_parsed(parsed: list[Any]) -> str:
     return str(parsed[-1]) if parsed else ""
 
 
+def unbiased_pass_at_k(n: int, c: int, k: int) -> float:
+    if n < k:
+        raise ValueError(f"Cannot compute pass@{k} with only n={n} samples")
+    if n - c < k:
+        return 1.0
+    return 1.0 - (math.comb(n - c, k) / math.comb(n, k))
+
+
+def resolve_pass_ks(n: int, extra_ks: tuple[int, ...] = DEFAULT_PASS_KS) -> list[int]:
+    return sorted({pk for pk in (*extra_ks, n) if 1 <= pk <= n})
+
+
 def compute_task_metrics(
     records: list[dict[str, Any]],
     responses_per_problem: list[list[str]],
     k: int,
     timeout: int = 3,
+    pass_ks: tuple[int, ...] | None = None,
 ) -> tuple[dict[str, float], list[dict[str, Any]]]:
     total_problems = len(records)
     if total_problems == 0:
         raise ValueError("Cannot compute metrics for an empty dataset")
 
+    ks = resolve_pass_ks(k, pass_ks if pass_ks is not None else DEFAULT_PASS_KS)
     total_correct_samples = 0
-    pass_count = 0
+    pass_sums = {pk: 0.0 for pk in ks}
     maj_count = 0
     sample_logs: list[dict[str, Any]] = []
 
@@ -274,9 +290,11 @@ def compute_task_metrics(
             pred_strings.append(format_parsed(pred_parsed))
             corrects.append(ok)
 
-        total_correct_samples += sum(1 for flag in corrects if flag)
-        if any(corrects):
-            pass_count += 1
+        c = sum(1 for flag in corrects if flag)
+        n = len(generations)
+        total_correct_samples += c
+        for pk in ks:
+            pass_sums[pk] += unbiased_pass_at_k(n, c, pk)
 
         # Cluster non-empty parsed predictions into math-verify equivalence classes for maj@k.
         clusters: list[dict[str, Any]] = []
@@ -310,20 +328,22 @@ def compute_task_metrics(
                 "gold": gold,
                 "predictions": pred_strings,
                 "correct": corrects,
-                "pass": any(corrects),
+                "num_correct": c,
+                "pass": c > 0,
                 "maj_prediction": maj_pred,
                 "maj_correct": maj_correct,
                 "responses": generations,
             }
         )
 
-    metrics = {
+    metrics: dict[str, float] = {
         "num_problems": total_problems,
         "k": k,
         f"avg@{k}": total_correct_samples / (total_problems * k),
-        f"pass@{k}": pass_count / total_problems,
-        f"maj@{k}": maj_count / total_problems,
     }
+    for pk in ks:
+        metrics[f"pass@{pk}"] = pass_sums[pk] / total_problems
+    metrics[f"maj@{k}"] = maj_count / total_problems
     return metrics, sample_logs
 
 
@@ -493,11 +513,15 @@ def grade_and_report(
     config_meta: dict[str, Any],
 ) -> dict[str, Any]:
     k = len(next(iter(all_generations.values()))[0])
+    ks = resolve_pass_ks(k)
+    metric_keys = [f"avg@{k}", *[f"pass@{pk}" for pk in ks], f"maj@{k}"]
     task_results: dict[str, dict[str, float]] = {}
 
+    header = f"{'Task':<12} {'N':>6}" + "".join(f" {key:>9}" for key in metric_keys)
+    sep = "-" * len(header)
     print(f"\nMath Evaluation Summary (k={k}, grader=math_verify):")
-    print(f"{'Task':<12} {'N':>6} {f'avg@{k}':>10} {f'pass@{k}':>10} {f'maj@{k}':>10}")
-    print("-" * 52)
+    print(header)
+    print(sep)
     for task in tasks:
         records = all_records[task]
         generations = all_generations[task]
@@ -509,30 +533,26 @@ def grade_and_report(
             for row in sample_logs:
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
-        print(
-            f"{task:<12} {metrics['num_problems']:>6} "
-            f"{metrics[f'avg@{k}']*100:>9.2f}% "
-            f"{metrics[f'pass@{k}']*100:>9.2f}% "
-            f"{metrics[f'maj@{k}']*100:>9.2f}%"
+        row_str = f"{task:<12} {metrics['num_problems']:>6}" + "".join(
+            f" {metrics[key] * 100:>8.2f}%" for key in metric_keys
         )
+        print(row_str)
 
-    macro_avg = sum(m[f"avg@{k}"] for m in task_results.values()) / len(task_results)
-    macro_pass = sum(m[f"pass@{k}"] for m in task_results.values()) / len(task_results)
-    macro_maj = sum(m[f"maj@{k}"] for m in task_results.values()) / len(task_results)
-    print("-" * 52)
+    macro_average = {
+        key: sum(m[key] for m in task_results.values()) / len(task_results)
+        for key in metric_keys
+    }
+    total_n = sum(m["num_problems"] for m in task_results.values())
+    print(sep)
     print(
-        f"{'macro_avg':<12} {sum(m['num_problems'] for m in task_results.values()):>6} "
-        f"{macro_avg*100:>9.2f}% {macro_pass*100:>9.2f}% {macro_maj*100:>9.2f}%"
+        f"{'macro_avg':<12} {total_n:>6}"
+        + "".join(f" {macro_average[key] * 100:>8.2f}%" for key in metric_keys)
     )
 
     summary = {
-        "config": {**config_meta, "tasks": tasks, "grader": "math_verify"},
+        "config": {**config_meta, "tasks": tasks, "pass_ks": ks, "grader": "math_verify"},
         "results": task_results,
-        "macro_average": {
-            f"avg@{k}": macro_avg,
-            f"pass@{k}": macro_pass,
-            f"maj@{k}": macro_maj,
-        },
+        "macro_average": macro_average,
     }
     with open(output_dir / "results.json", "w", encoding="utf-8") as handle:
         json.dump(summary, handle, indent=2)
