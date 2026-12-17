@@ -11,6 +11,7 @@ import multiprocessing
 import os
 import re
 import sys
+import tempfile
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
@@ -19,6 +20,7 @@ from typing import Any
 DEFAULT_MATH_TASKS = ("math500", "amc23", "aime24", "aime25", "aime26")
 TASK_DIRECTORIES = {task: task for task in DEFAULT_MATH_TASKS}
 DATA_EXTENSIONS = (".parquet", ".jsonl", ".json", ".csv", ".arrow")
+METADATA_FILENAMES = {"dataset_info.json", "dataset_infos.json", "dataset_dict.json", "state.json"}
 PROBLEM_KEYS = ("problem", "question", "Problem", "prompt")
 ANSWER_KEYS = ("answer", "Answer", "final_answer", "solution", "target")
 
@@ -57,7 +59,11 @@ def find_data_files(task_dir: Path) -> tuple[str, list[Path]]:
     search_root = task_dir / "data" if (task_dir / "data").is_dir() else task_dir
     for ext in DATA_EXTENSIONS:
         files = sorted(
-            path for path in search_root.rglob(f"*{ext}") if path.is_file()
+            path
+            for path in search_root.rglob(f"*{ext}")
+            if path.is_file()
+            and path.name.lower() not in METADATA_FILENAMES
+            and not any(part.startswith(".") for part in path.relative_to(search_root).parts)
         )
         if files:
             return ext, files
@@ -406,12 +412,13 @@ def _gpu_worker(
     gpu_id: str,
     indexed_prompts: list[tuple[int, str]],
     config: dict[str, Any],
-    result_queue: multiprocessing.Queue,
+    out_path: str,
 ) -> None:
     indices = [idx for idx, _ in indexed_prompts]
     prompts = [prompt for _, prompt in indexed_prompts]
     generations = _generate_on_single_gpu(gpu_id, prompts, config)
-    result_queue.put(list(zip(indices, generations)))
+    with open(out_path, "w", encoding="utf-8") as handle:
+        json.dump(list(zip(indices, generations)), handle, ensure_ascii=False)
 
 
 def generate_all(prompts: list[str], config: dict[str, Any]) -> list[list[str]]:
@@ -426,24 +433,28 @@ def generate_all(prompts: list[str], config: dict[str, Any]) -> list[list[str]]:
         shards[idx % len(gpu_ids)].append((idx, prompt))
 
     ctx = multiprocessing.get_context("spawn")
-    result_queue = ctx.Queue()
-    processes = []
-    for gpu_id, shard in zip(gpu_ids, shards):
-        if not shard:
-            continue
-        proc = ctx.Process(target=_gpu_worker, args=(gpu_id, shard, config, result_queue))
-        proc.start()
-        processes.append(proc)
+    with tempfile.TemporaryDirectory(prefix="eval_math_") as tmpdir:
+        jobs: list[tuple[multiprocessing.Process, Path]] = []
+        for worker_idx, (gpu_id, shard) in enumerate(zip(gpu_ids, shards)):
+            if not shard:
+                continue
+            out_path = Path(tmpdir) / f"worker_{worker_idx}.json"
+            proc = ctx.Process(target=_gpu_worker, args=(gpu_id, shard, config, str(out_path)))
+            proc.start()
+            jobs.append((proc, out_path))
 
-    merged: list[list[str]] = [[] for _ in prompts]
-    for _ in processes:
-        for idx, generations in result_queue.get():
-            merged[idx] = generations
+        for proc, _ in jobs:
+            proc.join()
 
-    for proc in processes:
-        proc.join()
-        if proc.exitcode != 0:
-            raise RuntimeError(f"vLLM worker exited with status {proc.exitcode}")
+        failed = [proc.exitcode for proc, _ in jobs if proc.exitcode != 0]
+        if failed:
+            raise RuntimeError(f"vLLM worker exited with status {failed[0]}")
+
+        merged: list[list[str]] = [[] for _ in prompts]
+        for _, out_path in jobs:
+            with open(out_path, "r", encoding="utf-8") as handle:
+                for idx, generations in json.load(handle):
+                    merged[idx] = generations
     return merged
 
 
