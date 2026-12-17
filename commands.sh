@@ -1,4 +1,4 @@
-#i reasoning-velocity-distill-eval.txt
+#1 +120
 #multi
 #v1
 
@@ -27,8 +27,8 @@ export NCCL_DEBUG=WARN
 # cd ./cred
 # bash ./project_commands.sh
 
-# cd ./multi-mode-distill
-# bash ./project_command.sh
+cd ./multi-mode-distill
+bash ./project_command.sh
 
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
