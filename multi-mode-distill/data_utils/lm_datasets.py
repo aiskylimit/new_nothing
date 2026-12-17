@@ -10,9 +10,32 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from utils import print_rank
+from common.utils import print_rank
 from .records import get_response, get_references
-from src.self_distill import complete_visible_steps
+
+
+def complete_visible_steps(sample, tokenizer, separator):
+    """Return complete text steps visible in the canonical response window."""
+    visible = sample["label"][len(sample["prompt_ids"]) - 1:]
+    if visible and visible[-1] == tokenizer.eos_token_id:
+        visible = visible[:-1]
+    if not visible:
+        return []
+    response = sample["response"]
+    encoded = tokenizer(response, add_special_tokens=False, return_offsets_mapping=True)
+    if encoded["input_ids"][:len(visible)] != visible:
+        raise ValueError("Canonical response text does not align with visible training tokens")
+    visible_end = encoded["offset_mapping"][len(visible) - 1][1]
+    steps = []
+    start = 0
+    for part in response.split(separator):
+        end = start + len(part)
+        if end > visible_end:
+            break
+        if part.strip():
+            steps.append(part)
+        start = end + len(separator)
+    return steps
 
 def _count_indexed_steps(response_ids, marker_ids):
     marker_count = 0

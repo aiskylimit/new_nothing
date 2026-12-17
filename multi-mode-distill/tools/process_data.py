@@ -8,7 +8,7 @@ from numerize.numerize import numerize
 import numpy as np
 from data_utils.indexed_dataset import make_builder
 from transformers import AutoTokenizer
-from arguments import get_args
+from common.arguments import get_base_args as get_args
 
 
 # 1. Implement an Encoder, which gives it a line of input data and it returns you the tokenized result.

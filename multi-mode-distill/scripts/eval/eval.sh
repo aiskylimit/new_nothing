@@ -4,14 +4,14 @@ set -euo pipefail
 BASE_PATH="${BASE_PATH:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}"
 cd "$BASE_PATH"
 unset PYTHONPATH
-ASSET_ROOT="${ASSET_ROOT:-/mnt/local/aiskylimit_new_nothing/reasoning_velocity_distill}"
+ASSET_ROOT="${ASSET_ROOT:-/mnt/local/aiskylimit_new_nothing/multi-mode-distill}"
 
-EVAL_VENV_PATH="${EVAL_VENV_PATH:-/mnt/local/uvenvs/reasoning-velocity-distill-eval}"
+EVAL_VENV_PATH="${EVAL_VENV_PATH:-/mnt/local/uvenvs/multi-mode-distill}"
 PYTHON_BIN="${EVAL_PYTHON:-$EVAL_VENV_PATH/bin/python}"
 
 export CUDA_VISIBLE_DEVICES="${CUDA_DEVICES:-${CUDA_VISIBLE_DEVICES:-4,5}}"
-MODEL_PATH="${MODEL_PATH:-${CKPT:-$ASSET_ROOT/models/Qwen2.5_1.5B-Instruct}}"
-SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/qwen2.5-1.5B-Instruct-multi-mode}"
+MODEL_PATH="${MODEL_PATH:-${CKPT:-$ASSET_ROOT/models/Qwen/Qwen2.5-0.5B-Instruct}}"
+SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/qwen2.5-0.5B-Instruct-multi-mode}"
 LORA_PATH="${LORA_PATH:-}"
 OUT="${EVAL_OUTPUT_DIR:-$SAVE_PATH/evaluation}"
 
@@ -32,6 +32,13 @@ TASK_MMLU="mmlu_stem"
 TASK_Hendrycks_Math="hendrycks_math"
 ALL_TASKS="$TASK_GSM8K,$TASK_MINERVA,$TASK_SCIQ,$TASK_BBH,$TASK_MMLU,$TASK_GSM_PLUS,$TASK_MMLU_PRO_MATH,$TASK_MBPP,$TASK_Hendrycks_Math"
 
+MATH_TASKS="${MATH_TASKS:-math500,amc23,aime24,aime25,aime26}"
+MATH_EVAL_K="${MATH_EVAL_K:-8}"
+MATH_EVAL_TEMPERATURE="${MATH_EVAL_TEMPERATURE:-0.6}"
+MATH_EVAL_TOP_P="${MATH_EVAL_TOP_P:-0.95}"
+MATH_EVAL_SEED="${MATH_EVAL_SEED:-42}"
+EVAL_TASK="${1:-${EVAL_TASK:-run}}"
+
 IFS=',' read -r -a GPU_LIST <<< "$CUDA_VISIBLE_DEVICES"
 DATA_PARALLEL_SIZE=${#GPU_LIST[@]}
 
@@ -48,20 +55,52 @@ export TOKENIZERS_PARALLELISM=false
 
 mkdir -p "$OUT" "$HF_DATASETS_CACHE" "$HF_MODULES_CACHE"
 
-if [[ "${1:-run}" == "check" ]]; then
-    "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$ALL_TASKS"
+if [[ "$EVAL_TASK" == "check" ]]; then
+    CHECK_TARGET="${2:-general}"
+    case "$CHECK_TARGET" in
+        general)
+            "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$ALL_TASKS"
+            ;;
+        math)
+            "$PYTHON_BIN" scripts/eval/eval_math.py check --tasks "$MATH_TASKS"
+            ;;
+        all)
+            "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$ALL_TASKS"
+            "$PYTHON_BIN" scripts/eval/eval_math.py check --tasks "$MATH_TASKS"
+            ;;
+        *)
+            printf 'Usage: %s check [general|math|all]\n' "$0" >&2
+            exit 2
+            ;;
+    esac
     exit 0
 fi
 
-if [[ -z "$LORA_PATH" ]]; then
-    FINAL_STEP="$($PYTHON_BIN -c 'import json, sys; print(json.load(open(sys.argv[1]))["total_iters"])' "$SAVE_PATH/args.json")"
-    LORA_PATH="$SAVE_PATH/$FINAL_STEP"
+case "$EVAL_TASK" in
+    run|general|math|all) ;;
+    *)
+        printf 'Usage: %s [run|general|math|all|check [general|math|all]]\n' "$0" >&2
+        exit 2
+        ;;
+esac
+
+if [[ "${NO_LORA:-0}" == 1 || "$LORA_PATH" == "none" ]]; then
+    LORA_PATH=""
+elif [[ -z "$LORA_PATH" ]]; then
+    if [[ "${DRY_RUN:-0}" == 1 && ! -f "$SAVE_PATH/args.json" ]]; then
+        LORA_PATH="$SAVE_PATH/<final_step>"
+    else
+        FINAL_STEP="$($PYTHON_BIN -c 'import json, sys; print(json.load(open(sys.argv[1]))["total_iters"])' "$SAVE_PATH/args.json")"
+        LORA_PATH="$SAVE_PATH/$FINAL_STEP"
+    fi
 fi
 
 MODEL_ARGS="pretrained=$MODEL_PATH,dtype=$DTYPE,max_length=$MAX_MODEL_LENGTH"
 MODEL_ARGS+=",tensor_parallel_size=1,data_parallel_size=$DATA_PARALLEL_SIZE"
 MODEL_ARGS+=",enable_prefix_caching=True,enable_chunked_prefill=True"
-MODEL_ARGS+=",lora_local_path=$LORA_PATH,max_lora_rank=$MAX_LORA_RANK"
+if [[ -n "$LORA_PATH" ]]; then
+    MODEL_ARGS+=",lora_local_path=$LORA_PATH,max_lora_rank=$MAX_LORA_RANK"
+fi
 
 BASE_ARGS=(
     --model vllm
@@ -128,24 +167,62 @@ BASE_ARGS_MATH_1=(
 
 echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
 echo "data_parallel_size=$DATA_PARALLEL_SIZE"
-echo "LoRA=$LORA_PATH"
+echo "LoRA=${LORA_PATH:-<none (base model)>}"
 
 run_eval() {
     local tasks="$1"
     shift
-    "$PYTHON_BIN" scripts/eval/local_lm_eval.py run --tasks "$tasks" "$@"
+    local cmd=("$PYTHON_BIN" scripts/eval/local_lm_eval.py run --tasks "$tasks" "$@")
+    if [[ "${DRY_RUN:-0}" == 1 ]]; then
+        printf 'Command: '; printf '%q ' "${cmd[@]}"; printf '\n'
+    else
+        "${cmd[@]}"
+    fi
 }
 
+run_general_eval() {
+    run_eval "$TASK_GSM8K" "${BASE_ARGS[@]}"
+    run_eval "$TASK_MINERVA" "${BASE_ARGS[@]}"
+    run_eval "$TASK_SCIQ" "${BASE_ARGS[@]}"
+    run_eval "$TASK_BBH" "${BASE_ARGS[@]}"
+    run_eval "$TASK_MMLU" --num_fewshot 5 "${BASE_ARGS[@]}"
+    run_eval "$TASK_GSM_PLUS" "${BASE_ARGS[@]}"
+    run_eval "$TASK_MMLU_PRO_MATH" "${BASE_ARGS[@]}"
+    run_eval "$TASK_MBPP" "${BASE_ARGS_CODE[@]}"
+}
 
-run_eval "$TASK_GSM8K" "${BASE_ARGS[@]}"
-run_eval "$TASK_MINERVA" "${BASE_ARGS[@]}"
-run_eval "$TASK_SCIQ" "${BASE_ARGS[@]}"
-run_eval "$TASK_BBH" "${BASE_ARGS[@]}"
-run_eval "$TASK_MMLU" --num_fewshot 5 "${BASE_ARGS[@]}"
-run_eval "$TASK_GSM_PLUS" "${BASE_ARGS[@]}"
-run_eval "$TASK_MMLU_PRO_MATH" "${BASE_ARGS[@]}"
+run_math_eval() {
+    local cmd=(
+        "$PYTHON_BIN" scripts/eval/eval_math.py run
+        --tasks "$MATH_TASKS"
+        --model-path "$MODEL_PATH"
+        --lora-path "$LORA_PATH"
+        --max-lora-rank "$MAX_LORA_RANK"
+        --output-dir "$OUT/math"
+        --dtype "$DTYPE"
+        --max-model-len "$MAX_MODEL_LENGTH"
+        --max-gen-toks "$MAX_GEN_TOKS"
+        --k "$MATH_EVAL_K"
+        --temperature "$MATH_EVAL_TEMPERATURE"
+        --top-p "$MATH_EVAL_TOP_P"
+        --seed "$MATH_EVAL_SEED"
+    )
+    if [[ "${DRY_RUN:-0}" == 1 ]]; then
+        printf 'Command: '; printf '%q ' "${cmd[@]}"; printf '\n'
+    else
+        "${cmd[@]}"
+    fi
+}
 
-# Code
-run_eval "$TASK_MBPP" "${BASE_ARGS_CODE[@]}"
-# printf 'Run setting 2 for code\n'
-# run_eval "$TASK_MBPP" "${BASE_ARGS_CODE_1[@]}"
+case "$EVAL_TASK" in
+    run|general)
+        run_general_eval
+        ;;
+    math)
+        run_math_eval
+        ;;
+    all)
+        run_general_eval
+        run_math_eval
+        ;;
+esac
