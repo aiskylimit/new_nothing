@@ -1,4 +1,4 @@
-#i adfp-v2.txt
+#2 -0-10
 #multi
 #v1
 
