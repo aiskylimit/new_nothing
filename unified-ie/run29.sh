@@ -10,7 +10,7 @@
 #    shuf_e10_eventkd_csd_span0.5 (no gate), shuf_e10_eventkd_csd_trusth_{span0.5,span0.1,kd0.7,lr3e-4}
 # bio and vn, ~2 h a job (run28): shuf_e10_{fkl,sfkl,amid,fdd}
 # = 9 general + 13 short = 22 jobs, ~80 GPU hours. Each job goes to the GPU with the least estimated hours so far
-# (general first), ~16 h on GPUs 0, 1, 2, 3, 6 (GPUS="..." picks others). No wait for other runs.
+# (general first), ~20 h on GPUs 0, 1, 2, 3 (GPUS="..." picks others). No wait for other runs.
 # A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is skipped; FORCE=1 runs it again.
 # results: grep -h 'RESULT test.*tasks' log2/*_sel_random_shuf_e10_*.log
 # SMOKE=1 bash run29.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
@@ -93,7 +93,7 @@ declare -A DENV=([bio]="DOMAIN=specific_domain TEACHER_HOME=$(teacher_home speci
 declare -A DATA=([bio]=all [vn]=all [general]=mt_v2)
 
 # every job as <log name> "<env and command>", put on the GPU with the least estimated hours so far
-GPU_LIST=(${GPUS:-0 1 2 3 6})
+GPU_LIST=(${GPUS:-0 1 2 3})
 declare -A JOBS LOAD
 for g in "${GPU_LIST[@]}"; do LOAD[$g]=0; done
 add () {  # add <hours> <log name> <env and command>
