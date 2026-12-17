@@ -42,6 +42,12 @@ if [ ! -f data/vietnamese/label_map.tsv ] || [ ! -f processed_data/vietnamese/al
     echo "unpacking vietnamese.zip"
     python -c "import zipfile; zipfile.ZipFile('vietnamese.zip').extractall('.')" || exit 1
 fi
+# processed_data.zip holds the general_domain label maps (a fresh server has none)
+if [ ! -f data/general_domain/ee_label_map.tsv ] || [ ! -f data/general_domain/ner_label_map.tsv ]; then
+    [ -f processed_data.zip ] || { echo "missing processed_data.zip: fetch it with download.txt first"; exit 1; }
+    echo "unpacking processed_data.zip"
+    python -c "import zipfile; zipfile.ZipFile('processed_data.zip').extractall('.')" || exit 1
+fi
 [ -f processed_data/general_domain/mt_v2/qwen/train_0.bin ] || python tools/unpack_data.py mt_v2 || exit 1
 for f in data/general_domain/ee_label_map.tsv data/general_domain/ner_label_map.tsv; do
     [ -f ${f} ] || { echo "missing ${f}"; exit 1; }
