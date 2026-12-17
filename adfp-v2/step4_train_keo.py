@@ -1,0 +1,830 @@
+"""Step 4: Decision-Focused Primal-Dual Offline Training for KEO-ADFP."""
+
+from __future__ import annotations
+
+import argparse
+import gc
+import gzip
+import json
+import os
+import random
+import time
+from collections import defaultdict
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from tqdm import tqdm
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+from keo_operator import KEOOperator, TeacherGeometry
+from utils.hashing import bigram_mask_for_ids, compute_mask_sha256
+
+
+def set_seed(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+
+
+def load_and_tokenize_rollouts(path: str, tokenizer) -> List[np.ndarray]:
+    """Khớp chính xác quy ước tokenize của Step 2 và Step 3."""
+    opener = gzip.open if path.endswith(".gz") else open
+    seqs = []
+    with opener(path, "rt", encoding="utf-8") as f:
+        for idx, line in enumerate(f):
+            rec = json.loads(line)
+            assert rec["sample_id"] == idx, f"sample_id mismatch at line {idx}"
+            p_ids = tokenizer.encode(rec["prompt"], add_special_tokens=False)
+            r_ids = tokenizer.encode(rec["response"], add_special_tokens=False)
+            seqs.append(np.asarray(p_ids + r_ids, dtype=np.int32))
+    return seqs
+
+
+def unpack_topk_ids(vocab_map: torch.Tensor, topk_ids_local: torch.Tensor) -> torch.Tensor:
+    if vocab_map.numel() > 0:
+        return vocab_map[topk_ids_local.to(torch.int64)].to(torch.int64)
+    return topk_ids_local.to(torch.int64)
+
+
+def dequantize_delta(blob: dict) -> torch.Tensor:
+    """Giải lượng tử delta_q -> fp32 (hỗ trợ cả [N, k] OOB và [N, M, k] Multi-M)."""
+    return blob["delta_q"].float() * blob["delta_scale"].float().unsqueeze(-1)
+
+
+def verify_and_build_masks(
+    blob: dict,
+    seqs: List[np.ndarray],
+    topk_ids_all: torch.Tensor,
+    tag: str,
+) -> torch.Tensor:
+    """Tái tạo mask trên đầy đủ k_cache bằng BigramHash và đối chiếu mask_sha256."""
+    header = blob["header"]
+    meta = blob["meta"]
+    w = int(header["window_w"])
+    assert w == 2, f"BigramHash yêu cầu window_w=2, nhưng {tag} có window_w={w}"
+
+    sample_ids = meta["sample_id"].numpy()
+    pos_ts = meta["pos_t"].numpy().astype(np.int64)
+    secret_keys = meta["secret_key"]
+    gamma = float(header["gamma"])
+    excluded = header.get("excluded_token_ids", None)
+
+    N = len(sample_ids)
+    bigrams_np = np.stack(
+        [seqs[int(sample_ids[i])][int(pos_ts[i]) - w : int(pos_ts[i])] for i in range(N)]
+    )
+    mask_topk = bigram_mask_for_ids(
+        torch.from_numpy(bigrams_np),
+        secret_keys,
+        topk_ids_all,
+        gamma=gamma,
+        excluded_token_ids=excluded,
+    )
+
+    expected_sha = header.get("mask_sha256")
+    if expected_sha is not None:
+        got_sha = compute_mask_sha256(mask_topk)
+        assert got_sha == expected_sha, (
+            f"[{tag}] mask_sha256 MISMATCH! expected={expected_sha[:16]} vs got={got_sha[:16]}. "
+            "Kiểm tra lại rollouts_path, excluded_token_ids hoặc BigramHash."
+        )
+        print(
+            f"[{tag}] mask_sha256 verified ({got_sha[:16]}...) | "
+            f"green_rate={mask_topk.float().mean().item():.4f}"
+        )
+    return mask_topk
+
+
+@torch.inference_mode()
+def gather_teacher_logits_one_pass(
+    teacher_model: str,
+    seqs: List[np.ndarray],
+    splits: Dict[str, Tuple[np.ndarray, np.ndarray, torch.Tensor]],
+    batch_size: int,
+    lm_head_chunk: int,
+    attn_impl: str,
+    device: torch.device,
+) -> Tuple[TeacherGeometry, Dict[str, torch.Tensor]]:
+    """
+    Forward Base Teacher đúng 1 lượt (bf16, sdpa/eager, không FlashAttention):
+      1. Trích TeacherGeometry tĩnh (w_tilde_unit, w_tilde_norm, lm_bias).
+      2. Gom mọi (pos_t, topk_ids) theo sample_id và dùng torch.gather lấy đúng
+         topk_logits khớp 1-1 với delta_exact.
+      3. Giải phóng hoàn toàn Teacher khỏi VRAM ngay sau đó.
+    """
+    print(f"[Teacher] Loading {teacher_model} (bf16, attn_impl={attn_impl})...")
+    model = AutoModelForCausalLM.from_pretrained(
+        teacher_model,
+        torch_dtype=torch.bfloat16,
+        attn_implementation=attn_impl,
+        device_map={"": device},
+    ).eval()
+
+    geometry = TeacherGeometry.extract_from_model(
+        model, unit_dtype=torch.bfloat16, device=device
+    )
+
+    backbone = getattr(model, model.base_model_prefix)
+    lm_head = model.get_output_embeddings()
+    tokenizer = AutoTokenizer.from_pretrained(teacher_model)
+    eos_id = tokenizer.eos_token_id
+    if isinstance(eos_id, list):
+        eos_id = eos_id[0]
+    pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else (eos_id or 0)
+
+    # Gom vị trí theo sample_id trên toàn bộ split (train + val) để mỗi câu chỉ forward 1 lần
+    by_sid: Dict[int, List[Tuple[str, int, int]]] = defaultdict(list)
+    out_logits: Dict[str, torch.Tensor] = {}
+    for split_name, (sample_ids, pos_ts, topk_ids) in splits.items():
+        N, k_cache = topk_ids.shape
+        out_logits[split_name] = torch.empty((N, k_cache), dtype=torch.float32)
+        for idx in range(N):
+            by_sid[int(sample_ids[idx])].append((split_name, idx, int(pos_ts[idx])))
+
+    active_sids = sorted(by_sid.keys(), key=lambda s: len(seqs[s]), reverse=True)
+    print(f"[Teacher] Single-pass forward on {len(active_sids)} unique sequences...")
+
+    for b0 in tqdm(range(0, len(active_sids), batch_size), desc="Teacher gather logits"):
+        batch_sids = active_sids[b0 : b0 + batch_size]
+        batch_seqs = [seqs[s] for s in batch_sids]
+        max_len = max(len(s) for s in batch_seqs)
+
+        input_ids = torch.full((len(batch_seqs), max_len), pad_id, dtype=torch.long)
+        attn_mask = torch.zeros((len(batch_seqs), max_len), dtype=torch.long)
+        for i, s in enumerate(batch_seqs):
+            input_ids[i, : len(s)] = torch.from_numpy(s)
+            attn_mask[i, : len(s)] = 1
+
+        hidden = backbone(
+            input_ids=input_ids.to(device, non_blocking=True),
+            attention_mask=attn_mask.to(device, non_blocking=True),
+            use_cache=False,
+        ).last_hidden_state
+
+        # Chỉ chiếu lm_head trên đúng các vị trí pos_t - 1 cần lấy (cắt chunk chống OOM)
+        h_sel_list, tk_sel_list, refs = [], [], []
+        for i, sid in enumerate(batch_sids):
+            for split_name, row_idx, pos_t in by_sid[sid]:
+                h_sel_list.append(hidden[i, pos_t - 1])
+                tk_sel_list.append(splits[split_name][2][row_idx])
+                refs.append((split_name, row_idx))
+
+        h_sel = torch.stack(h_sel_list, dim=0)  # [P, d] bf16
+        tk_sel = torch.stack(tk_sel_list, dim=0).to(device, non_blocking=True)  # [P, k_cache]
+
+        gathered_chunks = []
+        for c0 in range(0, h_sel.shape[0], lm_head_chunk):
+            c1 = min(c0 + lm_head_chunk, h_sel.shape[0])
+            logits_c = lm_head(h_sel[c0:c1]).float()  # [chunk, V] fp32
+            gathered_chunks.append(
+                torch.gather(logits_c, dim=-1, index=tk_sel[c0:c1]).cpu()
+            )
+        gathered = torch.cat(gathered_chunks, dim=0)  # [P, k_cache]
+
+        for j, (split_name, row_idx) in enumerate(refs):
+            out_logits[split_name][row_idx] = gathered[j]
+
+    # Giải phóng hoàn toàn Teacher khỏi VRAM
+    del model, backbone, lm_head
+    gc.collect()
+    torch.cuda.empty_cache()
+    print("[Teacher] Unloaded Teacher from VRAM. Geometry retained on GPU.")
+    return geometry, out_logits
+
+
+def normalize_deltas_global(
+    delta_train: torch.Tensor,  # [N_tr, k] hoặc [N_tr, M, k]
+    delta_val: torch.Tensor,    # [N_va, k] hoặc [N_va, M, k]
+    lora_id_train: Optional[torch.Tensor],
+    lora_id_val: Optional[torch.Tensor],
+    clip_quantile: float = 0.99,
+) -> Tuple[torch.Tensor, torch.Tensor, dict]:
+    """
+    Chuẩn hóa toàn cục (tuyệt đối KHÔNG chuẩn hóa per-token):
+      - Chỉ tính ngưỡng cắt L2 (p99) và độ lệch chuẩn toàn cục sigma_m trên TRAIN.
+      - Cắt ngoại lệ L2 tại p99 trên train, rồi chia cả train và val theo sigma_m.
+    """
+    stats = {"clip_quantile": clip_quantile, "groups": {}}
+
+    if delta_train.ndim == 3:
+        # Format Multi-M: [N, M, k] -> chuẩn hóa từng mốc j rồi gộp trung bình
+        M = delta_train.shape[1]
+        tr_parts, va_parts = [], []
+        for j in range(M):
+            d_tr = delta_train[:, j, :].clone()
+            d_va = delta_val[:, j, :].clone()
+            norms = d_tr.norm(dim=-1)
+            p99 = float(torch.quantile(norms, clip_quantile).item())
+            scale = (p99 / norms.clamp_min(1e-12)).clamp_max(1.0)
+            d_tr_clip = d_tr * scale.unsqueeze(-1)
+            sigma = float(d_tr_clip.std().clamp_min(1e-12).item())
+
+            tr_parts.append(d_tr_clip / sigma)
+            va_parts.append(d_va / sigma)
+            stats["groups"][f"m{j}"] = {"p99": p99, "sigma": sigma}
+
+        return (
+            torch.stack(tr_parts, dim=0).mean(dim=0),
+            torch.stack(va_parts, dim=0).mean(dim=0),
+            stats,
+        )
+
+    # Format 8-LoRA OOB: [N, k] kèm proxy_lora_id [N]
+    tr_out = torch.empty_like(delta_train)
+    va_out = torch.empty_like(delta_val)
+
+    if lora_id_train is None:
+        lid_tr = torch.zeros(delta_train.shape[0], dtype=torch.long)
+        lid_va = torch.zeros(delta_val.shape[0], dtype=torch.long)
+    else:
+        lid_tr = lora_id_train.long()
+        lid_va = lora_id_val.long()
+
+    unique_m = torch.unique(lid_tr).tolist()
+    global_sigma_fallback = float(delta_train.std().clamp_min(1e-12).item())
+
+    for m in unique_m:
+        sel_tr = lid_tr == m
+        d_tr = delta_train[sel_tr]
+        norms = d_tr.norm(dim=-1)
+        p99 = float(torch.quantile(norms, clip_quantile).item())
+        scale = (p99 / norms.clamp_min(1e-12)).clamp_max(1.0)
+        d_tr_clip = d_tr * scale.unsqueeze(-1)
+        sigma = float(d_tr_clip.std().clamp_min(1e-12).item())
+
+        tr_out[sel_tr] = d_tr_clip / sigma
+        sel_va = lid_va == m
+        if sel_va.any():
+            va_out[sel_va] = delta_val[sel_va] / sigma
+        stats["groups"][f"m{m}"] = {
+            "n_train": int(sel_tr.sum().item()),
+            "n_val": int(sel_va.sum().item()),
+            "p99": p99,
+            "sigma": sigma,
+        }
+
+    # Phòng trường hợp val có adapter_id hiếm không xuất hiện trong train
+    seen_va = torch.isin(lid_va, torch.tensor(unique_m, dtype=torch.long))
+    if not bool(seen_va.all()):
+        va_out[~seen_va] = delta_val[~seen_va] / global_sigma_fallback
+
+    return tr_out, va_out, stats
+
+
+def split_train_val_by_sample_id(
+    sample_ids: torch.Tensor, val_ratio: float, seed: int
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Tách train/val nghiêm ngặt theo sample_id (0% trùng câu, 0% trùng secret_key)."""
+    uniq = sorted(set(sample_ids.tolist()))
+    rng = random.Random(seed)
+    rng.shuffle(uniq)
+    n_val_sids = max(1, int(round(len(uniq) * val_ratio)))
+    val_set = set(uniq[:n_val_sids])
+
+    is_val = torch.tensor([int(s) in val_set for s in sample_ids.tolist()], dtype=torch.bool)
+    train_idx = torch.nonzero(~is_val, as_tuple=False).squeeze(-1)
+    val_idx = torch.nonzero(is_val, as_tuple=False).squeeze(-1)
+    return train_idx, val_idx
+
+
+@torch.no_grad()
+def evaluate_split(
+    operator: KEOOperator,
+    geometry: TeacherGeometry,
+    data: Dict[str, torch.Tensor],
+    batch_size: int,
+    device: torch.device,
+) -> dict:
+    operator.eval()
+    N = data["topk_logits"].shape[0]
+
+    gain_all = torch.empty(N, dtype=torch.float32)
+    kl_all = torch.empty(N, dtype=torch.float32)
+    gshift_all = torch.empty(N, dtype=torch.float32)
+    delta_rms_all = torch.empty(N, dtype=torch.float32)
+
+    for s in range(0, N, batch_size):
+        e = min(s + batch_size, N)
+        tk_ids = data["topk_ids"][s:e].to(device, non_blocking=True)
+        z = data["topk_logits"][s:e].to(device, non_blocking=True)
+        mask = data["mask"][s:e].to(device, non_blocking=True)
+        target = data["delta_norm"][s:e].to(device, non_blocking=True)
+
+        a_vec, c_mat, c_perp = geometry.compute_geometry(tk_ids, z)
+        delta_psi = operator(z, mask, a_vec, c_mat, c_perp)
+
+        log_p = F.log_softmax(z, dim=-1)
+        p = log_p.exp()
+        log_p_tilde = F.log_softmax(z + delta_psi, dim=-1)
+        p_tilde = log_p_tilde.exp()
+
+        gain = ((p_tilde - p) * target).sum(dim=-1)
+        kl = (p_tilde * (log_p_tilde - log_p)).sum(dim=-1)
+        gshift = ((p_tilde - p) * mask.float()).sum(dim=-1)
+        d_rms = torch.sqrt((delta_psi ** 2).mean(dim=-1))
+
+        gain_all[s:e] = gain.cpu()
+        kl_all[s:e] = kl.cpu()
+        gshift_all[s:e] = gshift.cpu()
+        delta_rms_all[s:e] = d_rms.cpu()
+
+    mean_gain = float(gain_all.mean().item())
+    mean_kl = float(kl_all.mean().item())
+
+    # Breakdown theo domain_id và entropy bin
+    breakdown = {}
+    dom = data["domain_id"]
+    for d_id, d_name in [(0, "Math_Cot"), (1, "Logic")]:
+        sel = dom == d_id
+        if sel.any():
+            breakdown[d_name] = {
+                "n": int(sel.sum().item()),
+                "gain": float(gain_all[sel].mean().item()),
+                "kl": float(kl_all[sel].mean().item()),
+                "green_shift": float(gshift_all[sel].mean().item()),
+            }
+
+    ent = data["teacher_entropy"].float()
+    for b_name, sel in [
+        ("ent_low", ent < 0.5),
+        ("ent_mid", (ent >= 0.5) & (ent < 1.5)),
+        ("ent_high", ent >= 1.5),
+    ]:
+        if sel.any():
+            breakdown[b_name] = {
+                "n": int(sel.sum().item()),
+                "gain": float(gain_all[sel].mean().item()),
+                "kl": float(kl_all[sel].mean().item()),
+                "green_shift": float(gshift_all[sel].mean().item()),
+            }
+
+    return {
+        "learn_loss": -mean_gain,
+        "gain": mean_gain,
+        "kl": mean_kl,
+        "pareto_eff": mean_gain / max(mean_kl, 1e-6),
+        "green_shift": float(gshift_all.mean().item()),
+        "delta_rms": float(delta_rms_all.mean().item()),
+        "breakdown": breakdown,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    # Dữ liệu
+    parser.add_argument("--train_cache", type=str, required=True, help="cache/fd_cache_train.pt")
+    parser.add_argument(
+        "--val_cache",
+        type=str,
+        default=None,
+        help="Tùy chọn cache/fd_cache_val.pt; nếu bỏ trống sẽ tự cắt 90/10 theo sample_id từ train_cache.",
+    )
+    parser.add_argument("--val_split_ratio", type=float, default=0.10)
+    parser.add_argument("--rollouts_path", type=str, default=None, help="Ghi đè đường dẫn rollouts nếu đổi vị trí file.")
+    parser.add_argument("--teacher_model", type=str, default=None, help="Mặc định đọc từ header của train_cache.")
+    parser.add_argument(
+        "--extract_cache",
+        type=str,
+        default=None,
+        help="Đường dẫn tùy chọn lưu/tái dùng topk_logits + TeacherGeometry để sweep ablation không phải load lại Teacher 7B.",
+    )
+    parser.add_argument("--out_dir", type=str, default="checkpoints/keo_tau0.10")
+
+    # Kiến trúc KEOOperator
+    parser.add_argument("--k_train", type=int, default=64, help="Số ứng viên Top-k (<= k_cache, VD: 50, 64, 128)")
+    parser.add_argument("--d_model", type=int, default=64)
+    parser.add_argument("--n_layers", type=int, default=2)
+    parser.add_argument("--n_heads", type=int, default=4)
+    parser.add_argument("--delta_max", type=float, default=4.0)
+    parser.add_argument("--use_ffn", action="store_true")
+    parser.add_argument("--no_c_mat", action="store_true", help="Ablation: tắt C_t")
+    parser.add_argument("--no_c_perp", action="store_true", help="Ablation: tắt C_t^perp")
+    parser.add_argument("--no_ell_bias", action="store_true", help="Ablation: tắt bias gamma * ell")
+
+    # Tối ưu Primal-Dual trên Reverse KL
+    parser.add_argument("--tau", type=float, default=0.10, help="Ngân sách Reverse KL mục tiêu (VD: 0.05, 0.10, 0.20)")
+    parser.add_argument("--beta_init", type=float, default=1.0)
+    parser.add_argument("--beta_min", type=float, default=0.01)
+    parser.add_argument("--beta_max", type=float, default=50.0)
+    parser.add_argument("--eta_beta", type=float, default=0.25)
+    parser.add_argument("--kl_ema_decay", type=float, default=0.90)
+    parser.add_argument("--kl_tol_rel", type=float, default=0.15, help="Dải dung sai chọn best ckpt: |val_kl - tau| <= tol")
+
+    # Siêu tham số huấn luyện & logging
+    parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--batch_size", type=int, default=256)
+    parser.add_argument("--lr", type=float, default=3e-3)
+    parser.add_argument("--min_lr", type=float, default=1e-4)
+    parser.add_argument("--weight_decay", type=float, default=1e-4)
+    parser.add_argument("--max_grad_norm", type=float, default=1.0)
+    parser.add_argument("--clip_quantile", type=float, default=0.99)
+    parser.add_argument("--log_steps", type=int, default=10, help="Ghi log console + train_steps.jsonl mỗi N step")
+    parser.add_argument("--teacher_batch_size", type=int, default=16)
+    parser.add_argument("--lm_head_chunk", type=int, default=256)
+    parser.add_argument("--attn_impl", type=str, default="sdpa", choices=["sdpa", "eager"])
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args()
+
+    set_seed(args.seed)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    os.makedirs(args.out_dir, exist_ok=True)
+
+    # 1. Nạp fd_cache
+    tr_blob = torch.load(args.train_cache, map_location="cpu", weights_only=False)
+    tr_header = tr_blob["header"]
+    teacher_model = args.teacher_model or tr_header["teacher_model"]
+    rollouts_path = args.rollouts_path or tr_header["rollouts_path"]
+    k_cache = int(tr_header["k_cache"])
+    assert 1 <= args.k_train <= k_cache, f"k_train={args.k_train} vượt quá k_cache={k_cache}"
+
+    tokenizer = AutoTokenizer.from_pretrained(teacher_model)
+    seqs = load_and_tokenize_rollouts(rollouts_path, tokenizer)
+
+    tr_topk_full = unpack_topk_ids(tr_blob["vocab_map"], tr_blob["topk_ids_local"])
+    tr_mask_full = verify_and_build_masks(tr_blob, seqs, tr_topk_full, tag="train_cache")
+    tr_delta_full = dequantize_delta(tr_blob)
+
+    splits_for_teacher = {
+        "train": (
+            tr_blob["meta"]["sample_id"].numpy(),
+            tr_blob["meta"]["pos_t"].numpy().astype(np.int64),
+            tr_topk_full,
+        )
+    }
+
+    va_blob = None
+    val_mask_sha = None
+    if args.val_cache is not None:
+        va_blob = torch.load(args.val_cache, map_location="cpu", weights_only=False)
+        val_mask_sha = va_blob["header"].get("mask_sha256")
+        va_topk_full = unpack_topk_ids(va_blob["vocab_map"], va_blob["topk_ids_local"])
+        va_mask_full = verify_and_build_masks(va_blob, seqs, va_topk_full, tag="val_cache")
+        va_delta_full = dequantize_delta(va_blob)
+        splits_for_teacher["val"] = (
+            va_blob["meta"]["sample_id"].numpy(),
+            va_blob["meta"]["pos_t"].numpy().astype(np.int64),
+            va_topk_full,
+        )
+
+    # 2. Forward 1 lượt Base Teacher để lấy topk_logits (torch.gather) + TeacherGeometry
+    if args.extract_cache and os.path.exists(args.extract_cache):
+        print(f"[Extract] Loading cached Teacher logits & geometry from {args.extract_cache}")
+        ext = torch.load(args.extract_cache, map_location="cpu", weights_only=False)
+        assert ext["teacher_model"] == teacher_model, "extract_cache teacher_model mismatch"
+        assert ext["train_mask_sha256"] == tr_header.get("mask_sha256"), "extract_cache train_mask_sha256 mismatch"
+        assert ext.get("val_mask_sha256") == val_mask_sha, "extract_cache val_mask_sha256 mismatch"
+        geometry = TeacherGeometry(
+            w_tilde_unit=ext["w_tilde_unit"],
+            w_tilde_norm=ext["w_tilde_norm"],
+            lm_bias=ext["lm_bias"],
+        ).to(device)
+        gathered_logits = ext["gathered_logits"]
+    else:
+        geometry, gathered_logits = gather_teacher_logits_one_pass(
+            teacher_model=teacher_model,
+            seqs=seqs,
+            splits=splits_for_teacher,
+            batch_size=args.teacher_batch_size,
+            lm_head_chunk=args.lm_head_chunk,
+            attn_impl=args.attn_impl,
+            device=device,
+        )
+        if args.extract_cache:
+            os.makedirs(os.path.dirname(args.extract_cache) or ".", exist_ok=True)
+            torch.save(
+                {
+                    "teacher_model": teacher_model,
+                    "train_mask_sha256": tr_header.get("mask_sha256"),
+                    "val_mask_sha256": val_mask_sha,
+                    "w_tilde_unit": geometry.w_tilde_unit.cpu(),
+                    "w_tilde_norm": geometry.w_tilde_norm.cpu(),
+                    "lm_bias": geometry.lm_bias.cpu() if geometry.lm_bias is not None else None,
+                    "gathered_logits": gathered_logits,
+                },
+                args.extract_cache,
+            )
+            print(f"[Extract] Saved cache -> {args.extract_cache}")
+
+    # 3. Cắt về k_train và tách train / val
+    k = args.k_train
+    if va_blob is not None:
+        train_raw = {
+            "topk_ids": tr_topk_full[:, :k],
+            "topk_logits": gathered_logits["train"][:, :k],
+            "mask": tr_mask_full[:, :k],
+            "delta_raw": tr_delta_full[..., :k],
+            "domain_id": tr_blob["meta"]["domain_id"],
+            "teacher_entropy": tr_blob["meta"]["teacher_entropy"],
+            "proxy_lora_id": tr_blob["meta"].get("proxy_lora_id", None),
+        }
+        val_raw = {
+            "topk_ids": va_topk_full[:, :k],
+            "topk_logits": gathered_logits["val"][:, :k],
+            "mask": va_mask_full[:, :k],
+            "delta_raw": va_delta_full[..., :k],
+            "domain_id": va_blob["meta"]["domain_id"],
+            "teacher_entropy": va_blob["meta"]["teacher_entropy"],
+            "proxy_lora_id": va_blob["meta"].get("proxy_lora_id", None),
+        }
+    else:
+        tr_idx, va_idx = split_train_val_by_sample_id(
+            tr_blob["meta"]["sample_id"], args.val_split_ratio, args.seed
+        )
+        # Kiểm định 0% rò rỉ câu và khóa
+        tr_sids = set(tr_blob["meta"]["sample_id"][tr_idx].tolist())
+        va_sids = set(tr_blob["meta"]["sample_id"][va_idx].tolist())
+        tr_keys = set(tr_blob["meta"]["secret_key"][tr_idx].tolist())
+        va_keys = set(tr_blob["meta"]["secret_key"][va_idx].tolist())
+        assert tr_sids.isdisjoint(va_sids) and tr_keys.isdisjoint(va_keys)
+        print(
+            f"[Split] 0%-leakage split by sample_id -> "
+            f"train={len(tr_idx)} ({len(tr_sids)} seqs), val={len(va_idx)} ({len(va_sids)} seqs)"
+        )
+
+        lid_all = tr_blob["meta"].get("proxy_lora_id", None)
+        train_raw = {
+            "topk_ids": tr_topk_full[tr_idx, :k],
+            "topk_logits": gathered_logits["train"][tr_idx, :k],
+            "mask": tr_mask_full[tr_idx, :k],
+            "delta_raw": tr_delta_full[tr_idx, ..., :k],
+            "domain_id": tr_blob["meta"]["domain_id"][tr_idx],
+            "teacher_entropy": tr_blob["meta"]["teacher_entropy"][tr_idx],
+            "proxy_lora_id": lid_all[tr_idx] if lid_all is not None else None,
+        }
+        val_raw = {
+            "topk_ids": tr_topk_full[va_idx, :k],
+            "topk_logits": gathered_logits["train"][va_idx, :k],
+            "mask": tr_mask_full[va_idx, :k],
+            "delta_raw": tr_delta_full[va_idx, ..., :k],
+            "domain_id": tr_blob["meta"]["domain_id"][va_idx],
+            "teacher_entropy": tr_blob["meta"]["teacher_entropy"][va_idx],
+            "proxy_lora_id": lid_all[va_idx] if lid_all is not None else None,
+        }
+
+    # 4. Chuẩn hóa toàn cục theo từng adapter (p99 + sigma chỉ tính trên TRAIN)
+    delta_tr_norm, delta_va_norm, norm_stats = normalize_deltas_global(
+        train_raw["delta_raw"],
+        val_raw["delta_raw"],
+        train_raw["proxy_lora_id"],
+        val_raw["proxy_lora_id"],
+        clip_quantile=args.clip_quantile,
+    )
+    train_data = {
+        "topk_ids": train_raw["topk_ids"],
+        "topk_logits": train_raw["topk_logits"],
+        "mask": train_raw["mask"],
+        "delta_norm": delta_tr_norm,
+        "domain_id": train_raw["domain_id"],
+        "teacher_entropy": train_raw["teacher_entropy"],
+    }
+    val_data = {
+        "topk_ids": val_raw["topk_ids"],
+        "topk_logits": val_raw["topk_logits"],
+        "mask": val_raw["mask"],
+        "delta_norm": delta_va_norm,
+        "domain_id": val_raw["domain_id"],
+        "teacher_entropy": val_raw["teacher_entropy"],
+    }
+
+    # 5. Khởi tạo toán tử KEOOperator
+    operator = KEOOperator(
+        d_model=args.d_model,
+        n_layers=args.n_layers,
+        n_heads=args.n_heads,
+        delta_max=args.delta_max,
+        use_ffn=args.use_ffn,
+        use_c_mat=not args.no_c_mat,
+        use_c_perp=not args.no_c_perp,
+        use_ell_bias=not args.no_ell_bias,
+    ).to(device)
+
+    n_params = sum(p.numel() for p in operator.parameters())
+    print(
+        f"[Model] KEOOperator params={n_params:,} | k={k} | tau={args.tau} | "
+        f"cfg={operator.config}"
+    )
+
+    optimizer = torch.optim.AdamW(
+        operator.parameters(), lr=args.lr, weight_decay=args.weight_decay
+    )
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=args.epochs, eta_min=args.min_lr
+    )
+
+    # Kiểm tra Zero-Init Identity ở epoch 0
+    val_init = evaluate_split(operator, geometry, val_data, args.batch_size, device)
+    print(
+        f"[Epoch 00] val_gain={val_init['gain']:.5f} | val_kl={val_init['kl']:.6f} "
+        f"(Zero-Init check)"
+    )
+
+    # 6. Vòng lặp huấn luyện Primal-Dual trên Reverse KL (log mỗi log_steps + mỗi epoch)
+    N_tr = train_data["topk_logits"].shape[0]
+    beta = float(args.beta_init)
+    kl_ema: Optional[float] = None
+    kl_tol = max(0.005, args.tau * args.kl_tol_rel)
+
+    best_in_band_gain = -1e18
+    best_fallback_score = -1e18
+    best_ckpt_path = os.path.join(args.out_dir, "keo_best.pt")
+    step_log_path = os.path.join(args.out_dir, "train_steps.jsonl")
+    history = []
+
+    global_step = 0
+    win_loss = win_gain = win_kl = win_gnorm = win_drms = 0.0
+    win_n = 0
+    t_start = time.time()
+
+    with open(step_log_path, "w", encoding="utf-8") as step_f:
+        for epoch in range(1, args.epochs + 1):
+            operator.train()
+            perm = torch.randperm(N_tr)
+            tr_gain_sum, tr_kl_sum, tr_count = 0.0, 0.0, 0
+
+            for s in range(0, N_tr, args.batch_size):
+                idx = perm[s : s + args.batch_size]
+                tk_ids = train_data["topk_ids"][idx].to(device, non_blocking=True)
+                z = train_data["topk_logits"][idx].to(device, non_blocking=True)
+                mask = train_data["mask"][idx].to(device, non_blocking=True)
+                target = train_data["delta_norm"][idx].to(device, non_blocking=True)
+
+                a_vec, c_mat, c_perp = geometry.compute_geometry(tk_ids, z)
+                delta_psi = operator(z, mask, a_vec, c_mat, c_perp)
+
+                log_p = F.log_softmax(z, dim=-1)
+                p = log_p.exp()
+                log_p_tilde = F.log_softmax(z + delta_psi, dim=-1)
+                p_tilde = log_p_tilde.exp()
+
+                # Decision-Focused Objective: max E[(p_tilde - p) . Delta_exact] s.t. KL(p_tilde || p) <= tau
+                l_learn = -((p_tilde - p) * target).sum(dim=-1).mean()
+                l_kl = (p_tilde * (log_p_tilde - log_p)).sum(dim=-1).mean()
+                loss = l_learn + beta * l_kl
+
+                optimizer.zero_grad(set_to_none=True)
+                loss.backward()
+                grad_norm = float(
+                    torch.nn.utils.clip_grad_norm_(
+                        operator.parameters(), args.max_grad_norm
+                    ).item()
+                )
+                optimizer.step()
+                global_step += 1
+
+                kl_val = float(l_kl.detach().item())
+                gain_val = -float(l_learn.detach().item())
+                loss_val = float(loss.detach().item())
+                drms_val = float(torch.sqrt((delta_psi.detach() ** 2).mean()).item())
+
+                kl_ema = kl_val if kl_ema is None else (
+                    args.kl_ema_decay * kl_ema + (1.0 - args.kl_ema_decay) * kl_val
+                )
+                beta = float(
+                    np.clip(
+                        beta + args.eta_beta * (kl_ema - args.tau),
+                        args.beta_min,
+                        args.beta_max,
+                    )
+                )
+
+                bs = idx.numel()
+                tr_gain_sum += gain_val * bs
+                tr_kl_sum += kl_val * bs
+                tr_count += bs
+
+                win_loss += loss_val
+                win_gain += gain_val
+                win_kl += kl_val
+                win_gnorm += grad_norm
+                win_drms += drms_val
+                win_n += 1
+
+                if args.log_steps > 0 and (global_step % args.log_steps == 0):
+                    lr_now = float(optimizer.param_groups[0]["lr"])
+                    step_rec = {
+                        "step": global_step,
+                        "epoch": epoch,
+                        "loss": win_loss / win_n,
+                        "gain": win_gain / win_n,
+                        "kl": win_kl / win_n,
+                        "kl_ema": kl_ema,
+                        "beta": beta,
+                        "delta_rms": win_drms / win_n,
+                        "grad_norm": win_gnorm / win_n,
+                        "lr": lr_now,
+                        "elapsed_s": time.time() - t_start,
+                    }
+                    step_f.write(json.dumps(step_rec) + "\n")
+                    step_f.flush()
+                    print(
+                        f"  [Step {global_step:05d} | Ep {epoch:02d}] "
+                        f"loss={step_rec['loss']:.4f} gain={step_rec['gain']:.4f} "
+                        f"kl={step_rec['kl']:.4f} (ema={kl_ema:.4f}) "
+                        f"beta={beta:.3f} d_rms={step_rec['delta_rms']:.3f} "
+                        f"gnorm={step_rec['grad_norm']:.2f} lr={lr_now:.2e}"
+                    )
+                    win_loss = win_gain = win_kl = win_gnorm = win_drms = 0.0
+                    win_n = 0
+
+            scheduler.step()
+            val_m = evaluate_split(operator, geometry, val_data, args.batch_size, device)
+            tr_gain = tr_gain_sum / tr_count
+            tr_kl = tr_kl_sum / tr_count
+
+            in_band = abs(val_m["kl"] - args.tau) <= kl_tol
+            fallback_score = val_m["gain"] - 2.0 * abs(val_m["kl"] - args.tau)
+
+            saved_tag = ""
+            save_now = False
+            if in_band and val_m["gain"] > best_in_band_gain:
+                best_in_band_gain = val_m["gain"]
+                save_now = True
+                saved_tag = " *BEST*"
+            elif best_in_band_gain <= -1e17 and fallback_score > best_fallback_score:
+                best_fallback_score = fallback_score
+                save_now = True
+                saved_tag = " *BEST(fallback)*"
+
+            if save_now:
+                torch.save(
+                    {
+                        "model_config": operator.config,
+                        "state_dict": {k_n: v.cpu() for k_n, v in operator.state_dict().items()},
+                        "train_args": vars(args),
+                        "teacher_model": teacher_model,
+                        "k_train": k,
+                        "epoch": epoch,
+                        "global_step": global_step,
+                        "beta": beta,
+                        "val_metrics": val_m,
+                        "norm_stats": norm_stats,
+                        "hash_info": {
+                            "window_w": int(tr_header["window_w"]),
+                            "gamma": float(tr_header["gamma"]),
+                            "hash_version": tr_header.get("hash_version"),
+                            "excluded_token_ids": tr_header.get("excluded_token_ids"),
+                        },
+                    },
+                    best_ckpt_path,
+                )
+
+            rec = {
+                "step": global_step,
+                "epoch": epoch,
+                "lr": scheduler.get_last_lr()[0],
+                "beta": beta,
+                "tr_gain": tr_gain,
+                "tr_kl": tr_kl,
+                "val_gain": val_m["gain"],
+                "val_kl": val_m["kl"],
+                "val_eff": val_m["pareto_eff"],
+                "val_green_shift": val_m["green_shift"],
+                "val_delta_rms": val_m["delta_rms"],
+            }
+            history.append(rec)
+
+            print(
+                f"[Epoch {epoch:02d}/{args.epochs} | step={global_step}] "
+                f"tr_gain={tr_gain:.4f} tr_kl={tr_kl:.4f} | "
+                f"val_gain={val_m['gain']:.4f} val_kl={val_m['kl']:.4f} "
+                f"eff={val_m['pareto_eff']:.2f} gshift={val_m['green_shift']:+.4f} "
+                f"beta={beta:.3f}{saved_tag}"
+            )
+
+    elapsed = time.time() - t_start
+    best_blob = torch.load(best_ckpt_path, map_location="cpu", weights_only=False)
+    print(
+        f"\n[Done] Finished in {elapsed:.1f}s | Best ckpt -> {best_ckpt_path} "
+        f"(epoch={best_blob['epoch']}, step={best_blob['global_step']})"
+    )
+    print(f"[Logs] Step logs -> {step_log_path}")
+    print("[Best Val Breakdown]")
+    for k_b, v_b in best_blob["val_metrics"]["breakdown"].items():
+        print(
+            f"  {k_b:10s} (n={v_b['n']:4d}): gain={v_b['gain']:.4f}, "
+            f"kl={v_b['kl']:.4f}, green_shift={v_b['green_shift']:+.4f}"
+        )
+
+    history_path = os.path.join(args.out_dir, "train_history.json")
+    with open(history_path, "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "args": vars(args),
+                "n_params": n_params,
+                "best_epoch": best_blob["epoch"],
+                "best_step": best_blob["global_step"],
+                "best_val_metrics": best_blob["val_metrics"],
+                "norm_stats": norm_stats,
+                "history": history,
+            },
+            f,
+            indent=2,
+        )
+    print(f"[Logs] Epoch history -> {history_path}")
+
+
+if __name__ == "__main__":
+    main()
