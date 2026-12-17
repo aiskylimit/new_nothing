@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
-"""Offline vLLM evaluator for MATH-500, AMC23, AIME24, AIME25, and AIME26."""
+"""Offline vLLM evaluator and math-verify grader for MATH-500, AMC23, AIME24/25/26."""
 
 from __future__ import annotations
 
 import argparse
 import csv
 import json
-import math
 import multiprocessing
 import os
-import re
 import sys
 import tempfile
-from collections import Counter
-from fractions import Fraction
 from pathlib import Path
 from typing import Any
+
+from latex2sympy2_extended import NormalizationConfig
+from math_verify import ExprExtractionConfig, LatexExtractionConfig, parse, verify
 
 DEFAULT_MATH_TASKS = ("math500", "amc23", "aime24", "aime25", "aime26")
 TASK_DIRECTORIES = {task: task for task in DEFAULT_MATH_TASKS}
@@ -29,12 +28,27 @@ MATH_PROMPT_PREFIX = (
     "Simplify your answer as much as possible. "
     "Present your final answer as \\boxed{Your Answer}.\n"
 )
+QWEN_MATH_SYSTEM_PROMPT = "Please reason step by step, and put your final answer within \\boxed{}."
 
-FRAC_PATTERN = re.compile(r"\\(?:d|t)?frac\{([^{}]+)\}\{([^{}]+)\}")
-TEXT_WRAPPER_PATTERN = re.compile(r"\\(?:text|mathrm|mathbf|operatorname)\{([^{}]*)\}")
-NUMBER_FALLBACK_PATTERN = re.compile(
-    r"\\(?:d|t)?frac\{[^{}]+\}\{[^{}]+\}|-?\d[\d,]*(?:\.\d+)?(?:/\d+)?"
-)
+GOLD_EXTRACTION_CONFIG = [
+    LatexExtractionConfig(),
+    ExprExtractionConfig(),
+]
+PRED_EXTRACTION_CONFIG = [
+    LatexExtractionConfig(
+        normalization_config=NormalizationConfig(
+            nits=False,
+            malformed_operators=False,
+            basic_latex=True,
+            equations=True,
+            boxed="all",
+            units=True,
+        ),
+        boxed_match_priority=0,
+        try_extract_without_anchor=False,
+    ),
+    ExprExtractionConfig(),
+]
 
 
 def eval_data_root() -> Path:
@@ -108,11 +122,6 @@ def _extract_row_fields(row: dict[str, Any], task_name: str, index: int) -> dict
         raise ValueError(f"Task '{task_name}' row {index} is missing an answer field")
 
     gold = str(row[answer_key]).strip()
-    if answer_key == "solution":
-        boxed = extract_boxed(gold)
-        if boxed is not None:
-            gold = boxed
-
     row_id = str(row.get("id", row.get("unique_id", index)))
     return {"id": row_id, "problem": problem, "answer": gold}
 
@@ -172,123 +181,74 @@ def load_local_math_dataset(task_name: str, data_root: Path | None = None) -> li
     return [_extract_row_fields(row, task_name, idx) for idx, row in enumerate(rows)]
 
 
-def extract_boxed(text: str) -> str | None:
-    """Return the content inside the last balanced \\boxed{...} or \\fbox{...}."""
-    last_match: str | None = None
-    idx = 0
-    length = len(text)
-    while idx < length:
-        found = -1
-        prefix_len = 0
-        for marker in ("\\boxed{", "\\fbox{"):
-            pos = text.find(marker, idx)
-            if pos != -1 and (found == -1 or pos < found):
-                found = pos
-                prefix_len = len(marker)
-        if found == -1:
-            break
-        start = found + prefix_len
-        depth = 1
-        cursor = start
-        while cursor < length and depth > 0:
-            char = text[cursor]
-            if char == "{":
-                depth += 1
-            elif char == "}":
-                depth -= 1
-            cursor += 1
-        if depth == 0:
-            last_match = text[start : cursor - 1].strip()
-            idx = cursor
-        else:
-            break
-    return last_match
-
-
-def extract_prediction(text: str) -> str:
-    boxed = extract_boxed(text)
-    if boxed is not None:
-        return boxed
-    matches = NUMBER_FALLBACK_PATTERN.findall(text)
-    return matches[-1].strip() if matches else ""
-
-
-def normalize_answer(ans: str | None) -> str:
-    if ans is None:
+def _wrap_gold_for_latex(gold: str) -> str:
+    stripped = gold.strip()
+    if not stripped:
         return ""
-    s = str(ans).strip()
-    s = s.replace("$", "").replace("\\left", "").replace("\\right", "")
-    s = s.replace("\\,", "").replace("\\!", "").replace("\\;", "").replace("\\:", "")
-    s = s.replace("\\$", "").replace("\\%", "%")
-    s = re.sub(r"\\(?:d|t)?frac\s*([^{}\s])\s*([^{}\s])", r"\\frac{\1}{\2}", s)
-    while TEXT_WRAPPER_PATTERN.search(s):
-        s = TEXT_WRAPPER_PATTERN.sub(r"\1", s)
-    s = s.strip().rstrip(".")
-    # Remove thousands-separator commas inside numbers (e.g. 1,000 -> 1000).
-    s = re.sub(r"(?<=\d),(?=\d{3}\b)", "", s)
-    s = re.sub(r"\s+", "", s)
-    if re.fullmatch(r"[+-]?\d+", s):
-        s = str(int(s))
-    return s
+    if "$" in stripped or "\\boxed{" in stripped or "\\[" in stripped:
+        return stripped
+    return f"${stripped}$"
 
 
-def _to_fraction(expr: str) -> Fraction | None:
-    if not expr:
-        return None
-    converted = FRAC_PATTERN.sub(r"(\1)/(\2)", expr)
-    if re.fullmatch(r"[+-]?\d+", converted):
-        return Fraction(int(converted), 1)
-    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", converted):
-        return Fraction(converted)
-    simple_frac = re.fullmatch(r"\(?([+-]?\d+)\)?/\(?([+-]?\d+)\)?", converted)
-    if simple_frac:
-        denom = int(simple_frac.group(2))
-        if denom != 0:
-            return Fraction(int(simple_frac.group(1)), denom)
-    return None
-
-
-def _sympy_equivalent(pred_norm: str, gold_norm: str) -> bool:
+def parse_gold(gold: str, timeout: int = 3) -> list[Any]:
+    wrapped = _wrap_gold_for_latex(gold)
+    if not wrapped:
+        return []
     try:
-        from math_verify import parse, verify
-
-        return bool(verify(parse(gold_norm), parse(pred_norm)))
+        return list(parse(wrapped, extraction_config=GOLD_EXTRACTION_CONFIG, parsing_timeout=timeout))
+    except TypeError:
+        try:
+            return list(parse(wrapped, extraction_config=GOLD_EXTRACTION_CONFIG))
+        except Exception:
+            return []
     except Exception:
-        pass
-    try:
-        import sympy
-        from sympy.parsing.latex import parse_latex
+        return []
 
-        p_expr = parse_latex(pred_norm)
-        g_expr = parse_latex(gold_norm)
-        return bool(sympy.simplify(p_expr - g_expr) == 0)
+
+def parse_prediction(response: str, timeout: int = 3) -> list[Any]:
+    if not response:
+        return []
+    try:
+        return list(
+            parse(
+                response,
+                extraction_config=PRED_EXTRACTION_CONFIG,
+                extraction_mode="first_match",
+                parsing_timeout=timeout,
+            )
+        )
+    except TypeError:
+        try:
+            return list(parse(response, extraction_config=PRED_EXTRACTION_CONFIG))
+        except Exception:
+            return []
+    except Exception:
+        return []
+
+
+def verify_parsed(gold_parsed: list[Any], pred_parsed: list[Any], timeout: int = 3) -> bool:
+    if not gold_parsed or not pred_parsed:
+        return False
+    try:
+        return bool(verify(gold_parsed, pred_parsed, timeout_seconds=timeout))
+    except TypeError:
+        try:
+            return bool(verify(gold_parsed, pred_parsed))
+        except Exception:
+            return False
     except Exception:
         return False
 
 
-def is_equivalent(pred: str | None, gold: str | None) -> bool:
-    pred_norm = normalize_answer(pred)
-    gold_norm = normalize_answer(gold)
-    if not pred_norm or not gold_norm:
-        return False
-    if pred_norm == gold_norm:
-        return True
-
-    pred_frac = _to_fraction(pred_norm)
-    gold_frac = _to_fraction(gold_norm)
-    if pred_frac is not None and gold_frac is not None:
-        if pred_frac == gold_frac:
-            return True
-        if math.isclose(float(pred_frac), float(gold_frac), rel_tol=1e-6, abs_tol=1e-6):
-            return True
-
-    return _sympy_equivalent(pred_norm, gold_norm)
+def format_parsed(parsed: list[Any]) -> str:
+    return str(parsed[-1]) if parsed else ""
 
 
 def compute_task_metrics(
     records: list[dict[str, Any]],
     responses_per_problem: list[list[str]],
     k: int,
+    timeout: int = 3,
 ) -> tuple[dict[str, float], list[dict[str, Any]]]:
     total_problems = len(records)
     if total_problems == 0:
@@ -301,17 +261,45 @@ def compute_task_metrics(
 
     for record, generations in zip(records, responses_per_problem):
         gold = record["answer"]
-        preds = [extract_prediction(text) for text in generations]
-        norms = [normalize_answer(pred) for pred in preds]
-        corrects = [is_equivalent(pred, gold) for pred in preds]
+        gold_parsed = parse_gold(gold, timeout=timeout)
+
+        parsed_preds: list[list[Any]] = []
+        pred_strings: list[str] = []
+        corrects: list[bool] = []
+
+        for text in generations:
+            pred_parsed = parse_prediction(text, timeout=timeout)
+            ok = verify_parsed(gold_parsed, pred_parsed, timeout=timeout)
+            parsed_preds.append(pred_parsed)
+            pred_strings.append(format_parsed(pred_parsed))
+            corrects.append(ok)
 
         total_correct_samples += sum(1 for flag in corrects if flag)
         if any(corrects):
             pass_count += 1
 
-        non_empty_norms = [norm for norm in norms if norm]
-        maj_pred = Counter(non_empty_norms).most_common(1)[0][0] if non_empty_norms else ""
-        maj_correct = is_equivalent(maj_pred, gold) if maj_pred else False
+        # Cluster non-empty parsed predictions into math-verify equivalence classes for maj@k.
+        clusters: list[dict[str, Any]] = []
+        for pred_parsed, pred_str in zip(parsed_preds, pred_strings):
+            if not pred_parsed:
+                continue
+            matched = next(
+                (cluster for cluster in clusters if verify_parsed(cluster["parsed"], pred_parsed, timeout=timeout)),
+                None,
+            )
+            if matched is not None:
+                matched["count"] += 1
+            else:
+                clusters.append({"parsed": pred_parsed, "str": pred_str, "count": 1})
+
+        if clusters:
+            best = max(clusters, key=lambda item: item["count"])
+            maj_pred = best["str"]
+            maj_correct = verify_parsed(gold_parsed, best["parsed"], timeout=timeout)
+        else:
+            maj_pred = ""
+            maj_correct = False
+
         if maj_correct:
             maj_count += 1
 
@@ -320,8 +308,7 @@ def compute_task_metrics(
                 "id": record["id"],
                 "problem": record["problem"],
                 "gold": gold,
-                "predictions": preds,
-                "normalized_predictions": norms,
+                "predictions": pred_strings,
                 "correct": corrects,
                 "pass": any(corrects),
                 "maj_prediction": maj_pred,
@@ -340,21 +327,38 @@ def compute_task_metrics(
     return metrics, sample_logs
 
 
-def format_prompts(problems: list[str], tokenizer: Any, use_chat_template: bool) -> list[str]:
+def format_prompts(
+    problems: list[str],
+    tokenizer: Any,
+    use_chat_template: bool,
+    prompt_style: str = "ultrainteract",
+) -> list[str]:
     prompts: list[str] = []
     has_chat_template = use_chat_template and bool(getattr(tokenizer, "chat_template", None))
     for problem in problems:
-        content = f"{MATH_PROMPT_PREFIX}{problem}"
+        if prompt_style == "qwen-math":
+            messages = [
+                {"role": "system", "content": QWEN_MATH_SYSTEM_PROMPT},
+                {"role": "user", "content": problem},
+            ]
+            plain = f"{QWEN_MATH_SYSTEM_PROMPT}\n\n{problem}"
+        elif prompt_style == "ultrainteract":
+            content = f"{MATH_PROMPT_PREFIX}{problem}"
+            messages = [{"role": "user", "content": content}]
+            plain = content
+        else:
+            raise ValueError(f"Unsupported prompt_style: {prompt_style!r}")
+
         if has_chat_template:
             prompts.append(
                 tokenizer.apply_chat_template(
-                    [{"role": "user", "content": content}],
+                    messages,
                     tokenize=False,
                     add_generation_prompt=True,
                 )
             )
         else:
-            prompts.append(content)
+            prompts.append(plain)
     return prompts
 
 
@@ -458,6 +462,84 @@ def generate_all(prompts: list[str], config: dict[str, Any]) -> list[list[str]]:
     return merged
 
 
+def save_raw_generations(
+    output_dir: Path,
+    task: str,
+    records: list[dict[str, str]],
+    generations: list[list[str]],
+) -> None:
+    path = output_dir / f"{task}_generations.jsonl"
+    with open(path, "w", encoding="utf-8") as handle:
+        for record, responses in zip(records, generations):
+            handle.write(
+                json.dumps(
+                    {
+                        "id": record["id"],
+                        "problem": record["problem"],
+                        "answer": record["answer"],
+                        "responses": responses,
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+
+
+def grade_and_report(
+    output_dir: Path,
+    tasks: list[str],
+    all_records: dict[str, list[dict[str, str]]],
+    all_generations: dict[str, list[list[str]]],
+    config_meta: dict[str, Any],
+) -> dict[str, Any]:
+    k = len(next(iter(all_generations.values()))[0])
+    task_results: dict[str, dict[str, float]] = {}
+
+    print(f"\nMath Evaluation Summary (k={k}, grader=math_verify):")
+    print(f"{'Task':<12} {'N':>6} {f'avg@{k}':>10} {f'pass@{k}':>10} {f'maj@{k}':>10}")
+    print("-" * 52)
+    for task in tasks:
+        records = all_records[task]
+        generations = all_generations[task]
+        metrics, sample_logs = compute_task_metrics(records, generations, k=k)
+        task_results[task] = metrics
+
+        samples_path = output_dir / f"{task}_samples.jsonl"
+        with open(samples_path, "w", encoding="utf-8") as handle:
+            for row in sample_logs:
+                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+        print(
+            f"{task:<12} {metrics['num_problems']:>6} "
+            f"{metrics[f'avg@{k}']*100:>9.2f}% "
+            f"{metrics[f'pass@{k}']*100:>9.2f}% "
+            f"{metrics[f'maj@{k}']*100:>9.2f}%"
+        )
+
+    macro_avg = sum(m[f"avg@{k}"] for m in task_results.values()) / len(task_results)
+    macro_pass = sum(m[f"pass@{k}"] for m in task_results.values()) / len(task_results)
+    macro_maj = sum(m[f"maj@{k}"] for m in task_results.values()) / len(task_results)
+    print("-" * 52)
+    print(
+        f"{'macro_avg':<12} {sum(m['num_problems'] for m in task_results.values()):>6} "
+        f"{macro_avg*100:>9.2f}% {macro_pass*100:>9.2f}% {macro_maj*100:>9.2f}%"
+    )
+
+    summary = {
+        "config": {**config_meta, "tasks": tasks, "grader": "math_verify"},
+        "results": task_results,
+        "macro_average": {
+            f"avg@{k}": macro_avg,
+            f"pass@{k}": macro_pass,
+            f"maj@{k}": macro_maj,
+        },
+    }
+    with open(output_dir / "results.json", "w", encoding="utf-8") as handle:
+        json.dump(summary, handle, indent=2)
+        handle.write("\n")
+    return summary
+
+
 def cmd_check(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(description="Validate local math benchmark mirrors.")
     parser.add_argument("--tasks", default=",".join(DEFAULT_MATH_TASKS))
@@ -488,6 +570,7 @@ def cmd_run(argv: list[str]) -> None:
     parser.add_argument("--temperature", type=float, default=0.6)
     parser.add_argument("--top-p", type=float, default=0.95)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--prompt-style", default="ultrainteract", choices=["ultrainteract", "qwen-math"])
     parser.add_argument("--no-chat-template", action="store_true")
     args = parser.parse_args(argv)
 
@@ -513,6 +596,7 @@ def cmd_run(argv: list[str]) -> None:
             [row["problem"] for row in records],
             tokenizer,
             use_chat_template=not args.no_chat_template,
+            prompt_style=args.prompt_style,
         )
         start = len(flat_prompts)
         flat_prompts.extend(prompts)
@@ -530,60 +614,81 @@ def cmd_run(argv: list[str]) -> None:
         "top_p": args.top_p,
         "seed": args.seed,
     }
-    all_generations = generate_all(flat_prompts, config)
+    raw_generations = generate_all(flat_prompts, config)
 
-    k = args.k
-    task_results: dict[str, dict[str, float]] = {}
-    print(f"\nMath Evaluation Summary (k={k}, temp={args.temperature}, top_p={args.top_p}):")
-    print(f"{'Task':<12} {'N':>6} {f'avg@{k}':>10} {f'pass@{k}':>10} {f'maj@{k}':>10}")
-    print("-" * 52)
+    all_generations: dict[str, list[list[str]]] = {}
     for task in tasks:
-        records = all_records[task]
-        generations = all_generations[task_slices[task]]
-        metrics, sample_logs = compute_task_metrics(records, generations, k=k)
-        task_results[task] = metrics
+        task_gens = raw_generations[task_slices[task]]
+        all_generations[task] = task_gens
+        # Persist raw vLLM generations before grading so scoring never loses GPU work.
+        save_raw_generations(output_dir, task, all_records[task], task_gens)
 
-        samples_path = output_dir / f"{task}_samples.jsonl"
-        with open(samples_path, "w", encoding="utf-8") as handle:
-            for row in sample_logs:
-                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-
-        print(
-            f"{task:<12} {metrics['num_problems']:>6} "
-            f"{metrics[f'avg@{k}']*100:>9.2f}% "
-            f"{metrics[f'pass@{k}']*100:>9.2f}% "
-            f"{metrics[f'maj@{k}']*100:>9.2f}%"
-        )
-
-    macro_avg = sum(m[f"avg@{k}"] for m in task_results.values()) / len(task_results)
-    macro_pass = sum(m[f"pass@{k}"] for m in task_results.values()) / len(task_results)
-    macro_maj = sum(m[f"maj@{k}"] for m in task_results.values()) / len(task_results)
-    print("-" * 52)
-    print(
-        f"{'macro_avg':<12} {sum(m['num_problems'] for m in task_results.values()):>6} "
-        f"{macro_avg*100:>9.2f}% {macro_pass*100:>9.2f}% {macro_maj*100:>9.2f}%"
+    grade_and_report(
+        output_dir,
+        tasks,
+        all_records,
+        all_generations,
+        {**config, "prompt_style": args.prompt_style, "use_chat_template": not args.no_chat_template},
     )
 
-    summary = {
-        "config": {**config, "tasks": tasks, "use_chat_template": not args.no_chat_template},
-        "results": task_results,
-        "macro_average": {
-            f"avg@{k}": macro_avg,
-            f"pass@{k}": macro_pass,
-            f"maj@{k}": macro_maj,
-        },
-    }
-    with open(output_dir / "results.json", "w", encoding="utf-8") as handle:
-        json.dump(summary, handle, indent=2)
-        handle.write("\n")
+
+def cmd_grade(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(description="Re-grade saved math generations on CPU.")
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--tasks", default="")
+    args = parser.parse_args(argv)
+
+    output_dir = Path(args.output_dir)
+    if args.tasks.strip():
+        tasks = parse_tasks(args.tasks)
+    else:
+        tasks = [
+            task
+            for task in DEFAULT_MATH_TASKS
+            if (output_dir / f"{task}_generations.jsonl").is_file()
+            or (output_dir / f"{task}_samples.jsonl").is_file()
+        ]
+        if not tasks:
+            raise FileNotFoundError(f"No *_generations.jsonl or *_samples.jsonl files found under {output_dir}")
+
+    all_records: dict[str, list[dict[str, str]]] = {}
+    all_generations: dict[str, list[list[str]]] = {}
+    for task in tasks:
+        source_path = output_dir / f"{task}_generations.jsonl"
+        if not source_path.is_file():
+            source_path = output_dir / f"{task}_samples.jsonl"
+        if not source_path.is_file():
+            raise FileNotFoundError(f"Missing saved generations for '{task}' under {output_dir}")
+
+        records: list[dict[str, str]] = []
+        generations: list[list[str]] = []
+        with open(source_path, "r", encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                gold = row.get("answer") if row.get("answer") is not None else row.get("gold", "")
+                records.append({"id": str(row["id"]), "problem": row["problem"], "answer": str(gold)})
+                generations.append(list(row["responses"]))
+        all_records[task] = records
+        all_generations[task] = generations
+
+    existing_config: dict[str, Any] = {}
+    results_path = output_dir / "results.json"
+    if results_path.is_file():
+        existing_config = json.loads(results_path.read_text(encoding="utf-8")).get("config", {})
+
+    grade_and_report(output_dir, tasks, all_records, all_generations, existing_config)
 
 
 def main() -> None:
-    if len(sys.argv) < 2 or sys.argv[1] not in {"check", "run"}:
-        raise SystemExit("Usage: eval_math.py {check|run} [options]")
+    if len(sys.argv) < 2 or sys.argv[1] not in {"check", "run", "grade"}:
+        raise SystemExit("Usage: eval_math.py {check|run|grade} [options]")
     command, rest = sys.argv[1], sys.argv[2:]
     if command == "check":
         cmd_check(rest)
+    elif command == "grade":
+        cmd_grade(rest)
     else:
         cmd_run(rest)
 

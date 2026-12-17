@@ -37,6 +37,7 @@ MATH_EVAL_K="${MATH_EVAL_K:-8}"
 MATH_EVAL_TEMPERATURE="${MATH_EVAL_TEMPERATURE:-0.6}"
 MATH_EVAL_TOP_P="${MATH_EVAL_TOP_P:-0.95}"
 MATH_EVAL_SEED="${MATH_EVAL_SEED:-42}"
+MATH_PROMPT_STYLE="${MATH_PROMPT_STYLE:-ultrainteract}"
 EVAL_TASK="${1:-${EVAL_TASK:-run}}"
 
 IFS=',' read -r -a GPU_LIST <<< "$CUDA_VISIBLE_DEVICES"
@@ -53,7 +54,7 @@ export HF_EVALUATE_OFFLINE=1
 export HF_ALLOW_CODE_EVAL=1
 export TOKENIZERS_PARALLELISM=false
 
-mkdir -p "$OUT" "$HF_DATASETS_CACHE" "$HF_MODULES_CACHE"
+[[ "${DRY_RUN:-0}" == 1 ]] || mkdir -p "$OUT" "$HF_DATASETS_CACHE" "$HF_MODULES_CACHE"
 
 if [[ "$EVAL_TASK" == "check" ]]; then
     CHECK_TARGET="${2:-general}"
@@ -206,6 +207,7 @@ run_math_eval() {
         --temperature "$MATH_EVAL_TEMPERATURE"
         --top-p "$MATH_EVAL_TOP_P"
         --seed "$MATH_EVAL_SEED"
+        --prompt-style "$MATH_PROMPT_STYLE"
     )
     if [[ "${DRY_RUN:-0}" == 1 ]]; then
         printf 'Command: '; printf '%q ' "${cmd[@]}"; printf '\n'

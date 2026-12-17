@@ -21,8 +21,8 @@ export TOKENIZERS_PARALLELISM=false
 export DATA_DIR="${DATA_DIR:-$(python3 -c 'import sys; from tools.process_data_ultraInteract import resolve_processed_data_dir; print(resolve_processed_data_dir(*sys.argv[1:]))' \
     "$PROCESSED_DATA_ROOT" "$CKPT" "$BASE_PATH" "$DATA_SUBSET")}"
 
-printf '\n=== [1/4] Process data (ultrainteract + ultrainteract-math) ===\n'
-MODEL_TYPE=qwen DATA_SUBSET=both bash "$BASE_PATH/scripts/data/process_ultraInteract.sh"
+# printf '\n=== [1/4] Process data (ultrainteract + ultrainteract-math) ===\n'
+# MODEL_TYPE=qwen DATA_SUBSET=both bash "$BASE_PATH/scripts/data/process_ultraInteract.sh"
 
 CHECKPOINT_FILE="$(mktemp)"
 trap 'rm -f -- "$CHECKPOINT_FILE"' EXIT
@@ -48,8 +48,16 @@ run_method() {
         bash "$BASE_PATH/scripts/eval/eval.sh" "$EVAL_TASK"
 }
 
-run_method "2/4 AMiD" "$BASE_PATH/scripts/amid/qwen/train_qwen2.5_14b_to_0.5b.sh" \
-    "$BASE_PATH/results/amid/qwen2.5-0.5B-Instruct/seed${SEED}" "$@"
+# run_method "2/4 AMiD" "$BASE_PATH/scripts/amid/qwen/train_qwen2.5_14b_to_0.5b.sh" \
+#     "$BASE_PATH/results/amid/qwen2.5-0.5B-Instruct/seed${SEED}" "$@"
+
+AMID_LORA_PATH="/mnt/local/aiskylimit_new_nothing/multi-mode-distill/results/amid/qwen2.5-0.5B-Instruct/seed42/1398"
+printf '\n=== [2/4 AMiD] Eval (%s) ===\n' "$EVAL_TASK"
+LORA_PATH="$AMID_LORA_PATH" MODEL_PATH="$CKPT" \
+    SAVE_PATH="$(dirname -- "$AMID_LORA_PATH")" \
+    EVAL_OUTPUT_DIR="$AMID_LORA_PATH/evaluation" \
+    EVAL_MAX_LORA_RANK="${EVAL_MAX_LORA_RANK:-${LORA_R:-16}}" \
+    bash "$BASE_PATH/scripts/eval/eval.sh" "$EVAL_TASK"
 
 run_method "3/4 CSD" "$BASE_PATH/scripts/csd/qwen/train_qwen2.5_14b_to_0.5b.sh" \
     "$BASE_PATH/results/csd/qwen2.5-0.5B-Instruct/seed${SEED}" "$@"
