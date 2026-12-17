@@ -28,7 +28,7 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 
 cd ./multi-mode-distill
-bash ./project_commands.sh
+bash ./project_command.sh
 
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
