@@ -6,11 +6,7 @@ cd "$BASE_PATH"
 unset PYTHONPATH
 ASSET_ROOT="${ASSET_ROOT:-/mnt/local/aiskylimit_new_nothing/multi-mode-distill}"
 
-<<<<<<< HEAD
-EVAL_VENV_PATH="${EVAL_VENV_PATH:-/mnt/local/uvenvs/reasoning-velocity-distill-eval}"
-=======
 EVAL_VENV_PATH="${EVAL_VENV_PATH:-/mnt/local/uvenvs/multi-mode-distill}"
->>>>>>> origin/rivad
 PYTHON_BIN="${EVAL_PYTHON:-$EVAL_VENV_PATH/bin/python}"
 
 export CUDA_VISIBLE_DEVICES="${CUDA_DEVICES:-${CUDA_VISIBLE_DEVICES:-4,5}}"

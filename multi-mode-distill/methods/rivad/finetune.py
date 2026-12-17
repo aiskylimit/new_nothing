@@ -2,7 +2,6 @@ import time
 import os
 import copy
 import random
-from contextlib import contextmanager
 
 import torch
 import torch.nn as nn
@@ -50,38 +49,6 @@ from methods.rivad.experiment import (ExperimentTracker, checkpoint_milestones,
                             append_json, write_json)
 
 torch.set_num_threads(4)
-
-
-@contextmanager
-def capture_last_hidden(model, enabled):
-    """Capture only the final hidden state passed into the LM head."""
-    captured = []
-    if not enabled:
-        yield captured
-        return
-    module = model.module if hasattr(model, "module") else model
-    output_embeddings = module.get_output_embeddings()
-    if output_embeddings is None:
-        raise ValueError("Model does not expose output embeddings for Menger loss")
-
-    def capture(_module, inputs):
-        if not inputs:
-            raise RuntimeError("LM head received no hidden-state input")
-        captured.append(inputs[0])
-
-    handle = output_embeddings.register_forward_pre_hook(capture)
-    try:
-        yield captured
-    finally:
-        handle.remove()
-
-
-def captured_hidden(captured):
-    if len(captured) != 1:
-        raise RuntimeError(
-            f"Expected one LM-head invocation, captured {len(captured)}"
-        )
-    return captured[0]
 
 
 def get_teacher_model(args, device):
@@ -406,9 +373,8 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                                 "adaptive" if adaptive else "predetermined" if predetermined else "fixed")
                if args.track_experiment else None)
     total_time, log_steps = 0.0, 0
-    # loss, distil, lm, kl, magnitude, direction, CKA, Menger, context tokens,
-    # generated samples
-    total_losses = torch.zeros(10, dtype=torch.float64, device=device)
+    # loss, distil, lm, kl, magnitude, direction, CKA, context tokens, generated samples
+    total_losses = torch.zeros(9, dtype=torch.float64, device=device)
     log_modes = (*AdaptiveScheduler.MODES, "opsd")
     mode_kl_totals = dict.fromkeys(log_modes, 0.)
     mode_log_counts = dict.fromkeys(log_modes, 0)
@@ -434,7 +400,6 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             else:
                 source_model = teacher_model
             use_geometry = source_model is not None and geometry_enabled_for_mode(args, selected_mode)
-            use_menger = source_model is not None and menger_enabled_for_mode(args, selected_mode)
             data_source = "fresh_on_policy" if student_gen else "canonical"
 
             if selected_mode == "self_distill":
@@ -497,18 +462,16 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                     logits.float().reshape(-1, logits.shape[-1]), no_model_batch["label"].reshape(-1))
                 lm_loss = lm_loss / (no_model_batch["label"] != -100).sum().clamp_min(1)
 
-            kl_loss = magnitude_loss = gram_loss = cka_loss = menger_loss = distil_loss = logits.reshape(-1)[:0].sum()
+            kl_loss = magnitude_loss = gram_loss = cka_loss = distil_loss = logits.reshape(-1)[:0].sum()
             if source_model is not None:
                 if selected_mode == "opsd":
                     teacher_outputs = fixed_base_teacher_forward(model, t_model_batch)
                 else:
                     with torch.no_grad():
-                        with capture_last_hidden(source_model, use_menger) as teacher_capture:
-                            teacher_outputs = source_model(
-                                **t_model_batch, use_cache=False,
-                                output_hidden_states=use_geometry, return_dict=True)
-                h_tea = (captured_hidden(teacher_capture) if use_menger else
-                         teacher_outputs.hidden_states[-1] if use_geometry else None)
+                        teacher_outputs = source_model(
+                            **t_model_batch, use_cache=False,
+                            output_hidden_states=use_geometry, return_dict=True)
+                h_tea = teacher_outputs.hidden_states[-1] if use_geometry else None
 
                 response_lengths = (no_model_batch["label"] != -100).sum(-1)
                 logits, teacher_logits, response_labels = align_response_logits(
@@ -560,9 +523,9 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             fresh_count = loss.new_tensor(model_batch["input_ids"].shape[0] if student_gen else 0)
             global_losses = torch.stack((
                 loss, distil_loss, lm_loss, kl_loss, magnitude_loss, gram_loss, cka_loss,
-                menger_loss, context_count, fresh_count)).detach().double()
+                context_count, fresh_count)).detach().double()
             dist.all_reduce(global_losses, dist.ReduceOp.SUM, group=dp_group)
-            global_losses[:8] /= dp_world_size
+            global_losses[:7] /= dp_world_size
             mode_kl_totals[selected_mode] += global_losses[3].item()
             mode_log_counts[selected_mode] += 1
             total_losses += global_losses
