@@ -233,8 +233,11 @@ def finetune_baseline(
                     r < replay_threshold and len(replay_buffer) < args.capacity
                 ):
                     model_batch = student_generator.run_sample(model, gen_data)
-                    no_model_batch["label"] = model_batch.pop("no_model_batch")
-                    no_model_batch["loss_mask"] = (no_model_batch["label"] != -100).float()
+                    label = model_batch.pop("no_model_batch")
+                    no_model_batch = {
+                        "label": label,
+                        "loss_mask": (label != -100).float(),
+                    }
                     replay_buffer.move_to_memory(model_batch, no_model_batch)
                     is_generated_batch = True
                 elif r < replay_threshold and len(replay_buffer) >= args.batch_size:

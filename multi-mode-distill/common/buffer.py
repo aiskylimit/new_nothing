@@ -18,19 +18,20 @@ class ReplayBuffer:
         return len(self.replay_memory)
 
     def move_to_memory(self, model_data, no_model_data, gen_data=None):
-        for index in range(model_data["input_ids"].shape[0]):
+        batch_size = model_data["input_ids"].shape[0]
+        for index in range(batch_size):
             entry = []
             for batch in (model_data, no_model_data, gen_data or {}):
-                entry.append(
-                    {
-                        key: (
-                            value[index].detach().cpu().clone()
-                            if isinstance(value, torch.Tensor)
-                            else copy.deepcopy(value[index])
-                        )
-                        for key, value in batch.items()
-                    }
-                )
+                item = {}
+                for key, value in batch.items():
+                    if isinstance(value, torch.Tensor):
+                        sliced = value[index] if (value.ndim > 0 and value.shape[0] == batch_size) else value
+                        item[key] = sliced.detach().cpu().clone()
+                    elif isinstance(value, (list, tuple)) and len(value) == batch_size:
+                        item[key] = copy.deepcopy(value[index])
+                    else:
+                        item[key] = copy.deepcopy(value)
+                entry.append(item)
             self.replay_memory.append(entry)
 
     def sample(self, batch_size=None):

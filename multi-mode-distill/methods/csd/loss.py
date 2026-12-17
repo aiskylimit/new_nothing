@@ -34,6 +34,13 @@ def csd_loss(logits, teacher_logits, no_model_batch, args=None, mode=None, epoch
     total_epochs = getattr(args, "epochs", 1) if args is not None else 1
 
     logits, teacher_logits = align_vocab_logits(logits, teacher_logits)
+    token_mask = no_model_batch["label"] != -100
+    if not bool(token_mask.any()):
+        return logits.float().sum() * 0.0
+
+    # Restrict to response tokens before float32 casting to cut peak VRAM without changing math.
+    logits = logits[token_mask]
+    teacher_logits = teacher_logits[token_mask]
     inf_mask = torch.isinf(logits) | torch.isinf(teacher_logits)
     valid_mask = ~inf_mask
 
@@ -65,5 +72,4 @@ def csd_loss(logits, teacher_logits, no_model_batch, args=None, mode=None, epoch
     safe_student_logits = torch.where(valid_mask, logits_f32, torch.zeros_like(logits_f32))
 
     per_token = torch.sum(grad_coeff * safe_student_logits, dim=-1)
-    token_mask = (no_model_batch["label"] != -100).float()
-    return (per_token * token_mask).sum() / token_mask.sum().clamp_min(1.0)
+    return per_token.mean()
