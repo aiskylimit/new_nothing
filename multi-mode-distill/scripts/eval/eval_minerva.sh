@@ -4,14 +4,14 @@ set -euo pipefail
 BASE_PATH="${BASE_PATH:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}"
 cd "$BASE_PATH"
 unset PYTHONPATH
-ASSET_ROOT="${ASSET_ROOT:-/mnt/local/aiskylimit_new_nothing/reasoning_velocity_distill}"
+ASSET_ROOT="${ASSET_ROOT:-/mnt/local/aiskylimit_new_nothing/multi-mode-distill}"
 
-EVAL_VENV_PATH="${EVAL_VENV_PATH:-/mnt/local/uvenvs/multi-mode-distill-eval}"
+EVAL_VENV_PATH="${EVAL_VENV_PATH:-/mnt/local/uvenvs/multi-mode-distill}"
 PYTHON_BIN="${EVAL_PYTHON:-$EVAL_VENV_PATH/bin/python}"
 
 export CUDA_VISIBLE_DEVICES="${CUDA_DEVICES:-${CUDA_VISIBLE_DEVICES:-4,5}}"
-MODEL_PATH="${MODEL_PATH:-${CKPT:-$ASSET_ROOT/models/Qwen2.5_1.5B-Instruct}}"
-SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/qwen2.5-1.5B-Instruct-multi-mode}"
+MODEL_PATH="${MODEL_PATH:-${CKPT:-$ASSET_ROOT/models/Qwen/Qwen2.5-0.5B-Instruct}}"
+SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/qwen2.5-0.5B-Instruct-multi-mode}"
 LORA_PATH="${LORA_PATH:-}"
 OUT="${EVAL_OUTPUT_DIR:-$SAVE_PATH/evaluation}"
 

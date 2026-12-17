@@ -22,7 +22,7 @@ from itertools import accumulate
 import numpy as np
 import torch
 import torch.distributed as dist
-from utils import print_rank, save_rank
+from common.utils import print_rank, save_rank
 
 
 dtypes = {

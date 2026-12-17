@@ -6,7 +6,7 @@ from .distributed_indexed import DistributedMMapIndexedDataset
 from .records import get_references
 
 from torch.distributed import get_rank, get_world_size
-from utils import print_rank
+from common.utils import print_rank
 from tqdm import tqdm
 import json
 
