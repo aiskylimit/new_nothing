@@ -396,6 +396,16 @@ class KDPlumbingTests(unittest.TestCase):
                 distiller.training_args = SimpleNamespace(kd_loss_type=kd_loss_type)
                 self.assertTrue(distiller._needs_attention_outputs())
 
+    def test_scva_family_does_not_request_vision_attention(self):
+        from src.distiller import Distiller
+
+        distiller = object.__new__(Distiller)
+        distiller.use_sparse_scva_attention = False
+        for kd_loss_type in ("sre", "scva", "scva_cgkd", "scva_sic", "sic", "draft"):
+            with self.subTest(kd_loss_type=kd_loss_type):
+                distiller.training_args = SimpleNamespace(kd_loss_type=kd_loss_type)
+                self.assertFalse(distiller._needs_vision_attention_outputs())
+
     def test_vlm_forward_respects_disabled_attention_outputs(self):
         from src.model.model import VLMModel
 
@@ -416,6 +426,164 @@ class KDPlumbingTests(unittest.TestCase):
 
         self.assertFalse(encoder.forward_kwargs["output_attentions"])
         self.assertTrue(encoder.forward_kwargs["output_hidden_states"])
+
+    def test_vlm_forward_allows_lightweight_intervention_outputs(self):
+        from src.model.model import VLMModel
+
+        class RecordingEncoder(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.weight = torch.nn.Parameter(torch.ones(()))
+                self.config = SimpleNamespace()
+                self.forward_kwargs = None
+
+            def forward(self, **kwargs):
+                self.forward_kwargs = kwargs
+                return kwargs
+
+        encoder = RecordingEncoder()
+        model = VLMModel(encoder, output_attentions=True)
+        model(
+            input_ids=torch.ones(1, 2, dtype=torch.long),
+            _vlm_output_attentions=False,
+            _vlm_output_hidden_states=False,
+            _vlm_disable_scva_capture=True,
+        )
+
+        self.assertFalse(encoder.forward_kwargs["output_attentions"])
+        self.assertFalse(encoder.forward_kwargs["output_hidden_states"])
+        self.assertNotIn("_vlm_disable_scva_capture", encoder.forward_kwargs)
+
+    def test_vlm_forward_temporarily_uses_sdpa_for_intervention(self):
+        from src.model.model import VLMModel
+
+        class LanguageModel(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.config = SimpleNamespace(
+                    _attn_implementation="eager",
+                    attn_implementation="eager",
+                )
+
+        class RecordingEncoder(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.weight = torch.nn.Parameter(torch.ones(()))
+                self.config = SimpleNamespace()
+                self.model = torch.nn.Module()
+                self.model.language_model = LanguageModel()
+                self.backend_during_forward = None
+
+            def forward(self, **kwargs):
+                self.backend_during_forward = self.model.language_model.config._attn_implementation
+                return kwargs
+
+        encoder = RecordingEncoder()
+        model = VLMModel(encoder, output_attentions=True)
+        model(
+            input_ids=torch.ones(1, 2, dtype=torch.long),
+            _vlm_output_attentions=False,
+            _vlm_disable_scva_capture=True,
+            _vlm_attention_backend="sdpa",
+        )
+
+        self.assertEqual(encoder.backend_during_forward, "sdpa")
+        self.assertEqual(encoder.model.language_model.config._attn_implementation, "eager")
+
+    def test_attention_backend_defaults_to_sdpa_except_fastvlm(self):
+        from src.model.model import VLMModel
+
+        def make_config():
+            return SimpleNamespace(
+                use_cache=True,
+                output_attentions=True,
+                output_hidden_states=False,
+                text_config=SimpleNamespace(
+                    model_type="text",
+                    use_cache=True,
+                    output_attentions=True,
+                    output_hidden_states=False,
+                ),
+                vision_config=SimpleNamespace(
+                    model_type="vision",
+                    use_cache=True,
+                    output_attentions=True,
+                    output_hidden_states=False,
+                ),
+            )
+
+        regular_config = VLMModel._configure_attention_backend(
+            make_config(),
+            output_attentions=False,
+            vision_output_attentions=False,
+        )
+        self.assertEqual(regular_config._attn_implementation, "sdpa")
+        self.assertEqual(regular_config.text_config._attn_implementation, "sdpa")
+        self.assertEqual(regular_config.vision_config._attn_implementation, "sdpa")
+        self.assertFalse(regular_config.output_attentions)
+
+        fastvlm_config = VLMModel._configure_attention_backend(
+            make_config(),
+            output_attentions=False,
+            vision_output_attentions=False,
+            force_eager=True,
+        )
+        self.assertEqual(fastvlm_config._attn_implementation, "eager")
+        self.assertEqual(fastvlm_config.text_config._attn_implementation, "eager")
+        self.assertEqual(fastvlm_config.vision_config._attn_implementation, "eager")
+        self.assertFalse(fastvlm_config.output_attentions)
+
+    def test_attention_output_requirement_overrides_sdpa_default(self):
+        from src.model.model import VLMModel
+
+        config = SimpleNamespace(
+            use_cache=True,
+            output_attentions=False,
+            output_hidden_states=False,
+            text_config=SimpleNamespace(
+                model_type="text",
+                use_cache=True,
+                output_attentions=False,
+                output_hidden_states=False,
+            ),
+            vision_config=SimpleNamespace(
+                model_type="vision",
+                use_cache=True,
+                output_attentions=False,
+                output_hidden_states=False,
+            ),
+        )
+        config = VLMModel._configure_attention_backend(
+            config,
+            output_attentions=True,
+            vision_output_attentions=False,
+        )
+
+        self.assertEqual(config._attn_implementation, "eager")
+        self.assertEqual(config.text_config._attn_implementation, "eager")
+        self.assertEqual(config.vision_config._attn_implementation, "sdpa")
+        self.assertTrue(config.output_attentions)
+
+    def test_attention_backend_runtime_verification_rejects_loader_override(self):
+        from src.model.model import VLMModel
+
+        valid_model = SimpleNamespace(
+            config=SimpleNamespace(
+                _attn_implementation="sdpa",
+                text_config=SimpleNamespace(_attn_implementation="sdpa"),
+                vision_config=SimpleNamespace(_attn_implementation="sdpa"),
+            )
+        )
+        VLMModel._verify_attention_backend(valid_model, "sdpa", "qwen3_vl")
+
+        overridden_model = SimpleNamespace(
+            config=SimpleNamespace(
+                _attn_implementation="sdpa",
+                text_config=SimpleNamespace(_attn_implementation="eager"),
+            )
+        )
+        with self.assertRaisesRegex(RuntimeError, "expected sdpa"):
+            VLMModel._verify_attention_backend(overridden_model, "sdpa", "qwen3_vl")
 
     def test_dskd_forward_backpropagates_through_student_and_both_projectors(self):
         from src.criterions.dskd_v2 import DSKDv2Criterion
@@ -533,7 +701,7 @@ class KDPlumbingTests(unittest.TestCase):
 
         distiller.init_dskd_projectors_if_needed()
 
-        self.assertEqual(tuple(distiller.part_teacher_head_pinv.shape), (3, 6))
+        self.assertEqual(tuple(distiller.cached_s2t_projection.shape), (4, 6))
         self.assertFalse(any(parameter.requires_grad for parameter in distiller.projectors["s2t"].parameters()))
 
     def test_dskd_auto_creates_projectors_without_json(self):
@@ -617,6 +785,105 @@ class KDPlumbingTests(unittest.TestCase):
         self.assertEqual(criterion.kmeans_iters, 15)
         self.assertEqual(criterion.attention_layer, -2)
         self.assertEqual(criterion.min_vision_tokens, 8)
+
+    def test_scva_sic_joint_builds_and_reads_arguments(self):
+        from src.criterions import SCVASICCriterion, build_criterion
+
+        args = SimpleNamespace(
+            kd_loss_type="scva_sic",
+            scva_sic_ce_weight=0.7,
+            scva_sic_lambda_v=0.2,
+            scva_sic_lambda_sic=0.4,
+            sic_num_regions=12,
+            sic_max_clusters=8,
+            sic_use_projector=True,
+        )
+        criterion = build_criterion(args)
+
+        self.assertIsInstance(criterion, SCVASICCriterion)
+        self.assertEqual(criterion.ce_weight, 0.7)
+        self.assertEqual(criterion.lambda_v, 0.2)
+        self.assertEqual(criterion.lambda_sic, 0.4)
+        self.assertEqual(criterion.num_regions, 8)
+        self.assertTrue(criterion.use_projector)
+
+    def test_scva_sic_masked_inputs_replace_ids_and_visual_tensors(self):
+        from src.criterions.scva_sic import _with_masked_cluster_embeds
+
+        inputs = {
+            "input_ids": torch.tensor([[1, 2, 3, 4]]),
+            "pixel_values": torch.randn(1, 3, 2, 2),
+            "attention_mask": torch.ones(1, 4, dtype=torch.long),
+        }
+        hidden = torch.ones(1, 4, 3)
+        masked = _with_masked_cluster_embeds(
+            inputs,
+            hidden,
+            vision_indices=torch.tensor([1, 2]),
+            cluster_onehot=torch.tensor([[1.0, 0.0], [0.0, 1.0]]),
+            cluster_idx=0,
+        )
+
+        torch.testing.assert_close(masked["input_ids"], inputs["input_ids"])
+        self.assertNotIn("pixel_values", masked)
+        self.assertFalse(masked["_vlm_output_attentions"])
+        self.assertFalse(masked["_vlm_output_hidden_states"])
+        self.assertTrue(masked["_vlm_disable_scva_capture"])
+        self.assertEqual(masked["_vlm_attention_backend"], "sdpa")
+        torch.testing.assert_close(masked["inputs_embeds"][:, 1], torch.zeros(1, 3))
+        torch.testing.assert_close(masked["inputs_embeds"][:, 2], torch.ones(1, 3))
+
+    def test_scva_sic_auto_creates_named_projector(self):
+        from src.distiller import Distiller
+
+        distiller = Distiller.__new__(Distiller)
+        torch.nn.Module.__init__(distiller)
+        distiller.student_hidden_dim = 4
+        distiller.teacher_hidden_dim = 6
+        distiller.training_args = SimpleNamespace(
+            kd_loss_type="scva_sic",
+            sic_use_projector=True,
+            teacher_layer_mapping=[],
+        )
+        distiller.model_args = SimpleNamespace(projector_config_path=None, proj_dim=3)
+
+        distiller.set_projector()
+
+        self.assertEqual(set(distiller.projectors), {"sic"})
+        self.assertEqual(tuple(distiller.projectors["sic"].weight.shape), (6, 4))
+
+    def test_scva_resolves_layer_pairs_once(self):
+        from src.model.scva_attention import resolve_layer_pairs
+
+        self.assertEqual(
+            resolve_layer_pairs(36, 36, n_pairs=4, low_pct=0.4, high_pct=0.7),
+            [(14, 14), (18, 18), (21, 21), (25, 25)],
+        )
+        self.assertEqual(
+            resolve_layer_pairs(36, 40, n_pairs=4, low_pct=0.4, high_pct=0.7),
+            [(14, 16), (18, 20), (21, 23), (25, 28)],
+        )
+
+    def test_scva_sparse_capture_returns_only_response_to_vision(self):
+        from src.model.scva_attention import capture_response_to_vision_attention
+
+        module = SimpleNamespace(
+            _scva_capture_enabled=True,
+            _scva_response_mask=torch.tensor([[False, False, False, True, True]]),
+            _scva_vision_mask=torch.tensor([[False, True, True, False, False]]),
+            num_key_value_groups=2,
+        )
+        query = torch.randn(1, 4, 5, 3)
+        key = torch.randn(1, 2, 5, 3)
+        causal_mask = torch.triu(torch.full((1, 1, 5, 5), float("-inf")), diagonal=1)
+
+        captured = capture_response_to_vision_attention(
+            module, query, key, causal_mask, scaling=3 ** -0.5
+        )
+
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(tuple(captured[0].shape), (2, 2))
+        torch.testing.assert_close(captured[0].sum(dim=-1), torch.ones(2))
 
     def test_cgkd_reads_arguments(self):
         from src.criterions.cgkd import CGKDCriterion

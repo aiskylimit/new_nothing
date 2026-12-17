@@ -104,7 +104,7 @@ TRAIN_SCRIPT="train_ddp.py"
 
 torchrun --standalone \
     --nproc_per_node=$NUM_GPUS_PER_NODE $TRAIN_SCRIPT \
-    --model_name models/llava-onevision-qwen2-0.5b-ov-hf \
+    --model_name llava-hf/llava-onevision-qwen2-0.5b-ov-hf \
     --teacher_model_name "raghavlite/B3_Qwen2_2B" \
     --lora True \
     --teacher_lora True \
@@ -115,7 +115,7 @@ torchrun --standalone \
     --teacher_backbone "qwen2_vl" \
     --model_backbone "llava_onevision" \
     --pooling "eos" \
-    --dataset_name "vlm2vec_train/MMEB-train" \
+    --dataset_name "TIGER-Lab/MMEB-train" \
     --subset_name "ImageNet_1K" "N24News" "HatefulMemes" "VOC2007" "SUN397" \
     --dataset_split "original" \
     --image_dir "vlm2vec_train/MMEB-train" \
@@ -182,14 +182,14 @@ SUBSETS=(
     "HatefulMemes"
     "VOC2007"
     "SUN397"
-    "Place365"
-    "ImageNet-A"
-    "ImageNet-R"
-    "ObjectNet"
-    "Country211"
+    # "Place365"
+    # "ImageNet-A"
+    # "ImageNet-R"
+    # "ObjectNet"
+    # "Country211"
 )
 
-EVAL_OUTPUT="./MMEB-eval_outputs_v5/llava_ov-0.5B_cls_${EXP_NAME}/"
+EVAL_OUTPUT="./MMEB-eval_outputs/llava_ov-0.5B_cls_${EXP_NAME}/"
 
 python eval_mmeb.py \
     --model_name "$MODEL" \
@@ -201,33 +201,14 @@ python eval_mmeb.py \
     --model_backbone llava_onevision \
     --normalize True \
     --bf16 \
-    --dataset_name vlm2vec_eval/MMEB-eval \
+    --dataset_name TIGER-Lab/MMEB-eval \
     --subset_name "${SUBSETS[@]}" \
     --dataset_split test \
-    --per_device_eval_batch_size 8 \
+    --per_device_eval_batch_size 2 \
     --image_dir eval_images/ \
     --image_resolution "low" \
     --tgt_prefix_mod \
     --load_pretrained_lora True \
     --report_to none
 
-echo ""
-echo "============================================================"
-echo "DONE"
-echo "Experiment:"
-echo "  $EXP_NAME"
-echo ""
-echo "Train:"
-echo "  $OUTPUT_DIR"
-echo ""
-echo "Eval:"
-echo "  $EVAL_OUTPUT"
-echo "============================================================"
 
-
-# ============================================================
-# 4. Collect result
-# ============================================================
-
-JSON_FILTER_DESTINATION="${JSON_FILTER_DESTINATION:-./MMEB-evaloutputs-json-v5}"
-python json_filter.py ./MMEB-eval_outputs_v5 "${JSON_FILTER_DESTINATION}" --overwrite

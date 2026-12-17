@@ -1,0 +1,8 @@
+#d
+#models
+--hf Qwen/Qwen2.5-Coder-7B-Instruct /mnt/local/@PROJECT@/os_vdkl_qwen_coder/models/Qwen2.5-Coder-7B-Instruct
+--hf Qwen/Qwen2.5-Coder-1.5B-Instruct /mnt/local/@PROJECT@/os_vdkl_qwen_coder/models/Qwen2.5-Coder-1.5B-Instruct
+#datasets
+--hf-dataset nickrosh/Evol-Instruct-Code-80k-v1 /mnt/local/@PROJECT@/os_vdkl_qwen_coder/data/wizardcoder
+--hf-dataset openai/openai_humaneval /mnt/local/@PROJECT@/os_vdkl_qwen_coder/data/humaneval
+--hf-dataset google-research-datasets/mbpp /mnt/local/@PROJECT@/os_vdkl_qwen_coder/data/mbpp

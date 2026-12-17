@@ -1,14 +1,21 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/talas_vlm_embed/MMEB-evaloutputs-json-v5/ +a
-#multi-mode-distill
-#v2
+#d
+#datasets
+--hf-dataset datht/unified-ie /mnt/local/@PROJECT@/unified-ie
+#models
+--hf Qwen/Qwen3-0.6B /mnt/local/@PROJECT@/unified-ie/models/Qwen3-0.6B
+--hf Qwen/Qwen3-4B-Instruct-2507 /mnt/local/@PROJECT@/unified-ie/models/Qwen3-4B-Instruct-2507
 
-#2 -f-/mnt/local/aiskylimit_new_nothing/talas_vlm_embed/MMEB-evaloutputs-json-v5/ +a
-#2 -f-/mnt/local/aiskylimit_new_nothing/_run_log_/_run-2026-09-03_17-01-16-VLM-Distillation.log
-#2 -f-/mnt/local/aiskylimit_new_nothing/VLM_Distillation-main/outputs/eval/ +a
+#log
+#v1
 
-# nvidia-smi
-# kill -9 $(nvidia-smi -i 0,1,2,3,4,5,6,7 --query-compute-apps=pid --format=csv,noheader)
-# sleep 3
+
+
+#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/log2/ +a
+#2 -f-/mnt/local/aiskylimit_new_nothing/adfp/experiments/final/ +a
+#2 -f-/mnt/local/aiskylimit_new_nothing/adfp/trace_collect_parts/trace_collect.7z.000 +a
+
+# sleep 20
+# kill -9 $(nvidia-smi -i 0,1,2,3 --query-compute-apps=pid --format=csv,noheader)
 nvidia-smi
 
 
@@ -19,20 +26,38 @@ export TRANSFORMERS_OFFLINE=1
 export HF_DATASETS_OFFLINE=1
 export NCCL_DEBUG=WARN
 
-# CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 python ./talas_vlm_embed/multi_gpu_v2.py
 
+# CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 python ./cred/multi_gpu_v2.py
+
+
+# cd ./cred
+# bash ./project_commands.sh
+
+# cd ./multi-mode-distill
+# bash ./eval_rivad.sh
+# bash ./project_commands.sh
+
+# cd ./VLM_Embed_Gvendi
+# bash ./project_commands.sh
+
+# cd ./unified-ie
+# bash ./project_commands.sh
+# GPU=0 bash dump_teachers.sh
+
+# cd ./adfp
+# python collect_eval_results.py
+# python collect_traces.py
+# bash ./project_commands.sh
+
+# cd ./OS_VDKL
+# bash ./project_commands.sh
+# bash ./project_commands_qwen_coder.sh
+
+# cd ./MRL-text
+# bash ./project_commands.sh
 
 # cd ./talas_vlm_embed
 # bash ./project_commands.sh
-# CUDA_VISIBLE_DEVICES=0,1,2,3 python3 multi_gpu.py &
 
-cd ./multi-mode-distill
-# bash ./project_commands_opsd_ablation.sh
-# bash ./project_commands_ablation.sh
-bash ./project_commands.sh
-
-# cd ./cypher-extract
-# bash ./project_command.sh
-
-# cd ./reasoning_velocity_distill
-# bash ./project_commands.sh
+# cd ./OpenED
+# bash ./project_commands_26.sh

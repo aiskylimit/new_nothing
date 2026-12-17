@@ -1,0 +1,4 @@
+# manager: uv
+# python: 3.13
+# fresh: true
+py7zr

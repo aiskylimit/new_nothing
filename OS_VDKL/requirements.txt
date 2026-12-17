@@ -1,0 +1,25 @@
+# Verified for NVIDIA Blackwell (B200 sm_100, CUDA 12.8) with Python 3.11.
+# Kept in sync with ../os_vdkl.txt (provisioned via `#i os_vdkl.txt`).
+torch==2.9.1
+transformers==4.57.6
+tokenizers==0.22.2
+safetensors==0.7.0
+huggingface-hub==0.36.0
+accelerate==1.10.1
+datasets==4.1.1
+pyarrow==21.0.0
+peft==0.17.1
+deepspeed==0.18.9
+numpy==1.26.4
+pandas==2.3.3
+sentencepiece==0.2.1
+protobuf==6.33.6
+nltk==3.9.4
+rouge_score==0.1.2
+numerize==0.12
+torchtyping==0.1.5
+Fraction==2.2.0
+jsonlines==4.0.0
+rich==14.3.3
+tqdm==4.67.3
+regex==2026.3.32

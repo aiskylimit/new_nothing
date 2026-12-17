@@ -1,4 +1,5 @@
 import os
+from contextlib import contextmanager
 
 import torch
 from peft import LoraConfig, PeftModel, get_peft_model
@@ -45,6 +46,8 @@ class VLMModel(nn.Module):
         self.encoder = encoder
         self.config = encoder.config
         self.output_attentions = output_attentions
+        self._scva_module_cache = None
+        self._scva_capture_active = False
 
     @staticmethod
     def _distributed_context():
@@ -66,24 +69,28 @@ class VLMModel(nn.Module):
             setattr(config, name, value)
 
     @classmethod
-    def _force_eager_attention(cls, config, vision_output_attentions=True, output_attentions=True):
+    def _configure_attention_backend(
+        cls,
+        config,
+        vision_output_attentions=True,
+        output_attentions=True,
+        force_eager=False,
+    ):
         sub_configs = {
             name: getattr(config, name, None)
             for name in ("text_config", "vision_config", "vision_config_2", "audio_config")
         }
-        original_backends = {
-            name: getattr(sub_config, "_attn_implementation", None)
-            for name, sub_config in sub_configs.items()
-            if sub_config is not None
-        }
         config.use_cache = False
-        if output_attentions:
+        if force_eager or output_attentions:
             # Transformers generally needs eager attention when callers request
-            # the full attention matrices.  Keep that behaviour for criteria
-            # such as SCVA/SRE, but leave the configured efficient backend alone
-            # when a criterion (for example DWA-KD) does not consume attentions.
+            # the full attention matrices. FastVLM also stays on eager because
+            # its current implementation does not support the SDPA backend.
             config._attn_implementation = "eager"
             config.attn_implementation = "eager"
+        else:
+            # Attention-free criteria use SDPA for every non-FastVLM backbone.
+            config._attn_implementation = "sdpa"
+            config.attn_implementation = "sdpa"
         config.output_attentions = output_attentions
         config.output_hidden_states = True
 
@@ -93,23 +100,12 @@ class VLMModel(nn.Module):
             sub_output_attentions = (
                 vision_output_attentions if sub_config_name.startswith("vision_config") else output_attentions
             )
-            if sub_output_attentions:
+            if force_eager or sub_output_attentions:
                 sub_config._attn_implementation = "eager"
                 sub_config.attn_implementation = "eager"
-            elif sub_config_name.startswith("vision_config"):
-                # Setting the composite config to eager recursively mutates all
-                # sub-configs in Transformers.  Restore a fast backend for the
-                # vision tower when the criterion only consumes text attention.
-                backend = original_backends.get(sub_config_name)
-                # FastVLM's vision_config is a TimmWrapperConfig.  Transformers
-                # treats its attention backend as eager-only even though timm
-                # internally owns the actual optimized vision implementation.
-                if getattr(sub_config, "model_type", None) == "timm_wrapper":
-                    backend = "eager"
-                elif backend in (None, "eager"):
-                    backend = "sdpa"
-                sub_config._attn_implementation = backend
-                sub_config.attn_implementation = backend
+            else:
+                sub_config._attn_implementation = "sdpa"
+                sub_config.attn_implementation = "sdpa"
             cls._set_config_attr_if_present(
                 sub_config,
                 "output_attentions",
@@ -126,6 +122,49 @@ class VLMModel(nn.Module):
     @staticmethod
     def _model_path(model_args: ModelArguments):
         return model_args.checkpoint_path if model_args.checkpoint_path else model_args.model_name
+
+    @staticmethod
+    def _verify_attention_backend(model, expected_backend: str, model_backbone: str, vision_output_attentions: bool | None = None):
+        config = model.config
+        configs = {"config": config}
+        configs.update(
+            {
+                name: sub_config
+                for name in ("text_config", "vision_config", "vision_config_2", "audio_config")
+                if (sub_config := getattr(config, name, None)) is not None
+            }
+        )
+        mismatches = {}
+
+        for name, candidate in configs.items():
+            expected = expected_backend
+
+            # Vision attention can independently use SDPA.
+            if (
+                name.startswith("vision_config")
+                and vision_output_attentions is False
+                and model_backbone != FAST_VLM
+            ):
+                expected = "sdpa"
+
+            actual = getattr(candidate, "_attn_implementation", None)
+
+            if actual != expected:
+                mismatches[name] = {
+                    "expected": expected,
+                    "actual": actual,
+                }
+
+        if mismatches:
+            raise RuntimeError(
+                f"Attention backend verification failed for {model_backbone}: "
+                f"{mismatches}."
+            )
+
+        print_master(
+            f"Verified attention backend for [{model_backbone}]: "
+            f"{', '.join(configs)}."
+        )
 
     @staticmethod
     def _clean_model_inputs(model_inputs):
@@ -192,7 +231,93 @@ class VLMModel(nn.Module):
             "use_cache": False,
         }
 
+    def _language_model(self):
+        """Resolve the text decoder through PEFT and VLM wrapper layers."""
+        queue = [self.encoder]
+        visited = set()
+        while queue:
+            module = queue.pop(0)
+            if module is None or id(module) in visited:
+                continue
+            visited.add(id(module))
+            language_model = getattr(module, "language_model", None)
+            if isinstance(language_model, nn.Module):
+                return language_model
+            for attr in ("base_model", "model"):
+                child = getattr(module, attr, None)
+                if isinstance(child, nn.Module) and id(child) not in visited:
+                    queue.append(child)
+        return None
+
+    @contextmanager
+    def _temporary_text_attention_backend(self, backend):
+        """Use a faster decoder backend for one forward, then restore it.
+
+        SIC intervention forwards only consume logits, so they can use SDPA
+        even though the main SCVA forward needs eager attention matrices.  A
+        checkpointed decoder would be recomputed after this context has been
+        restored; keep eager in that uncommon case so forward/backward agree.
+        """
+        if backend is None:
+            yield
+            return
+        if backend not in {"eager", "sdpa"}:
+            raise ValueError(f"Unsupported temporary attention backend: {backend!r}")
+
+        language_model = self._language_model()
+        if language_model is None:
+            raise RuntimeError("Could not resolve the language model for an attention-backend override.")
+        checkpointing_active = any(
+            bool(getattr(module, "gradient_checkpointing", False)) and module.training
+            for module in language_model.modules()
+        )
+        if checkpointing_active:
+            if not getattr(self, "_warned_sic_sdpa_checkpointing", False):
+                print_master(
+                    "SIC SDPA override skipped because decoder gradient checkpointing is active."
+                )
+                self._warned_sic_sdpa_checkpointing = True
+            yield
+            return
+
+        configs = []
+        seen = set()
+        for module in language_model.modules():
+            config = getattr(module, "config", None)
+            if config is None or id(config) in seen:
+                continue
+            if not (hasattr(config, "_attn_implementation") or hasattr(config, "attn_implementation")):
+                continue
+            seen.add(id(config))
+            configs.append(config)
+
+        if not configs:
+            raise RuntimeError("The language model exposes no configurable attention backend.")
+
+        missing = object()
+        previous = []
+        for config in configs:
+            values = []
+            for name in ("_attn_implementation", "attn_implementation"):
+                values.append((name, getattr(config, name, missing)))
+                setattr(config, name, backend)
+            previous.append((config, values))
+        try:
+            yield
+        finally:
+            for config, values in previous:
+                for name, value in values:
+                    if value is missing:
+                        delattr(config, name)
+                    else:
+                        setattr(config, name, value)
+
     def forward(self, **model_inputs):
+        output_attentions_override = model_inputs.pop("_vlm_output_attentions", None)
+        output_hidden_states_override = model_inputs.pop("_vlm_output_hidden_states", None)
+        disable_scva_capture = bool(model_inputs.pop("_vlm_disable_scva_capture", False))
+        attention_backend_override = model_inputs.pop("_vlm_attention_backend", None)
+        skip_loss = bool(model_inputs.pop("_vlm_skip_loss", False))
         model_inputs = self._clean_model_inputs(model_inputs)
         if "input_ids" in model_inputs and torch.is_tensor(model_inputs["input_ids"]):
             model_inputs = self._move_tensor_lists_to_device(model_inputs, model_inputs["input_ids"].device)
@@ -201,11 +326,102 @@ class VLMModel(nn.Module):
         forward_kwargs = self._forward_defaults()
         forward_kwargs.update(model_inputs)
         forward_kwargs["return_dict"] = True
-        forward_kwargs["output_hidden_states"] = True
-        forward_kwargs["output_attentions"] = self.output_attentions
+        forward_kwargs["output_hidden_states"] = (
+            True if output_hidden_states_override is None else bool(output_hidden_states_override)
+        )
+        forward_kwargs["output_attentions"] = (
+            self.output_attentions if output_attentions_override is None else bool(output_attentions_override)
+        )
         forward_kwargs["use_cache"] = False
 
-        return self.encoder(**forward_kwargs)
+        with self._temporary_text_attention_backend(attention_backend_override):
+            # Baseline criteria do not use SCVA. Skip all capture bookkeeping and
+            # module-tree walks on their hot forward path.
+            if not self._scva_capture_active or disable_scva_capture:
+                if skip_loss:
+                    forward_kwargs.pop("labels", None)
+                return self.encoder(**forward_kwargs)
+
+            self._prepare_scva_capture(model_inputs)
+            try:
+                if skip_loss:
+                    forward_kwargs.pop("labels", None)
+                outputs = self.encoder(**forward_kwargs)
+                scva_attentions = self._collect_scva_captures()
+            finally:
+                self._clear_scva_capture_context()
+
+        if scva_attentions:
+            setattr(outputs, "scva_attentions", scva_attentions)
+        return outputs
+
+    def _scva_attention_modules(self):
+        if self._scva_module_cache is None:
+            self._scva_module_cache = tuple(
+                module for module in self.encoder.modules()
+                if getattr(module, "supports_scva_sparse_capture", False)
+                and getattr(module, "layer_idx", None) is not None
+            )
+        return self._scva_module_cache
+
+    def attention_layer_indices(self) -> list[int]:
+        return sorted({int(module.layer_idx) for module in self._scva_attention_modules()})
+
+    def configure_scva_attention(self, layer_indices) -> None:
+        selected = {int(index) for index in layer_indices}
+        available = set(self.attention_layer_indices())
+        missing = selected - available
+        if missing:
+            raise ValueError(f"SCVA requested unavailable decoder layers: {sorted(missing)}")
+        for module in self._scva_attention_modules():
+            module._scva_capture_enabled = int(module.layer_idx) in selected
+        self._scva_capture_active = bool(selected)
+
+    def _prepare_scva_capture(self, model_inputs) -> None:
+        selected = [
+            module for module in self._scva_attention_modules()
+            if getattr(module, "_scva_capture_enabled", False)
+        ]
+        if not selected:
+            return
+
+        input_ids = model_inputs.get("input_ids")
+        labels = model_inputs.get("labels")
+        if not torch.is_tensor(input_ids) or not torch.is_tensor(labels):
+            return
+
+        vision_mask = torch.zeros_like(input_ids, dtype=torch.bool)
+        for token_attr in ("image_token_id", "video_token_id"):
+            token_id = getattr(self.config, token_attr, None)
+            if token_id is not None:
+                vision_mask |= input_ids.eq(int(token_id))
+        response_mask = labels.ne(-100)
+        attention_mask = model_inputs.get("attention_mask")
+        if torch.is_tensor(attention_mask) and attention_mask.ndim == 2:
+            valid = attention_mask.to(dtype=torch.bool, device=response_mask.device)
+            response_mask &= valid
+            vision_mask &= valid.to(vision_mask.device)
+
+        for module in selected:
+            module._scva_response_mask = response_mask
+            module._scva_vision_mask = vision_mask
+            module._scva_attention = None
+
+    def _collect_scva_captures(self):
+        captures = {}
+        for module in self._scva_attention_modules():
+            if not getattr(module, "_scva_capture_enabled", False):
+                continue
+            attention = getattr(module, "_scva_attention", None)
+            if attention is not None:
+                captures[int(module.layer_idx)] = attention
+        return captures
+
+    def _clear_scva_capture_context(self) -> None:
+        for module in self._scva_attention_modules():
+            module._scva_response_mask = None
+            module._scva_vision_mask = None
+            module._scva_attention = None
 
     def generate(self, **model_inputs):
         generation_kwargs = self._clean_model_inputs(model_inputs)
@@ -262,6 +478,7 @@ class VLMModel(nn.Module):
         model_name_or_path: str,
         output_attentions: bool = True,
         vision_output_attentions: bool | None = None,
+        force_sdpa: bool = False,
         **kwargs,
     ):
         config = AutoConfig.from_pretrained(model_name_or_path, trust_remote_code=True)
@@ -286,10 +503,11 @@ class VLMModel(nn.Module):
 
         if vision_output_attentions is None:
             vision_output_attentions = output_attentions and model_backbone != FAST_VLM
-        config = cls._force_eager_attention(
+        config = cls._configure_attention_backend(
             config,
             vision_output_attentions=vision_output_attentions,
             output_attentions=output_attentions,
+            force_eager=model_backbone == FAST_VLM,
         )
         config.padding_side = "left"
 
@@ -303,25 +521,31 @@ class VLMModel(nn.Module):
             **kwargs,
         }
         
+        expected_attention_backend = "eager" if model_backbone == FAST_VLM or output_attentions else "sdpa"
         if model_backbone == LLAVA_NEXT:
-            return LlavaNextForConditionalGeneration.from_pretrained(model_name_or_path, **load_kwargs), model_backbone
-
-        if model_backbone == LLAVA_ONEVISION:
-            return LlavaOnevisionForConditionalGeneration.from_pretrained(model_name_or_path, **load_kwargs), model_backbone
-
-        if model_backbone in {FAST_VLM, QWEN2_VL, QWEN2_5_VL, QWEN3_VL}:
+            model = LlavaNextForConditionalGeneration.from_pretrained(model_name_or_path, **load_kwargs)
+        elif model_backbone == LLAVA_ONEVISION:
+            model = LlavaOnevisionForConditionalGeneration.from_pretrained(model_name_or_path, **load_kwargs)
+        elif model_backbone in {FAST_VLM, QWEN2_VL, QWEN2_5_VL, QWEN3_VL}:
             # print(f"Using custom loading for backbone {model_backbone} with config {config}")
             model = backbone2model[model_backbone].from_pretrained(model_name_or_path, **load_kwargs)
             if model_backbone == FAST_VLM:
                 normalize_fast_vlm_model(model, fast_vlm_tokenizer)
-            return model, model_backbone
+        else:
+            model = cls.TRANSFORMER_CLS.from_pretrained(
+                model_name_or_path,
+                attn_implementation=expected_attention_backend,
+                trust_remote_code=True,
+                **load_kwargs,
+            )
 
-        return cls.TRANSFORMER_CLS.from_pretrained(
-            model_name_or_path,
-            attn_implementation="eager",
-            trust_remote_code=True,
-            **load_kwargs,
-        ), model_backbone
+        cls._verify_attention_backend(
+            model,
+            expected_attention_backend,
+            model_backbone,
+            vision_output_attentions=vision_output_attentions,
+        )
+        return model, model_backbone
 
     @staticmethod
     def _find_lora_targets(base_model, model_args):
@@ -370,6 +594,7 @@ class VLMModel(nn.Module):
         model_args: ModelArguments,
         output_attentions: bool = True,
         vision_output_attentions: bool | None = None,
+        force_sdpa: bool = False,
         **kwargs,
     ):
         base_model, model_backbone = cls._load_base_model(
@@ -377,6 +602,7 @@ class VLMModel(nn.Module):
             model_args.model_name,
             output_attentions=output_attentions,
             vision_output_attentions=vision_output_attentions,
+            force_sdpa=force_sdpa,
             **kwargs,
         )
         encoder = cls._wrap_lora_if_needed(base_model, model_args, cls._model_path(model_args), is_trainable=True)
@@ -391,6 +617,7 @@ class VLMModel(nn.Module):
         is_trainable=True,
         output_attentions: bool = True,
         vision_output_attentions: bool | None = None,
+        force_sdpa: bool = False,
         **kwargs,
     ):
         model_name_or_path = cls._model_path(model_args)
@@ -402,6 +629,7 @@ class VLMModel(nn.Module):
             base_load_path,
             output_attentions=output_attentions,
             vision_output_attentions=vision_output_attentions,
+            force_sdpa=force_sdpa,
             **kwargs,
         )
         encoder = cls._wrap_lora_if_needed(base_model, model_args, model_name_or_path, is_trainable=is_trainable)
