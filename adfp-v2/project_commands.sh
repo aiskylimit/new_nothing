@@ -9,10 +9,10 @@ python step4_train_keo.py \
   --val_cache cache/Distill-Qwen-7B/fd_cache_val.pt \
   --extract_cache cache/Distill-Qwen-7B/teacher_extract_train.pt \
   --out_dir checkpoints/keo_k64_tau0.10 \
-  --d_model 128 --use_ffn \
-  --k_train 128 --tau 0.2 --delta_reg 1e-3 \
+  --d_model 96 --use_ffn \
+  --k_train 64 --tau 0.2 --delta_reg 1e-3 \
   --epochs 10 \
-  --batch_size 256 \
+  --batch_size 128 \
   --log_steps 50 \
   --attn_impl sdpa \
   --teacher_model models/DeepSeek-R1-Distill-Qwen-7B \
