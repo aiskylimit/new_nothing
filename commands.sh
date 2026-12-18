@@ -1,10 +1,5 @@
-#d
-#models
---hf VoCuc/adfp-v2 /mnt/local/@PROJECT@/adfp-v2
---hf meta-llama/Llama-3.2-3B /mnt/local/@PROJECT@/adfp-v2/models/Llama-3.2-3B
---hf Qwen/Qwen2.5-3B /mnt/local/@PROJECT@/adfp-v2/models/Qwen2.5-3B
-
-#multi
+#1 +120
+#adfp
 #v1
 
 
@@ -32,8 +27,11 @@ export NCCL_DEBUG=WARN
 # cd ./cred
 # bash ./project_commands.sh
 
-cd ./multi-mode-distill
-bash ./project_command.sh
+# cd ./multi-mode-distill
+# bash ./project_command.sh
+
+cd ./adfp-v2
+bash ./project_commands.sh
 
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
