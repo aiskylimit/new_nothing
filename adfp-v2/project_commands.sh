@@ -4,14 +4,14 @@ export VLLM_WORKER_MULTIPROC_METHOD=spawn
 
 # python test.py
 
-python step4_train_keo.py \
+CUDA_VISIBLE_DEVICES=6,7 python step4_train_keo.py \
   --train_cache cache/Distill-Qwen-7B/fd_cache_train.pt \
   --val_cache cache/Distill-Qwen-7B/fd_cache_val.pt \
   --extract_cache cache/Distill-Qwen-7B/teacher_extract_train.pt \
   --out_dir checkpoints/keo_k64_tau0.10 \
   --d_model 96 --use_ffn \
   --k_train 64 --tau 0.2 --delta_reg 1e-3 \
-  --epochs 10 \
+  --epochs 10 --lr 2e-4\
   --batch_size 128 \
   --log_steps 50 \
   --attn_impl sdpa \

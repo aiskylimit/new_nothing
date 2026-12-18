@@ -774,11 +774,15 @@ def main():
         f"delta_reg={args.delta_reg:.1e} | cfg={operator.config}"
     )
 
+    N_tr = train_data["topk_logits"].shape[0]
+    steps_per_epoch = max(1, (N_tr + args.batch_size - 1) // args.batch_size)
+    total_steps = max(1, args.epochs * steps_per_epoch)
+
     optimizer = torch.optim.AdamW(
         operator.parameters(), lr=args.lr, weight_decay=args.weight_decay
     )
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-        optimizer, T_max=args.epochs, eta_min=args.min_lr
+        optimizer, T_max=total_steps, eta_min=args.min_lr
     )
 
     # Kiểm tra Zero-Init Identity ở epoch 0
@@ -789,7 +793,6 @@ def main():
     )
 
     # 6. Vòng lặp huấn luyện Primal-Dual trên Reverse KL
-    N_tr = train_data["topk_logits"].shape[0]
     beta = float(args.beta_init)
     kl_ema: Optional[float] = None
     kl_tol = max(0.005, args.tau * args.kl_tol_rel)
@@ -860,6 +863,7 @@ def main():
                     ).item()
                 )
                 optimizer.step()
+                scheduler.step()
                 global_step += 1
 
                 kl_val = float(l_kl.detach().item())
@@ -917,7 +921,6 @@ def main():
                     win_loss = win_gain = win_kl = win_gnorm = win_drms = 0.0
                     win_n = 0
 
-            scheduler.step()
             val_m = evaluate_split(operator, geometry, val_data, args.batch_size, args.tau, device)
             tr_gain = tr_gain_sum / tr_count
             tr_kl = tr_kl_sum / tr_count
