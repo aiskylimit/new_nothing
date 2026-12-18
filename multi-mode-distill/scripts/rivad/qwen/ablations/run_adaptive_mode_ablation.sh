@@ -21,7 +21,7 @@ RESOLVED_DATA_DIR="$(PYTHONPATH="$BASE_PATH${PYTHONPATH:+:$PYTHONPATH}" python3 
 export DATA_DIR="${DATA_DIR:-$RESOLVED_DATA_DIR}"
 
 export RHO_SELF_INIT=0.10 RHO_ON_INIT=0.05 RHO_SELF_MAX=0.25 RHO_ON_MAX=0.25
-export RHO_SELF_INCREMENT=0.025 RHO_ON_INCREMENT=0.025
+export RHO_SELF_INCREMENT=0.05 RHO_ON_INCREMENT=0.025
 
 MODE_CHECKPOINT_FILE="$(mktemp)"
 trap 'rm -f -- "$MODE_CHECKPOINT_FILE"' EXIT
@@ -32,9 +32,9 @@ for ADAPTIVE_MODE_SET in "${ADAPTIVE_ABLATIONS[@]}"; do
     printf '\n[%s 1/2] Train adaptive RIVAD (Qwen) with modes: %s\n' "$ADAPTIVE_MODE_SET" "$ADAPTIVE_MODE_SET"
     : > "$MODE_CHECKPOINT_FILE"
     CUDA_DEVICES="${CUDA_DEVICES:-0,1,2,3}" DATA_DIR="$DATA_DIR" ADAPTIVE_MODE_SET="$ADAPTIVE_MODE_SET" \
-        GEOMETRY=0 CKA=0 SAVE_PATH="$RESULTS_ROOT/$ADAPTIVE_MODE_SET" \
+        SAVE_PATH="$RESULTS_ROOT/$ADAPTIVE_MODE_SET" \
         FINAL_CHECKPOINT_FILE="$MODE_CHECKPOINT_FILE" \
-        bash "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_1.5b.sh" "$@"
+        bash "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_0.5b.sh" "$@"
 
     if [[ "${DRY_RUN:-0}" == 1 || "${RUN_EVAL:-1}" == 0 ]]; then continue; fi
     MODE_LORA_PATH="$(cat "$MODE_CHECKPOINT_FILE")"

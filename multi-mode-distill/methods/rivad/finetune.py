@@ -32,16 +32,10 @@ from common.utils import all_gather
 from common.utils import get_tokenizer, get_model
 
 from common.sampler import SampleGenerator
-from common.losses import forward_kl, reverse_kl, js_distance, tv_distance
-from common.losses import skewed_forward_kl, skewed_reverse_kl
-from methods.rivad.trajectory import find_step_spans, reasoning_geometry_loss, reasoning_cka_loss
 from methods.rivad.modes import (align_response_logits,
-                           validate_mode_args, require_shared_vocabulary,
-                           geometry_enabled_for_mode)
+                           validate_mode_args, require_shared_vocabulary)
 from methods.rivad.self_distill import (make_reference_model, prepare_self_distill_batches,
                               refresh_reference_model)
-from methods.rivad.opsd import (prepare_opsd_reference_batch, opsd_forward_kl,
-                      fixed_base_teacher_forward)
 from methods.rivad.adaptive import (AdaptiveConfig, AdaptiveScheduler,
                                OptimizerStepModeRouter)
 from methods.rivad.predetermined import PredeterminedConfig, PredeterminedScheduler
@@ -155,7 +149,6 @@ def prepare_dataset(args, tokenizer, teacher_tokenizer=None):
             teacher_tokenizer=teacher_tokenizer,
             with_teacher=args.teacher_model_path is not None,
             distill_mode=args.distill_mode,
-            geometry=args.geometry or args.off_policy_geometry or args.cka,
         )
         print_rank("train num", len(data["train"]))
         if args.eval_interval:
@@ -175,7 +168,7 @@ def prepare_dataset(args, tokenizer, teacher_tokenizer=None):
 def _teacher_topk_logits(args, teacher_logits, student_logits):
     """Gather each model's logits at the teacher's top-k token IDs per position."""
     vocab_size = min(student_logits.shape[-1], teacher_logits.shape[-1])
-    top_k = getattr(args, "distill_top_k", 32)
+    top_k = getattr(args, "distill_top_k", 50)
     if top_k < 2 or vocab_size < 2:
         raise ValueError("Top-k distillation requires at least two shared vocabulary tokens")
     teacher_logits, token_ids = teacher_logits[..., :vocab_size].topk(
@@ -184,50 +177,32 @@ def _teacher_topk_logits(args, teacher_logits, student_logits):
     return teacher_logits, student_logits
 
 
-def _distil_loss_on_topk(args, teacher_logits, no_model_batch, student_logits):
-    temperature = getattr(args, "distill_temperature", 1.0)
-    logits = student_logits.float() / temperature
-    teacher_logits = teacher_logits.float() / temperature
-
-    if args.kd_loss == "sfkl":
-        distil_loss = skewed_forward_kl(logits, teacher_logits, no_model_batch, lam=args.skew_alpha)
-    elif args.kd_loss == "srkl":
-        distil_loss = skewed_reverse_kl(logits, teacher_logits, no_model_batch, lam=args.skew_alpha)
-    elif args.kd_loss == "jsd":
-        distil_loss = js_distance(logits, teacher_logits, no_model_batch)
-    elif args.kd_loss == "tvd":
-        distil_loss = tv_distance(logits, teacher_logits, no_model_batch)
-    elif args.kd_loss == "fkl":
-        distil_loss = forward_kl(logits, teacher_logits, no_model_batch)
-    elif args.kd_loss == "rkl":
-        distil_loss = reverse_kl(logits, teacher_logits, no_model_batch)
+def _topk_forward_kl(args, teacher_logits, student_logits, mask=None):
+    """Forward KL on teacher-selected top-k logits with temperature scaling (Eq. 2)."""
+    teacher_topk, student_topk = _teacher_topk_logits(args, teacher_logits, student_logits)
+    temperature = getattr(args, "distill_temperature", 2.0)
+    teacher_logprobs = F.log_softmax(teacher_topk.float() / temperature, dim=-1)
+    student_logprobs = F.log_softmax(student_topk.float() / temperature, dim=-1)
+    per_token_kl = (teacher_logprobs.exp() * (teacher_logprobs - student_logprobs)).sum(-1)
+    if mask is None:
+        kl = per_token_kl.mean()
     else:
-        raise NotImplementedError(args.kd_loss)
-    # TV is a probability distance; temperature-squared scaling is for KL/JSD.
-    return distil_loss if args.kd_loss == "tvd" else distil_loss * temperature ** 2
+        kl = (per_token_kl * mask).sum() / mask.sum().clamp_min(1)
+    return kl * (temperature ** 2)
 
 
 def get_distil_loss(args, teacher_logits, no_model_batch, logits):
     """Distill on teacher-selected top-k tokens at supervised response positions."""
-    if not (no_model_batch["label"] != -100).any():
+    mask = no_model_batch["label"] != -100
+    if not mask.any():
         return logits.reshape(-1)[:0].sum()
-    teacher_topk, student_topk = _teacher_topk_logits(args, teacher_logits, logits)
-    return _distil_loss_on_topk(args, teacher_topk, no_model_batch, student_topk)
+    return _topk_forward_kl(args, teacher_logits, logits, mask=mask.float())
 
 
 def get_adaptive_discrepancy(args, teacher_logits, labels, student_logits):
-    """Measure teacher/student divergence on already selected response positions."""
-    teacher_topk, student_topk = _teacher_topk_logits(args, teacher_logits, student_logits)
-    kd = _distil_loss_on_topk(args, teacher_topk, {"label": labels}, student_topk)
-    if args.kd_loss not in ("fkl", "sfkl"):
-        return kd
-    # Both forward losses optimize cross-entropy. On fresh ON trajectories,
-    # teacher entropy varies even when student and teacher match exactly.
-    temperature = getattr(args, "distill_temperature", 1.0)
-    teacher_logprobs = F.log_softmax(
-        teacher_topk.float() / temperature, dim=-1)
-    teacher_entropy = -(teacher_logprobs.exp() * teacher_logprobs).sum(-1).mean()
-    return (kd - teacher_entropy * temperature ** 2).clamp_min(0)
+    """Measure teacher/student top-k forward KL on selected response positions."""
+    del labels
+    return _topk_forward_kl(args, teacher_logits, student_logits).clamp_min(0)
 
 
 def teacher_batch_for_response(args, student_batch):
@@ -317,6 +292,27 @@ def evaluate_adaptive_losses(args, tokenizer, model, teacher_model, reference_mo
     return losses
 
 
+def _run_adaptive_routing_eval(args, tokenizer, model, teacher_model, reference_model,
+                               dev_dataset, device, scheduler, tracker, global_step):
+    adaptive_losses = evaluate_adaptive_losses(
+        args, tokenizer, model, teacher_model, reference_model,
+        dev_dataset, device, scheduler.enabled_modes,
+        include_off=tracker is not None)
+    before_probabilities = scheduler.mode_probabilities.copy()
+    scheduler_log = scheduler.on_evaluation(
+        self_loss=adaptive_losses.get("self_distill"),
+        on_loss=adaptive_losses.get("on_policy"))
+    scheduler_log["global_step"] = global_step
+    scheduler_log["scheduler/eval_off_loss"] = adaptive_losses.get("off_policy")
+    scheduler_log["probabilities_before_update"] = before_probabilities
+    log_str = "scheduler | " + json.dumps(scheduler_log, sort_keys=True, allow_nan=False)
+    print_rank(log_str)
+    save_rank(log_str, os.path.join(args.save, "log.txt"))
+    if tracker is not None and dist.get_rank() == 0:
+        append_json(os.path.join(args.save, "scheduler.jsonl"), scheduler_log)
+    return scheduler_log
+
+
 def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, teacher_model=None):
     print_rank("Start Fine-tuning")
     if args.load:
@@ -345,7 +341,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
     if adaptive and (teacher_model is None or "dev" not in dataset or args.eval_interval < 1):
         raise ValueError("Adaptive training requires a teacher, dev data, and positive eval_interval")
     student_gen = ((scheduler is not None and "on_policy" in scheduler.enabled_modes)
-                   or args.distill_mode in ("on_policy", "opsd"))
+                   or args.distill_mode == "on_policy")
     student_generator = SampleGenerator(args, tokenizer) if student_gen else None
     if teacher_model is not None:
         teacher_model.requires_grad_(False)
@@ -354,8 +350,6 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
     reference_eval_step = 0
     if scheduler is not None or args.distill_mode == "self_distill":
         reference_model = make_reference_model(model.module)
-    if args.distill_mode == "opsd" and not callable(getattr(model.module, "disable_adapter", None)):
-        raise ValueError("OPSD fixed teacher requires a PEFT model with disable_adapter()")
     context_rng = random.Random(args.seed + dp_rank)
 
     step, global_step = 1, 1
@@ -373,11 +367,19 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                                 "adaptive" if adaptive else "predetermined" if predetermined else "fixed")
                if args.track_experiment else None)
     total_time, log_steps = 0.0, 0
-    # loss, distil, lm, kl, magnitude, direction, CKA, context tokens, generated samples
-    total_losses = torch.zeros(9, dtype=torch.float64, device=device)
-    log_modes = (*AdaptiveScheduler.MODES, "opsd")
+    # loss, distil, lm, kl, context tokens, generated samples
+    total_losses = torch.zeros(6, dtype=torch.float64, device=device)
+    log_modes = AdaptiveScheduler.MODES
     mode_kl_totals = dict.fromkeys(log_modes, 0.)
     mode_log_counts = dict.fromkeys(log_modes, 0)
+
+    if adaptive:
+        dev_started = time.perf_counter()
+        _run_adaptive_routing_eval(
+            args, tokenizer, model, teacher_model, reference_model,
+            dataset["dev"], device, scheduler, tracker, global_step=0)
+        if tracker is not None:
+            tracker.seconds["dev_evaluation"] += time.perf_counter() - dev_started
 
     for epoch in range(args.epochs):
         sampler.set_epoch(epoch)
@@ -392,49 +394,23 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             selected_mode = mode_router.for_microbatch(device)
             step_probabilities = (scheduler.mode_probabilities.copy() if scheduler is not None
                                   else {selected_mode: 1.0})
-            student_gen = selected_mode in ("on_policy", "opsd")
-            if selected_mode == "opsd":
-                source_model = model
-            elif selected_mode == "self_distill":
-                source_model = reference_model
-            else:
-                source_model = teacher_model
-            use_geometry = source_model is not None and geometry_enabled_for_mode(args, selected_mode)
+            student_gen = selected_mode == "on_policy"
+            source_model = reference_model if selected_mode == "self_distill" else teacher_model
             data_source = "fresh_on_policy" if student_gen else "canonical"
 
             if selected_mode == "self_distill":
                 data_source = "canonical_context_subset"
-            elif selected_mode == "opsd":
-                data_source = "student_rollout_gold_conditioned_reference"
 
-            # Generate a fresh student trajectory only for modes that require one.
+            # Generate a fresh student trajectory only for ON-policy mode.
             if student_gen:
-                if selected_mode == "on_policy":
-                    step_marker_ids = no_model_batch["step_marker_ids"]
-                if selected_mode == "opsd":
-                    opsd_records = no_model_batch["opsd_records"]
-                    opsd_solutions = no_model_batch["opsd_solutions"]
                 model_batch = student_generator.run_sample(model, gen_data)
                 labels = model_batch.pop("no_model_batch")
                 no_model_batch = {"label": labels, "loss_mask": (labels != -100).float()}
-                if selected_mode == "on_policy":
-                    no_model_batch["step_marker_ids"] = step_marker_ids
 
             # Prepare the reference batch on exactly the selected response tokens.
             if selected_mode == "self_distill":
                 model_batch, no_model_batch, t_model_batch, t_no_model_batch = prepare_self_distill_batches(
                     args, tokenizer, model_batch, no_model_batch, context_rng)
-            elif selected_mode == "on_policy":
-                if use_geometry:
-                    no_model_batch["step_spans"] = find_step_spans(
-                        model_batch["input_ids"], model_batch["attention_mask"],
-                        no_model_batch["label"], no_model_batch["step_marker_ids"])
-                t_model_batch = teacher_batch_for_response(args, model_batch)
-                t_no_model_batch = no_model_batch
-            elif selected_mode == "opsd":
-                t_model_batch, t_no_model_batch = prepare_opsd_reference_batch(
-                    args, tokenizer, model_batch, no_model_batch["label"],
-                    opsd_records, opsd_solutions)
             else:
                 t_model_batch = teacher_batch_for_response(args, model_batch)
                 t_no_model_batch = no_model_batch
@@ -447,12 +423,9 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                     no_model_batch.get("self_distill_context_tokens")
                     if selected_mode == "self_distill" else None)
 
-            outputs = model(
-                **model_batch, use_cache=False,
-                output_hidden_states=use_geometry, return_dict=True)
+            outputs = model(**model_batch, use_cache=False, return_dict=True)
 
             logits = outputs.logits
-            h_stu = outputs.hidden_states[-1] if use_geometry else None
             # Fresh ON-policy trajectories are optimized only through their
             # teacher/reference objectives, without a next-token CE term.
             use_lm_loss = not args.disable_lm_loss and selected_mode != "on_policy"
@@ -462,40 +435,18 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                     logits.float().reshape(-1, logits.shape[-1]), no_model_batch["label"].reshape(-1))
                 lm_loss = lm_loss / (no_model_batch["label"] != -100).sum().clamp_min(1)
 
-            kl_loss = magnitude_loss = gram_loss = cka_loss = distil_loss = logits.reshape(-1)[:0].sum()
+            kl_loss = distil_loss = logits.reshape(-1)[:0].sum()
             if source_model is not None:
-                if selected_mode == "opsd":
-                    teacher_outputs = fixed_base_teacher_forward(model, t_model_batch)
-                else:
-                    with torch.no_grad():
-                        teacher_outputs = source_model(
-                            **t_model_batch, use_cache=False,
-                            output_hidden_states=use_geometry, return_dict=True)
-                h_tea = teacher_outputs.hidden_states[-1] if use_geometry else None
+                with torch.no_grad():
+                    teacher_outputs = source_model(
+                        **t_model_batch, use_cache=False, return_dict=True)
 
-                response_lengths = (no_model_batch["label"] != -100).sum(-1)
                 logits, teacher_logits, response_labels = align_response_logits(
                     logits, no_model_batch["label"], teacher_outputs.logits, t_no_model_batch["label"])
                 new_no_model_batch = {"label": response_labels}
 
-                kl_loss = (opsd_forward_kl(logits, teacher_logits, args.opsd_token_clip,
-                                           response_lengths)
-                           if selected_mode == "opsd" else
-                           get_distil_loss(args, teacher_logits, new_no_model_batch, logits))
+                kl_loss = get_distil_loss(args, teacher_logits, new_no_model_batch, logits)
                 distil_loss = kl_loss
-                if use_geometry:
-                    if args.cka:
-                        cka_loss = reasoning_cka_loss(
-                            h_stu, h_tea, no_model_batch["step_spans"],
-                            t_no_model_batch["step_spans"],
-                            pooling=args.step_pooling, eps=args.eps)
-                        distil_loss = distil_loss + args.cka_weight * cka_loss
-                    else:
-                        magnitude_loss, gram_loss = reasoning_geometry_loss(
-                            h_stu, h_tea, no_model_batch["step_spans"], t_no_model_batch["step_spans"],
-                            no_model_batch["label"], t_no_model_batch["label"],
-                            pooling=args.step_pooling, normalization=args.magnitude_normalization, eps=args.eps)
-                        distil_loss = distil_loss + args.mag_weight * magnitude_loss + args.gram_weight * gram_loss
 
                 if use_lm_loss:
                     loss = (1 - args.kd_ratio) * lm_loss + args.kd_ratio * distil_loss
@@ -522,10 +473,10 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             context_count = context_tokens.sum() if context_tokens is not None else loss.new_zeros(())
             fresh_count = loss.new_tensor(model_batch["input_ids"].shape[0] if student_gen else 0)
             global_losses = torch.stack((
-                loss, distil_loss, lm_loss, kl_loss, magnitude_loss, gram_loss, cka_loss,
+                loss, distil_loss, lm_loss, kl_loss,
                 context_count, fresh_count)).detach().double()
             dist.all_reduce(global_losses, dist.ReduceOp.SUM, group=dp_group)
-            global_losses[:7] /= dp_world_size
+            global_losses[:4] /= dp_world_size
             mode_kl_totals[selected_mode] += global_losses[3].item()
             mode_log_counts[selected_mode] += 1
             total_losses += global_losses
@@ -540,8 +491,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
 
             # Logging
             def get_log(log_losses, log_time, aggregate=False):
-                (log_loss, log_distil_loss, log_lm, log_kl, log_mag, log_dir,
-                 log_cka, context, fresh) = log_losses.tolist()
+                log_loss, log_distil_loss, log_lm, log_kl, context, fresh = log_losses.tolist()
                 log_str = (
                     "train | epoch {:3d} | Iter: {:6d}/{:6d} | global iter: {:6d}/{:6d} | "
                     "loss: {:.4f} | ds_loss: {:.4f} | lr: {:.4e} | scale: {:.4f} | "
@@ -554,7 +504,6 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                     elapsed_time, log_time)
                 log_str += (
                     f" | mode: {('adaptive' if adaptive else 'predetermined') if scheduler is not None and aggregate else selected_mode} | loss/lm: {log_lm:.6f} | loss/total: {log_loss:.6f}"
-                    f" | loss/mag: {log_mag:.6f} | loss/dir: {log_dir:.6f} | loss/cka: {log_cka:.6f}"
                     f" | data/source: {'mixed' if scheduler is not None and aggregate else data_source} | data/on_policy_fresh_count: {fresh:.0f}"
                     f" | data/self_distill_context_tokens: {context:.0f}")
                 for mode in log_modes:
@@ -570,7 +519,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
 
             if boundary and (global_step % args.log_interval == 0 or global_step == args.total_iters):
                 log_losses = total_losses.clone()
-                log_losses[:8] /= log_steps
+                log_losses[:5] /= log_steps
                 log_str = get_log(log_losses, total_time, aggregate=True)
                 print_rank("*" * 100)
                 print_rank(log_str)
@@ -587,22 +536,9 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 evaluate(args, tokenizer, model, dataset["dev"], "dev", epoch, device,
                          global_step=global_step)
                 if adaptive:
-                    adaptive_losses = evaluate_adaptive_losses(
+                    _run_adaptive_routing_eval(
                         args, tokenizer, model, teacher_model, reference_model,
-                        dataset["dev"], device, scheduler.enabled_modes,
-                        include_off=tracker is not None)
-                    before_probabilities = scheduler.mode_probabilities.copy()
-                    scheduler_log = scheduler.on_evaluation(
-                        self_loss=adaptive_losses.get("self_distill"),
-                        on_loss=adaptive_losses.get("on_policy"))
-                    scheduler_log["global_step"] = global_step
-                    scheduler_log["scheduler/eval_off_loss"] = adaptive_losses.get("off_policy")
-                    scheduler_log["probabilities_before_update"] = before_probabilities
-                    log_str = "scheduler | " + json.dumps(scheduler_log, sort_keys=True, allow_nan=False)
-                    print_rank(log_str)
-                    save_rank(log_str, os.path.join(args.save, "log.txt"))
-                    if tracker is not None and dist.get_rank() == 0:
-                        append_json(os.path.join(args.save, "scheduler.jsonl"), scheduler_log)
+                        dataset["dev"], device, scheduler, tracker, global_step=global_step)
                 if args.do_eval:
                     evaluate(args, tokenizer, model, dataset["test"], "test", epoch, device,
                              global_step=global_step)

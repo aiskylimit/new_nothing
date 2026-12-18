@@ -1,1 +1,1 @@
-"""RIVAD: Reasoning Velocity and Multi-Mode Adaptive Distillation."""
+"""RIVAD: Reasoning with Information-Variant Views for Adaptive Multi-Mode Distillation."""

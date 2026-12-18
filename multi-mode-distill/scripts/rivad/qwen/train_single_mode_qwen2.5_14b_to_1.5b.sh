@@ -3,8 +3,8 @@ set -euo pipefail
 
 MODE="${1:-}"
 case "$MODE" in
-    off_policy|on_policy|self_distill|opsd) shift ;;
-    *) printf 'Usage: %s {off_policy|on_policy|self_distill|opsd} [finetune arguments...]\n' "$0" >&2; exit 2 ;;
+    off_policy|on_policy|self_distill) shift ;;
+    *) printf 'Usage: %s {off_policy|on_policy|self_distill} [finetune arguments...]\n' "$0" >&2; exit 2 ;;
 esac
 
 export CUDA_VISIBLE_DEVICES="${CUDA_DEVICES:-${CUDA_VISIBLE_DEVICES:-${GPU_IDS:-0,1}}}"
@@ -43,47 +43,29 @@ EPOCHS="${EPOCHS:-2}"
 WARMUP_RATIO="${WARMUP_RATIO:-0.1}"
 MAX_LENGTH="${MAX_LENGTH:-1024}"
 MAX_PROMPT_LENGTH="${MAX_PROMPT_LENGTH:-512}"
-CONTEXT_MAX_NEW_TOKENS="${CONTEXT_MAX_NEW_TOKENS:-${SELF_DISTILL_CONTEXT_MAX_TOKENS:-512}}"
-T_MAX_PROMPT_LENGTH="${T_MAX_PROMPT_LENGTH:-$((MAX_PROMPT_LENGTH + CONTEXT_MAX_NEW_TOKENS))}"
-T_MAX_LENGTH="${T_MAX_LENGTH:-$((MAX_LENGTH + T_MAX_PROMPT_LENGTH - MAX_PROMPT_LENGTH))}"
+CONTEXT_MAX_NEW_TOKENS="${CONTEXT_MAX_NEW_TOKENS:-${SELF_DISTILL_CONTEXT_MAX_TOKENS:-1024}}"
+T_MAX_PROMPT_LENGTH="${T_MAX_PROMPT_LENGTH:-1536}"
+T_MAX_LENGTH="${T_MAX_LENGTH:-2560}"
 EVAL_INTERVAL="${EVAL_INTERVAL:-100}"
 NUM_WORKERS="${NUM_WORKERS:-4}"
 DEV_NUM="${DEV_NUM:-512}"
 SEED="${SEED:-10}"
 
-KD_LOSS="${KD_LOSS:-sfkl}"
-SKEW_ALPHA="${SKEW_ALPHA:-0.1}"
 if [[ "$MODE" == off_policy || "$MODE" == self_distill ]]; then
     KD_RATIO="${KD_RATIO:-0.5}"
 else
     KD_RATIO="${KD_RATIO:-1.0}"
 fi
-MAG_WEIGHT="${MAG_WEIGHT:-1.0}"
-GRAM_WEIGHT="${GRAM_WEIGHT:-1.0}"
-CKA_WEIGHT="${CKA_WEIGHT:-1.0}"
-CKA="${CKA:-0}"
-DISTILL_TOP_K="${DISTILL_TOP_K:-5120}"
-DISTILL_TEMPERATURE="${DISTILL_TEMPERATURE:-1.0}"
+DISTILL_TOP_K="${DISTILL_TOP_K:-50}"
+DISTILL_TEMPERATURE="${DISTILL_TEMPERATURE:-2.0}"
 SELF_DISTILL_CONTEXT_DROP_MAX="${SELF_DISTILL_CONTEXT_DROP_MAX:-0.5}"
 SELF_DISTILL_CONTEXT_FIXED_DROP_RATIO="${SELF_DISTILL_CONTEXT_FIXED_DROP_RATIO:-}"
-STEP_SEPARATOR="${STEP_SEPARATOR:-$'\n\n'}"
-STEP_POOLING="${STEP_POOLING:-mean}"
-MAGNITUDE_NORMALIZATION="${MAGNITUDE_NORMALIZATION:-zscore}"
+STEP_SEPARATOR="${STEP_SEPARATOR:-$'\n'}"
 LORA_R="${LORA_R:-16}"
 LORA_ALPHA="${LORA_ALPHA:-128}"
 LORA_DROPOUT="${LORA_DROPOUT:-0.05}"
 
-GEOMETRY="${GEOMETRY:-0}"
-case "$GEOMETRY" in 0|1) ;; *) printf 'GEOMETRY must be 0 or 1\n' >&2; exit 2 ;; esac
-case "$CKA" in 0|1) ;; *) printf 'CKA must be 0 or 1\n' >&2; exit 2 ;; esac
-if [[ "$GEOMETRY" == 1 && "$CKA" == 1 ]]; then
-    printf 'GEOMETRY and CKA are mutually exclusive\n' >&2; exit 2
-fi
-if [[ "$MODE" == opsd && ("$GEOMETRY" == 1 || "$CKA" == 1) ]]; then
-    printf 'Geometry and CKA are unavailable for opsd\n' >&2; exit 2
-fi
-
-SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/rivad/${CKPT_NAME}-${MODE}/${KD_LOSS}_k${DISTILL_TOP_K}_geometry${GEOMETRY}_cka${CKA}_bs${BATCH_SIZE}_ga${GRAD_ACC}_lr${LR}_seed${SEED}}"
+SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/rivad/${CKPT_NAME}-${MODE}/fkl_k${DISTILL_TOP_K}_bs${BATCH_SIZE}_ga${GRAD_ACC}_lr${LR}_seed${SEED}}"
 
 OPTS=(
     --base-path "$BASE_PATH"
@@ -96,12 +78,9 @@ OPTS=(
     --weight-decay 1e-2 --clip-grad 1.0 --epochs "$EPOCHS"
     --max-length "$MAX_LENGTH" --max-prompt-length "$MAX_PROMPT_LENGTH"
     --t-max-length "$T_MAX_LENGTH" --t-max-prompt-length "$T_MAX_PROMPT_LENGTH"
-    --type kd --distill-mode "$MODE" --kd-loss "$KD_LOSS" --kd-ratio "$KD_RATIO"
-    --skew-alpha "$SKEW_ALPHA"
-    --mag-weight "$MAG_WEIGHT" --gram-weight "$GRAM_WEIGHT" --cka-weight "$CKA_WEIGHT"
+    --type kd --distill-mode "$MODE" --kd-ratio "$KD_RATIO"
     --distill-top-k "$DISTILL_TOP_K" --distill-temperature "$DISTILL_TEMPERATURE"
-    --step-separator "$STEP_SEPARATOR" --step-pooling "$STEP_POOLING"
-    --magnitude-normalization "$MAGNITUDE_NORMALIZATION" --eps 1e-6
+    --step-separator "$STEP_SEPARATOR"
     --peft lora --peft-lora-r "$LORA_R" --peft-lora-alpha "$LORA_ALPHA" --peft-lora-dropout "$LORA_DROPOUT"
     --do-train --do-valid
     --save-interval -1 --eval-interval "$EVAL_INTERVAL" --log-interval 10 --mid-log-num 0
@@ -110,21 +89,16 @@ OPTS=(
     --deepspeed --deepspeed_config "$DS_CONFIG"
 )
 
-if [[ "$MODE" != self_distill && "$MODE" != opsd ]]; then
+if [[ "$MODE" != self_distill ]]; then
     OPTS+=(--teacher-model-path "$TEACHER_CKPT" --teacher-model-type qwen --teacher-ckpt-name "$TEACHER_CKPT_NAME")
 fi
-if [[ "$MODE" == on_policy || "$MODE" == opsd ]]; then OPTS+=(--do-sample); fi
-if [[ "$GEOMETRY" == 1 ]]; then OPTS+=(--geometry); fi
-if [[ "$CKA" == 1 ]]; then OPTS+=(--cka); fi
+if [[ "$MODE" == on_policy ]]; then OPTS+=(--do-sample); fi
 if [[ "$MODE" == self_distill ]]; then
     OPTS+=(--self-distill-context-drop-ratio "$SELF_DISTILL_CONTEXT_DROP_MAX"
            --self-distill-context-max-tokens "$CONTEXT_MAX_NEW_TOKENS")
     if [[ -n "$SELF_DISTILL_CONTEXT_FIXED_DROP_RATIO" ]]; then
         OPTS+=(--self-distill-context-fixed-drop-ratio "$SELF_DISTILL_CONTEXT_FIXED_DROP_RATIO")
     fi
-fi
-if [[ "$MODE" == opsd ]]; then
-    OPTS+=(--disable-lm-loss --opsd-token-clip "${OPSD_TOKEN_CLIP:-0.05}")
 fi
 
 export NCCL_DEBUG="${NCCL_DEBUG:-WARN}"

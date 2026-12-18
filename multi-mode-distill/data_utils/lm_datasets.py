@@ -3,7 +3,7 @@
 import json
 import os
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 
 import numpy as np
@@ -14,7 +14,56 @@ from common.utils import print_rank
 from .records import get_response, get_references
 
 
-def complete_visible_steps(sample, tokenizer, separator):
+STEP_HEADER_RE = re.compile(
+    r"(?im)^[ \t]*(?:(?:#+|[-*+])[ \t]+)*(?:\*\*|__)?step[ \t]+\d+(?:[ \t]*(?:\*\*|__))?[ \t]*(?:[:.\-)]|$)"
+)
+
+
+def _trimmed_spans(text, intervals):
+    spans = []
+    for raw_start, raw_end in intervals:
+        start, end = raw_start, raw_end
+        while start < end and text[start].isspace():
+            start += 1
+        while end > start and text[end - 1].isspace():
+            end -= 1
+        if end > start:
+            spans.append((start, end))
+    return spans
+
+
+def split_reasoning_step_spans(text, separator="\n"):
+    """Split a response into trimmed character spans, preferring `Step <N>` headers."""
+    if not text or not text.strip():
+        return []
+    matches = list(STEP_HEADER_RE.finditer(text))
+    if len(matches) >= 2:
+        boundaries = [0] + [match.start() for match in matches[1:]] + [len(text)]
+        return _trimmed_spans(text, zip(boundaries, boundaries[1:]))
+
+    candidates = []
+    custom_sep = separator if separator not in ("\n", "\n\n") else None
+    for sep in (custom_sep, "\n\n", "\n"):
+        if sep and sep not in candidates:
+            candidates.append(sep)
+    for sep in candidates:
+        sep_matches = list(re.finditer(re.escape(sep), text))
+        if not sep_matches:
+            continue
+        intervals = []
+        cursor = 0
+        for match in sep_matches:
+            intervals.append((cursor, match.start()))
+            cursor = match.end()
+        intervals.append((cursor, len(text)))
+        spans = _trimmed_spans(text, intervals)
+        if len(spans) >= 2:
+            return spans
+
+    return _trimmed_spans(text, [(0, len(text))])
+
+
+def complete_visible_steps(sample, tokenizer, separator="\n"):
     """Return complete text steps visible in the canonical response window."""
     visible = sample["label"][len(sample["prompt_ids"]) - 1:]
     if visible and visible[-1] == tokenizer.eos_token_id:
@@ -26,16 +75,8 @@ def complete_visible_steps(sample, tokenizer, separator):
     if encoded["input_ids"][:len(visible)] != visible:
         raise ValueError("Canonical response text does not align with visible training tokens")
     visible_end = encoded["offset_mapping"][len(visible) - 1][1]
-    steps = []
-    start = 0
-    for part in response.split(separator):
-        end = start + len(part)
-        if end > visible_end:
-            break
-        if part.strip():
-            steps.append(part)
-        start = end + len(separator)
-    return steps
+    spans = split_reasoning_step_spans(response, separator)
+    return [response[start:end] for start, end in spans if end <= visible_end]
 
 def _count_indexed_steps(response_ids, marker_ids):
     marker_count = 0
@@ -54,7 +95,7 @@ def _count_indexed_steps(response_ids, marker_ids):
     return marker_count
 
 
-def _add_step_spans(sample, tokenizer, separator, response=None):
+def _add_step_spans(sample, tokenizer, separator="\n", response=None):
     """Map text boundaries onto the response tokens actually visible to the model.
 
     Offsets handle BPE tokens that merge punctuation with a newline. Matching
@@ -77,19 +118,19 @@ def _add_step_spans(sample, tokenizer, separator, response=None):
     if encoded["input_ids"][:len(visible_ids)] != visible_ids:
         raise ValueError("Response text does not align with indexed tokens; preprocess with the training tokenizer")
 
-    boundaries = [0] + [match.end() for match in re.finditer(re.escape(separator), text)]
-    boundaries.append(len(text))
+    spans = split_reasoning_step_spans(text, separator)
     offsets = encoded["offset_mapping"][:len(visible_ids)]
     starts = [start for start, _ in offsets]
-    for start, end in zip(boundaries, boundaries[1:]):
-        if not text[start:end].strip():
-            continue
-        # A token crossing a separator (e.g. '.\n\n') belongs to the
-        # preceding step; do not discard it along with the empty next line.
-        token_start = bisect_left(starts, start)
+    ends = [end for _, end in offsets]
+    prev_token_end = 0
+    for start, end in spans:
+        # A token crossing a boundary (e.g. '.\n' or '\nStep') belongs to a
+        # single step without discarding tokens or creating overlapping spans.
+        token_start = max(prev_token_end, bisect_right(ends, start))
         token_end = bisect_left(starts, end)
         if token_end > token_start:
             sample["step_spans"].append((prompt_length + token_start, prompt_length + token_end))
+            prev_token_end = token_end
     sample["marker_count"] = len(sample["step_spans"])
     return sample
 
@@ -197,10 +238,9 @@ class LMTrainDataset(Dataset):
             distill_mode is not None and with_teacher and (
                 getattr(args, "adaptive_on_policy", False)
                 or getattr(args, "predetermined_schedule", False)))
-        self.needs_opsd_reference = distill_mode == "opsd"
         self.geometry = geometry
         self.split = split
-        self.separator = getattr(args, "step_separator", "\n\n")
+        self.separator = getattr(args, "step_separator", "\n")
         if not isinstance(self.separator, str) or not self.separator:
             raise ValueError("step separator must be a nonempty string")
         if tokenizer.eos_token_id is None:
@@ -250,8 +290,8 @@ class LMTrainDataset(Dataset):
         total = len(self.lm_ctx) if self.lm_ctx is not None else len(self.raw)
         if self.lm_ctx is not None and self.raw and len(self.raw) != total:
             raise ValueError("JSONL references and indexed data must contain the same number of examples")
-        if (self.needs_self_distill_context or self.needs_opsd_reference) and len(self.raw) != total:
-            raise ValueError("Self-distillation/OPSD requires canonical response text and prompt metadata in JSONL")
+        if self.needs_self_distill_context and len(self.raw) != total:
+            raise ValueError("Self-distillation requires canonical response text and prompt metadata in JSONL")
         self.num = min(int(total * ratio), num if num != -1 else total)
         if self.num == 0:
             raise ValueError(f"No examples selected from {source}")
@@ -295,11 +335,6 @@ class LMTrainDataset(Dataset):
             student["self_distill_steps"] = complete_visible_steps(
                 student, self.tokenizer, self.separator)
             student["self_distill_record"] = record
-        if self.needs_opsd_reference:
-            if not record:
-                raise ValueError("OPSD requires matching JSONL prompt and solution metadata")
-            student["opsd_record"] = record
-            student["opsd_solution"] = student["response"]
         # Explicit v2 modes construct the teacher batch after routing; collating
         # a duplicate student batch here only allocates unused CPU tensors.
         return student, None
@@ -377,9 +412,6 @@ class LMTrainDataset(Dataset):
         if self.needs_self_distill_context:
             no_model_data["self_distill_steps"] = [sample["self_distill_steps"] for sample in samples]
             no_model_data["self_distill_records"] = [sample["self_distill_record"] for sample in samples]
-        if self.needs_opsd_reference:
-            no_model_data["opsd_records"] = [sample["opsd_record"] for sample in samples]
-            no_model_data["opsd_solutions"] = [sample["opsd_solution"] for sample in samples]
         return model_data, no_model_data
 
     def collate(self, samples):

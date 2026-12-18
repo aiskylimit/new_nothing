@@ -31,9 +31,12 @@ TASK_MMLU_PRO_MATH="mmlu_pro_math"
 TASK_MMLU="mmlu_stem"
 TASK_Hendrycks_Math="hendrycks_math"
 ALL_TASKS="$TASK_GSM8K,$TASK_MINERVA,$TASK_SCIQ,$TASK_BBH,$TASK_MMLU,$TASK_GSM_PLUS,$TASK_MMLU_PRO_MATH,$TASK_MBPP,$TASK_Hendrycks_Math"
-LM_MATH_TASKS="$TASK_GSM8K,$TASK_GSM_PLUS,$TASK_MINERVA,$TASK_MMLU_PRO_MATH"
+LM_MATH_TASKS="$TASK_GSM8K,$TASK_GSM_PLUS,$TASK_MINERVA"
 
-MATH_TASKS="${MATH_TASKS:-math500,amc23,aime24}"
+MATH_TASKS="${MATH_TASKS:-math500,aime24}"
+TASK_GPQA_MAIN="${TASK_GPQA_MAIN:-gpqa_main_cot_zeroshot}"
+TASK_GPQA_DIAMOND="${TASK_GPQA_DIAMOND:-gpqa_diamond_cot_zeroshot}"
+GPQA_TASKS="$TASK_GPQA_MAIN,$TASK_GPQA_DIAMOND"
 MATH_EVAL_K="${MATH_EVAL_K:-8}"
 MATH_EVAL_TEMPERATURE="${MATH_EVAL_TEMPERATURE:-0.6}"
 MATH_EVAL_TOP_P="${MATH_EVAL_TOP_P:-0.95}"
@@ -58,7 +61,7 @@ export TOKENIZERS_PARALLELISM=false
 [[ "${DRY_RUN:-0}" == 1 ]] || mkdir -p "$OUT" "$HF_DATASETS_CACHE" "$HF_MODULES_CACHE"
 
 if [[ "$EVAL_TASK" == "check" ]]; then
-    CHECK_TARGET="${2:-general}"
+    CHECK_TARGET="${2:-math_all}"
     case "$CHECK_TARGET" in
         general)
             "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$ALL_TASKS"
@@ -69,16 +72,19 @@ if [[ "$EVAL_TASK" == "check" ]]; then
         math_lm)
             "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$LM_MATH_TASKS"
             ;;
+        gpqa)
+            "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$GPQA_TASKS"
+            ;;
         math_all)
             "$PYTHON_BIN" scripts/eval/eval_math.py check --tasks "$MATH_TASKS"
-            "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$LM_MATH_TASKS"
+            "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$LM_MATH_TASKS,$GPQA_TASKS"
             ;;
         all)
-            "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$ALL_TASKS"
+            "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$ALL_TASKS,$GPQA_TASKS"
             "$PYTHON_BIN" scripts/eval/eval_math.py check --tasks "$MATH_TASKS"
             ;;
         *)
-            printf 'Usage: %s check [general|math|math_lm|math_all|all]\n' "$0" >&2
+            printf 'Usage: %s check [general|math|math_lm|gpqa|math_all|all]\n' "$0" >&2
             exit 2
             ;;
     esac
@@ -86,9 +92,9 @@ if [[ "$EVAL_TASK" == "check" ]]; then
 fi
 
 case "$EVAL_TASK" in
-    run|general|math|math_lm|math_all|all) ;;
+    run|general|math|math_lm|gpqa|math_all|all) ;;
     *)
-        printf 'Usage: %s [run|general|math|math_lm|math_all|all|check [general|math|math_lm|math_all|all]]\n' "$0" >&2
+        printf 'Usage: %s [run|general|math|math_lm|gpqa|math_all|all|check [general|math|math_lm|gpqa|math_all|all]]\n' "$0" >&2
         exit 2
         ;;
 esac
@@ -204,7 +210,11 @@ run_lm_math_eval() {
     run_eval "$TASK_GSM8K" "${BASE_ARGS[@]}"
     run_eval "$TASK_GSM_PLUS" "${BASE_ARGS[@]}"
     run_eval "$TASK_MINERVA" "${BASE_ARGS[@]}"
-    run_eval "$TASK_MMLU_PRO_MATH" "${BASE_ARGS[@]}"
+}
+
+run_gpqa_eval() {
+    run_eval "$TASK_GPQA_MAIN" "${BASE_ARGS[@]}"
+    run_eval "$TASK_GPQA_DIAMOND" "${BASE_ARGS[@]}"
 }
 
 run_math_eval() {
@@ -232,7 +242,12 @@ run_math_eval() {
 }
 
 case "$EVAL_TASK" in
-    run|general)
+    run|math_all)
+        run_math_eval
+        run_lm_math_eval
+        run_gpqa_eval
+        ;;
+    general)
         run_general_eval
         ;;
     math)
@@ -241,12 +256,12 @@ case "$EVAL_TASK" in
     math_lm)
         run_lm_math_eval
         ;;
-    math_all)
-        run_math_eval
-        run_lm_math_eval
+    gpqa)
+        run_gpqa_eval
         ;;
     all)
         run_general_eval
         run_math_eval
+        run_gpqa_eval
         ;;
 esac

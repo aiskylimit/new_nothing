@@ -35,37 +35,23 @@ EPOCHS="${EPOCHS:-2}"
 WARMUP_RATIO="${WARMUP_RATIO:-0.1}"
 MAX_LENGTH="${MAX_LENGTH:-1024}"
 MAX_PROMPT_LENGTH="${MAX_PROMPT_LENGTH:-512}"
-CONTEXT_MAX_NEW_TOKENS="${CONTEXT_MAX_NEW_TOKENS:-512}"
-T_MAX_PROMPT_LENGTH="${T_MAX_PROMPT_LENGTH:-$((MAX_PROMPT_LENGTH + CONTEXT_MAX_NEW_TOKENS))}"
-T_MAX_LENGTH="${T_MAX_LENGTH:-$((MAX_LENGTH + T_MAX_PROMPT_LENGTH - MAX_PROMPT_LENGTH))}"
+CONTEXT_MAX_NEW_TOKENS="${CONTEXT_MAX_NEW_TOKENS:-${SELF_DISTILL_CONTEXT_MAX_TOKENS:-1024}}"
+T_MAX_PROMPT_LENGTH="${T_MAX_PROMPT_LENGTH:-1536}"
+T_MAX_LENGTH="${T_MAX_LENGTH:-2560}"
 EVAL_INTERVAL="${EVAL_INTERVAL:-100}"
 NUM_WORKERS="${NUM_WORKERS:-4}"
 DEV_NUM="${DEV_NUM:-512}"
 SEED="${SEED:-10}"
 
-KD_LOSS="${KD_LOSS:-sfkl}"
 KD_RATIO="${KD_RATIO:-0.5}"
-SKEW_ALPHA="${SKEW_ALPHA:-0.1}"
-DISTILL_TOP_K="${DISTILL_TOP_K:-5120}"
-DISTILL_TEMPERATURE="${DISTILL_TEMPERATURE:-1.0}"
-MAG_WEIGHT="${MAG_WEIGHT:-1.0}"
-GRAM_WEIGHT="${GRAM_WEIGHT:-1.0}"
-CKA_WEIGHT="${CKA_WEIGHT:-1.0}"
-CKA="${CKA:-0}"
-DEFAULT_GEOMETRY=1
-if [[ "$CKA" == 1 ]]; then DEFAULT_GEOMETRY=0; fi
-GEOMETRY="${GEOMETRY:-$DEFAULT_GEOMETRY}"
-STEP_SEPARATOR="${STEP_SEPARATOR:-$'\n\n'}"
+DISTILL_TOP_K="${DISTILL_TOP_K:-50}"
+DISTILL_TEMPERATURE="${DISTILL_TEMPERATURE:-2.0}"
+STEP_SEPARATOR="${STEP_SEPARATOR:-$'\n'}"
 LORA_R="${LORA_R:-16}"
 LORA_ALPHA="${LORA_ALPHA:-128}"
 LORA_DROPOUT="${LORA_DROPOUT:-0.05}"
 
-case "$GEOMETRY" in 0|1) ;; *) printf 'GEOMETRY must be 0 or 1\n' >&2; exit 2 ;; esac
-case "$CKA" in 0|1) ;; *) printf 'CKA must be 0 or 1\n' >&2; exit 2 ;; esac
-if [[ "$GEOMETRY" == 1 && "$CKA" == 1 ]]; then
-    printf 'GEOMETRY and CKA are mutually exclusive\n' >&2; exit 2
-fi
-SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/rivad/${CKPT_NAME}/adaptive_${KD_LOSS}_k${DISTILL_TOP_K}_geometry${GEOMETRY}_cka${CKA}_bs${BATCH_SIZE}_ga${GRAD_ACC}_lr${LR}_seed${SEED}}"
+SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/rivad/${CKPT_NAME}/adaptive_fkl_k${DISTILL_TOP_K}_bs${BATCH_SIZE}_ga${GRAD_ACC}_lr${LR}_seed${SEED}}"
 
 OPTS=(
     --base-path "$BASE_PATH"
@@ -79,20 +65,17 @@ OPTS=(
     --weight-decay 1e-2 --clip-grad 1.0 --epochs "$EPOCHS"
     --max-length "$MAX_LENGTH" --max-prompt-length "$MAX_PROMPT_LENGTH"
     --t-max-length "$T_MAX_LENGTH" --t-max-prompt-length "$T_MAX_PROMPT_LENGTH"
-    --type kd --kd-loss "$KD_LOSS" --kd-ratio "$KD_RATIO"
+    --type kd --kd-ratio "$KD_RATIO"
     --dual-adaptive-exposure --do-sample
     --rho-self-init "${RHO_SELF_INIT:-0.1}" --rho-on-init "${RHO_ON_INIT:-0.05}"
     --rho-self-max "${RHO_SELF_MAX:-0.25}" --rho-on-max "${RHO_ON_MAX:-0.25}"
-    --rho-self-increment "${RHO_SELF_INCREMENT:-0.025}" --rho-on-increment "${RHO_ON_INCREMENT:-0.025}"
-    --adaptive-threshold "${ADAPTIVE_THRESHOLD:-0.05}"
+    --rho-self-increment "${RHO_SELF_INCREMENT:-0.05}" --rho-on-increment "${RHO_ON_INCREMENT:-0.025}"
+    --adaptive-threshold "${ADAPTIVE_THRESHOLD:-${ADAPTIVE_IMPROVEMENT_THRESHOLD:-${ADAPTIVE_DETERIORATION_THRESHOLD:-0.05}}}"
     --self-distill-eval-seed "${SELF_DISTILL_EVAL_SEED:-1234}"
     --self-distill-context-drop-ratio "${SELF_DISTILL_CONTEXT_DROP_MAX:-0.5}"
     --self-distill-context-max-tokens "$CONTEXT_MAX_NEW_TOKENS"
-    --skew-alpha "$SKEW_ALPHA"
-    --mag-weight "$MAG_WEIGHT" --gram-weight "$GRAM_WEIGHT" --cka-weight "$CKA_WEIGHT"
     --distill-top-k "$DISTILL_TOP_K" --distill-temperature "$DISTILL_TEMPERATURE"
-    --step-separator "$STEP_SEPARATOR" --step-pooling mean
-    --magnitude-normalization zscore --eps 1e-6
+    --step-separator "$STEP_SEPARATOR"
     --peft lora --peft-lora-r "$LORA_R" --peft-lora-alpha "$LORA_ALPHA" --peft-lora-dropout "$LORA_DROPOUT"
     --do-train --do-valid
     --save-interval -1 --eval-interval "$EVAL_INTERVAL" --log-interval 10 --mid-log-num 0
@@ -100,8 +83,6 @@ OPTS=(
     --top-k 0 --top-p 1.0 --temperature 1.0 --repetition-penalty 1.0 --num-beams 1
     --deepspeed --deepspeed_config "$DS_CONFIG"
 )
-if [[ "$GEOMETRY" == 1 ]]; then OPTS+=(--geometry); fi
-if [[ "$CKA" == 1 ]]; then OPTS+=(--cka); fi
 
 export NCCL_DEBUG="${NCCL_DEBUG:-WARN}"
 export TOKENIZERS_PARALLELISM=false

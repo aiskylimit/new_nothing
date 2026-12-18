@@ -14,6 +14,7 @@
 --hf-dataset math-ai/aime24 /mnt/local/@PROJECT@/multi-mode-distill/data/eval/aime24
 --hf-dataset math-ai/aime25 /mnt/local/@PROJECT@/multi-mode-distill/data/eval/aime25
 --hf-dataset math-ai/aime26 /mnt/local/@PROJECT@/multi-mode-distill/data/eval/aime26
+--hf-dataset Idavidrein/gpqa /mnt/local/@PROJECT@/multi-mode-distill/data/eval/gpqa
 --url https://raw.githubusercontent.com/huggingface/evaluate/v0.4.6/metrics/code_eval/code_eval.py /mnt/local/@PROJECT@/multi-mode-distill/data/eval/code_eval/
 --url https://raw.githubusercontent.com/huggingface/evaluate/v0.4.6/metrics/code_eval/execute.py /mnt/local/@PROJECT@/multi-mode-distill/data/eval/code_eval/
 #models

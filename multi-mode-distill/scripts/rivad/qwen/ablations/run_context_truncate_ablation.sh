@@ -32,7 +32,7 @@ for RATIO in "${CONTEXT_TRUNCATE_RATIOS[@]}"; do
     RUN_SAVE_PATH="$RESULTS_ROOT/drop_${RATIO_TAG}"
     : > "$CHECKPOINT_FILE"
     ADAPTIVE_MODE_SET=all SAVE_PATH="$RUN_SAVE_PATH" FINAL_CHECKPOINT_FILE="$CHECKPOINT_FILE" \
-        bash "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_1.5b.sh" \
+        bash "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_0.5b.sh" \
         "$@" --self-distill-context-fixed-drop-ratio "$RATIO"
 
     if [[ "${DRY_RUN:-0}" == 1 || "${RUN_EVAL:-1}" == 0 ]]; then continue; fi

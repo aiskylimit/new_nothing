@@ -21,6 +21,6 @@ for PERCENT in "${PERCENTS[@]}"; do
     EVAL_START=$SECONDS
     LORA_PATH="$LORA_PATH" MODEL_PATH="$CKPT" SAVE_PATH="$RUN_DIR" \
         EVAL_OUTPUT_DIR="$LORA_PATH/evaluation" \
-        bash "$BASE_PATH/scripts/eval/eval.sh" "${EVAL_TASK:-run}"
+        bash "$BASE_PATH/scripts/eval/eval.sh" "${EVAL_TASK:-math_all}"
     printf '[eval %s%%] Finished in %ss\n' "$PERCENT" "$((SECONDS - EVAL_START))" | tee -a "$TIMING_FILE"
 done
