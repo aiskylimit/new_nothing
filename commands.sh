@@ -1,7 +1,4 @@
-#d
-#datasets
---hf-dataset Idavidrein/gpqa /mnt/local/@PROJECT@/multi-mode-distill/data/eval/gpqa
-
+#1 +120
 #adfp
 #v2
 
