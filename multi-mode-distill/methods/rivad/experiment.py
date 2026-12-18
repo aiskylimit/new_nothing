@@ -10,7 +10,7 @@ from common.checkpoints import append_json, checkpoint_milestones, write_json
 
 
 class ExperimentTracker:
-    MODES = ("off_policy", "self_distill", "on_policy", "opsd")
+    MODES = ("off_policy", "self_distill", "on_policy")
     TOKEN_FIELDS = ("student_input", "reference_input", "response",
                     "generated_response", "self_context")
 
@@ -32,7 +32,7 @@ class ExperimentTracker:
             student_batch["attention_mask"].sum(),
             reference_batch["attention_mask"].sum() if reference_batch is not None else zero,
             response,
-            response if mode in ("on_policy", "opsd") else zero,
+            response if mode == "on_policy" else zero,
             context.sum() if context is not None else zero,
         )).detach().double()
         self.tokens[self.MODES.index(mode)] += values

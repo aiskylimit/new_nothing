@@ -23,6 +23,7 @@ DATASET_DIRECTORIES = {
     "cais/mmlu": "mmlu",
     "TIGER-Lab/MMLU-Pro": "mmlu_pro",
     "SaylorTwift/bbh": "bbh",
+    "Idavidrein/gpqa": "gpqa",
 }
 
 TASK_DATASETS = {
@@ -36,6 +37,14 @@ TASK_DATASETS = {
     "mmlu_stem": {"cais/mmlu"},
     "mmlu_pro_math": {"TIGER-Lab/MMLU-Pro"},
     "bbh_cot_fewshot": {"SaylorTwift/bbh"},
+    "gpqa_main_cot_zeroshot": {"Idavidrein/gpqa"},
+    "gpqa_diamond_cot_zeroshot": {"Idavidrein/gpqa"},
+    "gpqa_main_cot_n_shot": {"Idavidrein/gpqa"},
+    "gpqa_diamond_cot_n_shot": {"Idavidrein/gpqa"},
+    "gpqa_main_zeroshot": {"Idavidrein/gpqa"},
+    "gpqa_diamond_zeroshot": {"Idavidrein/gpqa"},
+    "gpqa_main_n_shot": {"Idavidrein/gpqa"},
+    "gpqa_diamond_n_shot": {"Idavidrein/gpqa"},
 }
 
 DATA_FILE_PATTERN = re.compile(
@@ -87,14 +96,33 @@ def install_offline_loaders() -> None:
         require_path(local_path, f"dataset mirror for {source}")
 
         name = args[1] if len(args) > 1 else kwargs.get("name")
+        target_source = str(local_path)
+        config_file = None
+        config_loader = None
+        if name:
+            for ext in ("csv", "parquet", "jsonl", "json"):
+                candidate = local_path / f"{name}.{ext}"
+                if candidate.is_file():
+                    config_file = candidate
+                    config_loader = "json" if ext == "jsonl" else ext
+                    break
         config_path = local_path / str(name) if name else None
         if name is None and (local_path / "data").is_dir():
             config_path = local_path / "data"
-        if config_path is not None and config_path.is_dir():
+        if config_file is not None:
+            target_source = config_loader
+            if len(args) > 1:
+                mutable_args = list(args)
+                mutable_args[1] = None
+                args = tuple(mutable_args)
+            elif name is not None:
+                kwargs["name"] = None
+            kwargs["data_files"] = {"train": str(config_file)}
+        elif config_path is not None and config_path.is_dir():
             # HF dataset snapshots store many named configs as subdirectories.
             # Loading that directory directly avoids resolving the repo config
             # through the Hub while preserving the task's requested split.
-            local_path = config_path
+            target_source = str(config_path)
             if len(args) > 1:
                 mutable_args = list(args)
                 mutable_args[1] = None
@@ -107,10 +135,10 @@ def install_offline_loaders() -> None:
 
         if args:
             mutable_args = list(args)
-            mutable_args[0] = str(local_path)
+            mutable_args[0] = target_source
             args = tuple(mutable_args)
         else:
-            kwargs["path"] = str(local_path)
+            kwargs["path"] = target_source
 
         # Hub-only options do not apply when the first argument is a local path.
         kwargs.pop("revision", None)
@@ -118,7 +146,7 @@ def install_offline_loaders() -> None:
         kwargs.pop("trust_remote_code", None)
         if os.environ.get("EVAL_DEBUG_LOCAL") == "1":
             print(
-                f"local dataset: {source} (config={name}) -> {local_path}",
+                f"local dataset: {source} (config={name}) -> {target_source}",
                 file=sys.stderr,
             )
         return original_load_dataset(*args, **kwargs)

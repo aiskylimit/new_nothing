@@ -53,36 +53,25 @@ EPOCHS="${EPOCHS:-2}"
 WARMUP_RATIO="${WARMUP_RATIO:-0.1}"
 MAX_LENGTH="${MAX_LENGTH:-1024}"
 MAX_PROMPT_LENGTH="${MAX_PROMPT_LENGTH:-512}"
-CONTEXT_MAX_NEW_TOKENS="${CONTEXT_MAX_NEW_TOKENS:-512}"
-T_MAX_PROMPT_LENGTH="${T_MAX_PROMPT_LENGTH:-$((MAX_PROMPT_LENGTH + CONTEXT_MAX_NEW_TOKENS))}"
-T_MAX_LENGTH="${T_MAX_LENGTH:-$((MAX_LENGTH + T_MAX_PROMPT_LENGTH - MAX_PROMPT_LENGTH))}"
+CONTEXT_MAX_NEW_TOKENS="${CONTEXT_MAX_NEW_TOKENS:-${SELF_DISTILL_CONTEXT_MAX_TOKENS:-1024}}"
+T_MAX_PROMPT_LENGTH="${T_MAX_PROMPT_LENGTH:-1536}"
+T_MAX_LENGTH="${T_MAX_LENGTH:-2560}"
 EVAL_INTERVAL="${EVAL_INTERVAL:-100}"
 NUM_WORKERS="${NUM_WORKERS:-4}"
 DEV_NUM="${DEV_NUM:-512}"
 SEED="${SEED:-10}"
 
-KD_LOSS="${KD_LOSS:-sfkl}"
-SKEW_ALPHA="${SKEW_ALPHA:-0.1}"
 KD_RATIO="${KD_RATIO:-0.5}"
-DISTILL_TOP_K="${DISTILL_TOP_K:-5120}"
-DISTILL_TEMPERATURE="${DISTILL_TEMPERATURE:-1.0}"
+DISTILL_TOP_K="${DISTILL_TOP_K:-50}"
+DISTILL_TEMPERATURE="${DISTILL_TEMPERATURE:-2.0}"
 SELF_DISTILL_CONTEXT_DROP_MAX="${SELF_DISTILL_CONTEXT_DROP_MAX:-0.5}"
-STEP_SEPARATOR="${STEP_SEPARATOR:-$'\n\n'}"
-STEP_POOLING="${STEP_POOLING:-mean}"
-MAGNITUDE_NORMALIZATION="${MAGNITUDE_NORMALIZATION:-zscore}"
-MAG_WEIGHT="${MAG_WEIGHT:-2.0}"
-GRAM_WEIGHT="${GRAM_WEIGHT:-2.0}"
-CKA_WEIGHT="${CKA_WEIGHT:-1.0}"
-CKA="${CKA:-0}"
-DEFAULT_GEOMETRY=1
-if [[ "$CKA" == 1 ]]; then DEFAULT_GEOMETRY=0; fi
-GEOMETRY="${GEOMETRY:-$DEFAULT_GEOMETRY}"
+STEP_SEPARATOR="${STEP_SEPARATOR:-$'\n'}"
 LORA_R="${LORA_R:-16}"
 LORA_ALPHA="${LORA_ALPHA:-128}"
 LORA_DROPOUT="${LORA_DROPOUT:-0.05}"
 
 RATIO_TAG="off${OFF_POLICY_RATIO}_self${SELF_DISTILL_RATIO}_on${ON_POLICY_RATIO}"
-SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/rivad/${CKPT_NAME}-fixed-ratio/${RATIO_TAG}_${KD_LOSS}_k${DISTILL_TOP_K}_geo${GEOMETRY}_cka${CKA}_seed${SEED}}"
+SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/rivad/${CKPT_NAME}-fixed-ratio/${RATIO_TAG}_fkl_k${DISTILL_TOP_K}_seed${SEED}}"
 
 OPTS=(
     --base-path "$BASE_PATH"
@@ -99,11 +88,9 @@ OPTS=(
     --type kd --do-sample
     --self-distill-context-drop-ratio "$SELF_DISTILL_CONTEXT_DROP_MAX"
     --self-distill-context-max-tokens "$CONTEXT_MAX_NEW_TOKENS"
-    --kd-loss "$KD_LOSS" --kd-ratio "$KD_RATIO" --skew-alpha "$SKEW_ALPHA"
-    --mag-weight "$MAG_WEIGHT" --gram-weight "$GRAM_WEIGHT" --cka-weight "$CKA_WEIGHT"
+    --kd-ratio "$KD_RATIO"
     --distill-top-k "$DISTILL_TOP_K" --distill-temperature "$DISTILL_TEMPERATURE"
-    --step-separator "$STEP_SEPARATOR" --step-pooling "$STEP_POOLING"
-    --magnitude-normalization "$MAGNITUDE_NORMALIZATION" --eps 1e-6
+    --step-separator "$STEP_SEPARATOR"
     --peft lora --peft-lora-r "$LORA_R" --peft-lora-alpha "$LORA_ALPHA" --peft-lora-dropout "$LORA_DROPOUT"
     --do-train --do-valid
     --save-interval -1 --eval-interval "$EVAL_INTERVAL" --log-interval 10 --mid-log-num 0
@@ -111,8 +98,6 @@ OPTS=(
     --top-k 0 --top-p 1.0 --temperature 1.0 --repetition-penalty 1.0 --num-beams 1
     --deepspeed --deepspeed_config "$DS_CONFIG"
 )
-if [[ "$GEOMETRY" == 1 ]]; then OPTS+=(--geometry); fi
-if [[ "$CKA" == 1 ]]; then OPTS+=(--cka); fi
 
 CHECKPOINT_FILE="$(mktemp)"
 trap 'rm -f -- "$CHECKPOINT_FILE"' EXIT

@@ -41,11 +41,10 @@ EXPOSURE_SCHEDULE=predetermined \
     PREDETERMINED_SELF_MAX="${PREDETERMINED_SELF_MAX:-0.40}" \
     PREDETERMINED_ON_MAX="${PREDETERMINED_ON_MAX:-0.40}" \
     PREDETERMINED_UPDATE_INTERVAL="${PREDETERMINED_UPDATE_INTERVAL:-50}" \
-    GEOMETRY="${GEOMETRY:-0}" CKA="${CKA:-0}" ADAPTIVE_MODE_SET="${ADAPTIVE_MODE_SET:-all}" \
-    MAG_WEIGHT="${MAG_WEIGHT:-2.0}" GRAM_WEIGHT="${GRAM_WEIGHT:-2.0}" \
+    ADAPTIVE_MODE_SET="${ADAPTIVE_MODE_SET:-all}" \
     KD_RATIO="${KD_RATIO:-0.5}" EVAL_INTERVAL="${EVAL_INTERVAL:-100}" \
     FINAL_CHECKPOINT_FILE="$CHECKPOINT_FILE" \
-    bash "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_1.5b.sh" \
+    bash "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_0.5b.sh" \
     --save-interval 0 --save-fractions 0.25 0.5 0.75 1.0 \
     --track-experiment --experiment-log-interval 100 "$@"
 

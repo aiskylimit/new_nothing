@@ -22,28 +22,36 @@ def refresh_reference_model(reference, student_module):
     reference.load_state_dict(student_module.state_dict())
 
 
-def sample_context(steps, separator, max_drop_ratio, rng, fixed_drop_ratio=None):
+def select_context_steps(steps, max_drop_ratio, rng, fixed_drop_ratio=None):
     if fixed_drop_ratio is not None:
         # Drop a fixed fraction from the tail.  Since the unit is a complete
         # step, round the number removed up to satisfy the requested ratio.
         drop_count = math.ceil(len(steps) * fixed_drop_ratio)
         keep_count = len(steps) - drop_count
-        return separator.join(steps[:keep_count]) if keep_count else ""
+        return list(steps[:keep_count]) if keep_count else []
     if len(steps) < 2:
-        return ""
+        return []
     drop_ratio = rng.uniform(0.0, max_drop_ratio)
     kept = [step for step in steps if rng.random() >= drop_ratio]
     if not kept:
         kept = [steps[rng.randrange(len(steps))]]
     elif len(kept) == len(steps):
         kept.pop(rng.randrange(len(kept)))
-    return separator.join(kept)
+    return kept
+
+
+def sample_context(steps, separator, max_drop_ratio, rng, fixed_drop_ratio=None):
+    kept = select_context_steps(steps, max_drop_ratio, rng, fixed_drop_ratio=fixed_drop_ratio)
+    return separator.join(kept) if kept else ""
 
 
 def render_context_prompt(record, tokenizer, context, template):
     if not context and record.get("prompt"):
         return record["prompt"]
     addition = template.format(context=context) if context else ""
+    privileged_prompt = record.get("privileged_prompt")
+    if isinstance(privileged_prompt, str) and "{privileged_context}" in privileged_prompt:
+        return privileged_prompt.replace("{privileged_context}", addition, 1)
     if record.get("prompt"):
         prompt = record["prompt"]
         special = any(marker and marker in prompt for marker in
@@ -71,6 +79,13 @@ def render_context_prompt(record, tokenizer, context, template):
 
 def _fit_reference_prompt(record, tokenizer, context, template, separator, budget,
                           context_budget):
+    if isinstance(context, (list, tuple)):
+        steps = list(context)
+        context_text = separator.join(steps) if steps else ""
+    else:
+        context_text = context
+        steps = context.split(separator) if context else []
+
     def encode(candidate):
         context_tokens = len(tokenizer.encode(candidate, add_special_tokens=False)) if candidate else 0
         if context_tokens > context_budget:
@@ -78,10 +93,10 @@ def _fit_reference_prompt(record, tokenizer, context, template, separator, budge
         text = render_context_prompt(record, tokenizer, candidate, template)
         return tokenizer.encode(text, add_special_tokens=False), context_tokens
 
-    ref_ids, context_tokens = encode(context)
+    ref_ids, context_tokens = encode(context_text)
     if ref_ids is not None and len(ref_ids) <= budget:
-        return ref_ids, context, context_tokens
-    if not context:
+        return ref_ids, context_text, context_tokens
+    if not context_text:
         return ref_ids[-budget:], "", 0
 
     # Keep whole steps while respecting both the context cap and the prompt cap.
@@ -90,7 +105,6 @@ def _fit_reference_prompt(record, tokenizer, context, template, separator, budge
     if len(base_ids) >= budget:
         return base_ids[-budget:], "", 0
 
-    steps = context.split(separator)
     best_ids, best_count, best_tokens = base_ids, 0, 0
     low, high = 1, len(steps) - 1
     while low <= high:
@@ -103,18 +117,6 @@ def _fit_reference_prompt(record, tokenizer, context, template, separator, budge
         else:
             high = count - 1
     return best_ids, separator.join(steps[:best_count]), best_tokens
-
-
-def _rebase_step_spans(spans, original_labels, packed_batch, packed_labels):
-    """Move canonical response spans to the packed prompt and clip truncated steps."""
-    original_start = (original_labels != -100).long().argmax(-1) + 1
-    packed_start = (packed_labels != -100).long().argmax(-1) + 1
-    shifted = spans - original_start[:, None, None] + packed_start[:, None, None]
-    response_end = packed_batch["attention_mask"].sum(-1)[:, None]
-    start = shifted[..., 0]
-    end = shifted[..., 1].minimum(response_end)
-    valid = (spans[..., 0] >= original_start[:, None]) & (start < end)
-    return torch.stack((start, end), dim=-1).masked_fill(~valid[..., None], -1)
 
 
 def prepare_self_distill_batches(args, tokenizer, student_batch, metadata, rng):
@@ -138,12 +140,12 @@ def prepare_self_distill_batches(args, tokenizer, student_batch, metadata, rng):
         response = row_labels[start:start + length]
         response = response[:min(args.max_length - len(prompt), args.t_max_length - 1)]
         row_rng = rng[index] if isinstance(rng, list) else rng
-        context = sample_context(steps, args.step_separator,
-                                 args.self_distill_context_drop_ratio, row_rng,
-                                 getattr(args, "self_distill_context_fixed_drop_ratio", None))
+        context_steps = select_context_steps(
+            steps, args.self_distill_context_drop_ratio, row_rng,
+            getattr(args, "self_distill_context_fixed_drop_ratio", None))
         budget = min(args.t_max_prompt_length, args.t_max_length - len(response))
         ref_ids, context, context_tokens = _fit_reference_prompt(
-            record, tokenizer, context, args.self_distill_context_template,
+            record, tokenizer, context_steps, args.self_distill_context_template,
             args.step_separator, budget, args.self_distill_context_max_tokens)
         prompts.append(prompt)
         ref_prompts.append(ref_ids)
@@ -155,10 +157,5 @@ def prepare_self_distill_batches(args, tokenizer, student_batch, metadata, rng):
         prompts, responses, pad_id, args.model_type, args.max_length, device)
     reference, ref_meta = pack_trajectories(
         ref_prompts, responses, pad_id, args.model_type, args.t_max_length, device)
-    if "step_spans" in metadata:
-        student_meta["step_spans"] = _rebase_step_spans(
-            metadata["step_spans"], labels, student, student_meta["label"])
-        ref_meta["step_spans"] = _rebase_step_spans(
-            metadata["step_spans"], labels, reference, ref_meta["label"])
     student_meta["self_distill_context_tokens"] = student_meta["label"].new_tensor(counts)
     return student, student_meta, reference, ref_meta

@@ -18,20 +18,23 @@ DEPRECATED_ADAPTIVE_ARGUMENTS = (
 
 @dataclass(frozen=True)
 class AdaptiveConfig:
-    rho_self_init: float = 0.05
+    rho_self_init: float = 0.10
     rho_on_init: float = 0.05
     rho_self_max: float = 0.25
     rho_on_max: float = 0.25
-    rho_self_increment: float = 0.025
+    rho_self_increment: float = 0.05
     rho_on_increment: float = 0.025
-    deterioration_threshold: float = 0.05
+    improvement_threshold: float = 0.05
     eps: float = 1e-8
 
     @classmethod
     def from_args(cls, args):
         values = {field.name: getattr(args, field.name, field.default) for field in fields(cls)}
-        values["deterioration_threshold"] = getattr(
-            args, "adaptive_deterioration_threshold", cls.deterioration_threshold)
+        values["improvement_threshold"] = getattr(
+            args,
+            "adaptive_improvement_threshold",
+            getattr(args, "adaptive_deterioration_threshold", cls.improvement_threshold),
+        )
         values["eps"] = getattr(args, "adaptive_eps", cls.eps)
         return cls(**values)
 
@@ -45,13 +48,13 @@ class AdaptiveConfig:
             raise ValueError("Adaptive rho initial values must fit their caps; caps must sum to at most 1")
         if self.rho_self_increment <= 0 or self.rho_on_increment <= 0:
             raise ValueError("Adaptive rho increments must be positive")
-        if self.deterioration_threshold < 0 or self.eps <= 0:
-            raise ValueError("Deterioration threshold must be nonnegative and adaptive eps positive")
+        if self.improvement_threshold < 0 or self.eps <= 0:
+            raise ValueError("Improvement threshold must be nonnegative and adaptive eps positive")
 
 
 class AdaptiveScheduler:
     MODES = ("off_policy", "self_distill", "on_policy")
-    ROUTING_ORDER = ("on_policy", "self_distill", "off_policy")
+    ROUTING_ORDER = ("off_policy", "self_distill", "on_policy")
     MODE_SETS = {
         "all": MODES,
         "on_self": ("self_distill", "on_policy"),
@@ -73,8 +76,8 @@ class AdaptiveScheduler:
         self.rng = random.Random(seed)
         self.rho_self = self.config.rho_self_init
         self.rho_on = self.config.rho_on_init
-        self.ref_self_loss = None
-        self.ref_on_loss = None
+        self.prev_self_loss = None
+        self.prev_on_loss = None
         self.counts = dict.fromkeys(self.MODES, 0)
 
     @property
@@ -143,33 +146,29 @@ class AdaptiveScheduler:
                 raise ValueError(f"Missing adaptive evaluation loss for {mode}")
             if not math.isfinite(loss):
                 raise FloatingPointError("Non-finite adaptive evaluation loss")
-        self_deterioration = on_deterioration = None
+        self_improvement = on_improvement = None
         self_updated = on_updated = False
         c = self.config
         if "self_distill" in monitored_modes:
-            if self.ref_self_loss is None:
-                self.ref_self_loss = self_loss
+            if self.prev_self_loss is None:
+                self.prev_self_loss = self_loss
             else:
-                self_deterioration = (self_loss - self.ref_self_loss) / (abs(self.ref_self_loss) + c.eps)
-                if self_deterioration > c.deterioration_threshold:
+                self_improvement = (self.prev_self_loss - self_loss) / (abs(self.prev_self_loss) + c.eps)
+                if self_improvement < c.improvement_threshold:
                     new_rho = min(self.rho_self + c.rho_self_increment, c.rho_self_max)
                     self_updated = new_rho > self.rho_self
                     self.rho_self = new_rho
-                    self.ref_self_loss = self_loss
-                else:
-                    self.ref_self_loss = min(self.ref_self_loss, self_loss)
+                self.prev_self_loss = self_loss
         if "on_policy" in monitored_modes:
-            if self.ref_on_loss is None:
-                self.ref_on_loss = on_loss
+            if self.prev_on_loss is None:
+                self.prev_on_loss = on_loss
             else:
-                on_deterioration = (on_loss - self.ref_on_loss) / (abs(self.ref_on_loss) + c.eps)
-                if on_deterioration > c.deterioration_threshold:
+                on_improvement = (self.prev_on_loss - on_loss) / (abs(self.prev_on_loss) + c.eps)
+                if on_improvement < c.improvement_threshold:
                     new_rho = min(self.rho_on + c.rho_on_increment, c.rho_on_max)
                     on_updated = new_rho > self.rho_on
                     self.rho_on = new_rho
-                    self.ref_on_loss = on_loss
-                else:
-                    self.ref_on_loss = min(self.ref_on_loss, on_loss)
+                self.prev_on_loss = on_loss
         probabilities = self.mode_probabilities
         return {
             "scheduler/mode_set": self.mode_set,
@@ -179,10 +178,10 @@ class AdaptiveScheduler:
             "scheduler/rho_on": probabilities["on_policy"],
             "scheduler/eval_self_loss": self_loss,
             "scheduler/eval_on_loss": on_loss,
-            "scheduler/ref_self_loss": self.ref_self_loss,
-            "scheduler/ref_on_loss": self.ref_on_loss,
-            "scheduler/self_deterioration": self_deterioration,
-            "scheduler/on_deterioration": on_deterioration,
+            "scheduler/prev_self_loss": self.prev_self_loss,
+            "scheduler/prev_on_loss": self.prev_on_loss,
+            "scheduler/self_improvement": self_improvement,
+            "scheduler/on_improvement": on_improvement,
             "scheduler/self_updated": self_updated,
             "scheduler/on_updated": on_updated,
             "scheduler/off_steps": self.counts["off_policy"],

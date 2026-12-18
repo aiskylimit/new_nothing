@@ -32,9 +32,7 @@ TOTAL_START=$SECONDS
 
 printf '\n[train] RIVAD (Gemma), subset=%s, seed=%s, output=%s\n' "$DATA_SUBSET" "$SEED" "$SAVE_PATH"
 TRAIN_START=$SECONDS
-GEOMETRY="${GEOMETRY:-0}" CKA="${CKA:-0}" \
-    MAG_WEIGHT="${MAG_WEIGHT:-2.0}" GRAM_WEIGHT="${GRAM_WEIGHT:-2.0}" \
-    KD_RATIO="${KD_RATIO:-0.5}" EVAL_INTERVAL="${EVAL_INTERVAL:-100}" \
+KD_RATIO="${KD_RATIO:-0.5}" EVAL_INTERVAL="${EVAL_INTERVAL:-100}" \
     FINAL_CHECKPOINT_FILE="$CHECKPOINT_FILE" \
     bash "$BASE_PATH/scripts/rivad/gemma/train_gemma2_9b_to_2b.sh" \
     --save-interval 0 --save-fractions 0.25 0.5 0.75 1.0 \
