@@ -19,13 +19,45 @@ export VLLM_WORKER_MULTIPROC_METHOD=spawn
 #   --rollouts_path cache/rollouts_train_deepseek_qwen.jsonl.gz
 
 
-for D in 0.5 0.75 1.0 1.25 1.5; do
-  GPU_IDS=6,7 DATASET=gsm8k GSM8K_PATH=datasets/gsm8k \
-  STUDENT_MODEL=models/Llama-3.2-3B \
-  KEO_CKPT=checkpoints/keo_k64_tau0.10/keo_best.pt \
-  KEO_GEOM_PATH=cache/teacher_extract_train.pt \
-  DELTA=$D SKIP_STAGE5=1 bash pipeline_keo_adfp.sh
+DELTAS=(0.5 0.75 1.0 1.25 1.5)
+GPUS=(6 7)
+LOG_DIR="logs/keo_k64_tau0.10"
+mkdir -p "$LOG_DIR"
+
+PIDS=()
+cleanup() {
+  for pid in "${PIDS[@]:-}"; do
+    kill "$pid" 2>/dev/null || true
+  done
+}
+trap cleanup INT TERM
+
+for g_idx in "${!GPUS[@]}"; do
+  GPU="${GPUS[$g_idx]}"
+  (
+    set -euo pipefail
+    for (( i=g_idx; i<${#DELTAS[@]}; i+=${#GPUS[@]} )); do
+      D="${DELTAS[$i]}"
+      echo "[GPU ${GPU}] Starting DELTA=${D} -> ${LOG_DIR}/delta_${D}.log"
+      GPU_IDS="${GPU}" DATASET=gsm8k GSM8K_PATH=datasets/gsm8k \
+      STUDENT_MODEL=models/Llama-3.2-3B \
+      KEO_CKPT=checkpoints/keo_k64_tau0.10/keo_best.pt \
+      KEO_GEOM_PATH=cache/teacher_extract_train.pt \
+      DELTA="$D" SKIP_STAGE5=1 bash pipeline_keo_adfp.sh \
+        > "${LOG_DIR}/delta_${D}.log" 2>&1
+      echo "[GPU ${GPU}] Finished DELTA=${D}"
+    done
+  ) &
+  PIDS+=($!)
 done
+
+FAIL=0
+for pid in "${PIDS[@]}"; do
+  if ! wait "$pid"; then
+    FAIL=1
+  fi
+done
+exit "$FAIL"
 
 # python stages/stage6_student_gsm8k_eval.py --method-filter keo-adfp
 
