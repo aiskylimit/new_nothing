@@ -1,4 +1,4 @@
-#1 +120
+#2 -f-/mnt/local/aiskylimit_new_nothing/adfp-v2/logs/keo_k64_tau0.10/ +a
 #adfp
 #v1
 
@@ -6,7 +6,7 @@
 
 #2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/log2/ +a
 #2 -f-/mnt/local/aiskylimit_new_nothing/adfp/experiments/final/ +a
-#2 -f-/mnt/local/aiskylimit_new_nothing/adfp/trace_collect_parts/trace_collect.7z.000 +a
+#2 -f-/mnt/local/aiskylimit_new_nothing/adfp-v2/logs/keo_k64_tau0.10/ +a
 
 # sleep 20
 # kill -9 $(nvidia-smi -i 0,1,2,3 --query-compute-apps=pid --format=csv,noheader)
