@@ -1,5 +1,6 @@
 """KEO-ADFP: Teacher output-geometry extraction, Geometry-Aware Set Attention
-operator f_psi, and hook-free LogitsProcessor for inference."""
+operator f_psi (with analytical geometry features & zero-drift centering),
+and hook-free LogitsProcessor for inference."""
 
 from __future__ import annotations
 
@@ -34,9 +35,9 @@ class TeacherGeometry(nn.Module):
 
     def __init__(
         self,
-        w_tilde_unit: torch.Tensor,  # [V, d] bf16/fp16/fp32
-        w_tilde_norm: torch.Tensor,  # [V]    fp32
-        lm_bias: Optional[torch.Tensor] = None,  # [V] fp32 hoặc None
+        w_tilde_unit: torch.Tensor,              # [V, d] bf16/fp16/fp32
+        w_tilde_norm: torch.Tensor,              # [V]    fp32
+        lm_bias: Optional[torch.Tensor] = None,  # [V]    fp32 hoặc None
     ) -> None:
         super().__init__()
         self.vocab_size, self.d_model = w_tilde_unit.shape
@@ -87,7 +88,7 @@ class TeacherGeometry(nn.Module):
 
         a_vec = z_adj / (self.sqrt_d * norms_k)  # [B, K] fp32
 
-        w_k = F.embedding(ids, self.w_tilde_unit)  # [B, K, d] (bf16 -> cực nhanh trên Tensor Core)
+        w_k = F.embedding(ids, self.w_tilde_unit)  # [B, K, d] (bf16 -> Tensor Core)
         c_mat = torch.bmm(w_k, w_k.transpose(1, 2)).float()  # [B, K, K] fp32
         c_perp = c_mat - torch.bmm(a_vec.unsqueeze(-1), a_vec.unsqueeze(-2))
         return a_vec, c_mat, c_perp
@@ -164,7 +165,11 @@ class GeoSetAttnBlock(nn.Module):
 
 
 class KEOOperator(nn.Module):
-    """Key-Equivariant Operator f_psi (~40K params không FFN, ~74K params có FFN)."""
+    """Key-Equivariant Operator f_psi (~40.5K params ở d=64 không FFN, ~165K ở d=96 có FFN).
+
+    Giữ nguyên chữ ký forward(topk_logits, mask_bool, a_vec, c_mat, c_perp) và
+    đẳng biến hoán vị tuyệt đối; tương thích ngược với checkpoint 4-dim cũ.
+    """
 
     def __init__(
         self,
@@ -176,22 +181,29 @@ class KEOOperator(nn.Module):
         use_c_mat: bool = True,
         use_c_perp: bool = True,
         use_ell_bias: bool = True,
+        use_geo_features: bool = True,
+        center_output: bool = True,
     ) -> None:
         super().__init__()
         self.config = {
-            "d_model": d_model,
-            "n_layers": n_layers,
-            "n_heads": n_heads,
+            "d_model": int(d_model),
+            "n_layers": int(n_layers),
+            "n_heads": int(n_heads),
             "delta_max": float(delta_max),
             "use_ffn": bool(use_ffn),
             "use_c_mat": bool(use_c_mat),
             "use_c_perp": bool(use_c_perp),
             "use_ell_bias": bool(use_ell_bias),
+            "use_geo_features": bool(use_geo_features),
+            "center_output": bool(center_output),
         }
         self.delta_max = float(delta_max)
+        self.use_geo_features = bool(use_geo_features)
+        self.center_output = bool(center_output)
+        in_dim = 8 if self.use_geo_features else 4
 
         self.mlp_enc = nn.Sequential(
-            nn.Linear(4, d_model),
+            nn.Linear(in_dim, d_model),
             nn.SiLU(),
             nn.Linear(d_model, d_model),
         )
@@ -229,14 +241,39 @@ class KEOOperator(nn.Module):
         log_p = F.log_softmax(z, dim=-1)
         p = log_p.exp()
         ell = log_p.clamp(-15.0, 0.0)
-        m_sym = mask_bool.to(z.dtype) * 2.0 - 1.0
+        m = mask_bool.to(z.dtype)
+        m_sym = m * 2.0 - 1.0
 
-        u = torch.stack([p, ell * 0.1, m_sym, a_vec], dim=-1)  # [B, K, 4]
+        if self.use_geo_features:
+            g_bar = (p * m).sum(dim=-1, keepdim=True)           # [B, 1] khối lượng xanh Teacher
+            ent = -(p * log_p).sum(dim=-1, keepdim=True)        # [B, 1] entropy vị trí
+            w_sign = p * (m - g_bar)                            # [B, K] nguồn tuyến tính eNTK
+            g_cos = torch.bmm(c_mat, w_sign.unsqueeze(-1)).squeeze(-1)
+            g_perp = torch.bmm(c_perp, w_sign.unsqueeze(-1)).squeeze(-1)
+            u = torch.stack(
+                [
+                    p,
+                    ell * 0.1,
+                    m_sym,
+                    a_vec,
+                    g_cos,
+                    g_perp,
+                    g_bar.expand_as(p),
+                    ent.expand_as(p),
+                ],
+                dim=-1,
+            )  # [B, K, 8]
+        else:
+            u = torch.stack([p, ell * 0.1, m_sym, a_vec], dim=-1)  # [B, K, 4]
+
         h = self.mlp_enc(u)
         for blk in self.blocks:
             h = blk(h, c_mat, c_perp, ell)
 
         raw = self.dec_fc2(self.dec_act(self.dec_fc1(self.final_norm(h)))).squeeze(-1)
+        if self.center_output:
+            # Loại bỏ hướng vô hiệu dịch hằng số của softmax trước khi đi qua tanh
+            raw = raw - (p * raw).sum(dim=-1, keepdim=True)
         return self.delta_max * torch.tanh(raw)
 
     @classmethod
@@ -244,7 +281,11 @@ class KEOOperator(nn.Module):
         cls, ckpt_path: str, device: torch.device | str = "cuda"
     ) -> Tuple["KEOOperator", dict]:
         blob = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-        op = cls(**blob["model_config"]).to(device)
+        cfg = dict(blob["model_config"])
+        # Tương thích ngược với checkpoint cũ (4-dim, không center_output)
+        cfg.setdefault("use_geo_features", False)
+        cfg.setdefault("center_output", False)
+        op = cls(**cfg).to(device)
         op.load_state_dict(blob["state_dict"])
         op.eval()
         return op, blob
