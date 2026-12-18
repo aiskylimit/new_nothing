@@ -17,9 +17,10 @@ from typing import Any
 from latex2sympy2_extended import NormalizationConfig
 from math_verify import ExprExtractionConfig, LatexExtractionConfig, parse, verify
 
-DEFAULT_MATH_TASKS = ("math500", "amc23", "aime24", "aime25", "aime26")
+DEFAULT_MATH_TASKS = ("math500", "amc23", "aime24")
+SUPPORTED_MATH_TASKS = ("math500", "amc23", "aime24", "aime25", "aime26")
 DEFAULT_PASS_KS = (1, 3, 5)
-TASK_DIRECTORIES = {task: task for task in DEFAULT_MATH_TASKS}
+TASK_DIRECTORIES = {task: task for task in SUPPORTED_MATH_TASKS}
 DATA_EXTENSIONS = (".parquet", ".jsonl", ".json", ".csv", ".arrow")
 METADATA_FILENAMES = {"dataset_info.json", "dataset_infos.json", "dataset_dict.json", "state.json"}
 PROBLEM_KEYS = ("problem", "question", "Problem", "prompt")
@@ -66,7 +67,7 @@ def parse_tasks(raw: str) -> list[str]:
         raise ValueError("--tasks must contain at least one task")
     unknown = [task for task in tasks if task not in TASK_DIRECTORIES]
     if unknown:
-        supported = ", ".join(DEFAULT_MATH_TASKS)
+        supported = ", ".join(SUPPORTED_MATH_TASKS)
         raise ValueError(f"Unsupported math tasks: {', '.join(unknown)} (supported: {supported})")
     return tasks
 
