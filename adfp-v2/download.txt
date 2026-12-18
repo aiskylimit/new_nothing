@@ -1,4 +1,7 @@
 #d
+#datasets
+--hf-dataset openai/gsm8k /mnt/local/@PROJECT@/adfp/datasets/gsm8k
+--hf-dataset OpenAssistant/oasst1 /mnt/local/@PROJECT@/adfp/datasets/oasst1
 #models
 --hf deepseek-ai/DeepSeek-R1-Distill-Qwen-7B /mnt/local/@PROJECT@/adfp-v2/models/DeepSeek-R1-Distill-Qwen-7B
 --hf VoCuc/adfp-v2 /mnt/local/@PROJECT@/adfp-v2
