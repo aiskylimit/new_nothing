@@ -1,6 +1,5 @@
 """KEO-ADFP: Teacher output-geometry extraction, Geometry-Aware Set Attention
-operator f_psi (with optional analytical geometry features, zero-drift centering,
-pre-RMSNorm residual norm ||x_t||_2, and bottlenecked hidden state h_t),
+operator f_psi (with analytical geometry features & zero-drift centering),
 and hook-free LogitsProcessor for inference."""
 
 from __future__ import annotations
@@ -14,19 +13,15 @@ import torch.nn.functional as F
 from transformers import LogitsProcessor
 
 
-def _get_final_norm_module(teacher_model: nn.Module) -> nn.Module:
+def _get_final_norm_weight(teacher_model: nn.Module) -> torch.Tensor:
     backbone = getattr(teacher_model, teacher_model.base_model_prefix)
     for attr in ("norm", "final_layernorm", "ln_f"):
         mod = getattr(backbone, attr, None)
         if mod is not None and hasattr(mod, "weight") and mod.weight is not None:
-            return mod
+            return mod.weight.detach()
     raise AttributeError(
         f"Không tìm thấy lớp RMSNorm/LayerNorm cuối trong {type(backbone).__name__}"
     )
-
-
-def _get_final_norm_weight(teacher_model: nn.Module) -> torch.Tensor:
-    return _get_final_norm_module(teacher_model).weight.detach()
 
 
 class TeacherGeometry(nn.Module):
@@ -65,8 +60,8 @@ class TeacherGeometry(nn.Module):
         lm_head = teacher_model.get_output_embeddings()
         W = lm_head.weight.detach().float()  # [V, d]
         gamma = _get_final_norm_weight(teacher_model).float().to(W.device)  # [d]
-        W_tilde = W * gamma.unsqueeze(0)
-        w_norm = W_tilde.norm(dim=-1).clamp_min(1e-12)
+        W_tilde = W * gamma.unsqueeze(0)  # W @ diag(gamma)
+        w_norm = W_tilde.norm(dim=-1).clamp_min(1e-12)  # [V] fp32
         w_unit = (W_tilde / w_norm.unsqueeze(-1)).to(dtype=unit_dtype)
 
         lm_bias = None
@@ -85,15 +80,16 @@ class TeacherGeometry(nn.Module):
         topk_logits: torch.Tensor,  # [B, K] fp32
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         ids = topk_ids.long()
-        norms_k = F.embedding(ids, self.w_tilde_norm.unsqueeze(-1)).squeeze(-1)
+        norms_k = F.embedding(ids, self.w_tilde_norm.unsqueeze(-1)).squeeze(-1)  # [B, K] fp32
         z_adj = topk_logits.float()
         if self.lm_bias is not None:
             bias_k = F.embedding(ids, self.lm_bias.unsqueeze(-1)).squeeze(-1)
             z_adj = z_adj - bias_k
 
-        a_vec = z_adj / (self.sqrt_d * norms_k)
-        w_k = F.embedding(ids, self.w_tilde_unit)
-        c_mat = torch.bmm(w_k, w_k.transpose(1, 2)).float()
+        a_vec = z_adj / (self.sqrt_d * norms_k)  # [B, K] fp32
+
+        w_k = F.embedding(ids, self.w_tilde_unit)  # [B, K, d] (bf16 -> Tensor Core)
+        c_mat = torch.bmm(w_k, w_k.transpose(1, 2)).float()  # [B, K, K] fp32
         c_perp = c_mat - torch.bmm(a_vec.unsqueeze(-1), a_vec.unsqueeze(-2))
         return a_vec, c_mat, c_perp
 
@@ -149,7 +145,7 @@ class GeoSetAttnBlock(nn.Module):
         B, K, D = h.shape
         x = self.norm1(h)
         qkv = self.qkv(x).view(B, K, 3, self.n_heads, self.d_head).permute(2, 0, 3, 1, 4)
-        q, k, v = qkv[0], qkv[1], qkv[2]
+        q, k, v = qkv[0], qkv[1], qkv[2]  # [B, H, K, dh]
 
         logits = torch.matmul(q, k.transpose(-2, -1)) * (self.d_head ** -0.5)
         if self.beta1 is not None:
@@ -169,13 +165,10 @@ class GeoSetAttnBlock(nn.Module):
 
 
 class KEOOperator(nn.Module):
-    """Key-Equivariant Operator f_psi (hỗ trợ tùy chọn ablation ||x_t||_2 và h_t).
+    """Key-Equivariant Operator f_psi (~40.5K params ở d=64 không FFN, ~165K ở d=96 có FFN).
 
-    - Mặc định (use_x_norm=False, use_hidden_state=False): 0 hook, 40.5K params ở d=64.
-    - use_x_norm=True: thêm log(||x_t||_2) chuẩn hóa (tính trên TRAIN) vào đặc trưng nút.
-    - use_hidden_state=True: điều kiện hóa mọi ứng viên Top-k qua bottleneck h_t
-      (LayerNorm(d_hidden) -> Linear(b) -> SiLU -> Dropout -> Linear zero-init),
-      chế độ 'film' (scale+shift) hoặc 'add'; giữ nguyên 100% đẳng biến hoán vị Top-k.
+    Giữ nguyên chữ ký forward(topk_logits, mask_bool, a_vec, c_mat, c_perp) và
+    đẳng biến hoán vị tuyệt đối; tương thích ngược với checkpoint 4-dim cũ.
     """
 
     def __init__(
@@ -190,19 +183,8 @@ class KEOOperator(nn.Module):
         use_ell_bias: bool = True,
         use_geo_features: bool = True,
         center_output: bool = True,
-        use_x_norm: bool = False,
-        use_hidden_state: bool = False,
-        d_hidden: int = 0,
-        hidden_bottleneck: int = 16,
-        hidden_cond_mode: str = "film",
-        hidden_dropout: float = 0.0,
     ) -> None:
         super().__init__()
-        if use_hidden_state and d_hidden <= 0:
-            raise ValueError("use_hidden_state=True yêu cầu d_hidden > 0.")
-        if hidden_cond_mode not in ("add", "film"):
-            raise ValueError(f"hidden_cond_mode không hợp lệ: {hidden_cond_mode}")
-
         self.config = {
             "d_model": int(d_model),
             "n_layers": int(n_layers),
@@ -214,52 +196,17 @@ class KEOOperator(nn.Module):
             "use_ell_bias": bool(use_ell_bias),
             "use_geo_features": bool(use_geo_features),
             "center_output": bool(center_output),
-            "use_x_norm": bool(use_x_norm),
-            "use_hidden_state": bool(use_hidden_state),
-            "d_hidden": int(d_hidden),
-            "hidden_bottleneck": int(hidden_bottleneck),
-            "hidden_cond_mode": str(hidden_cond_mode),
-            "hidden_dropout": float(hidden_dropout),
         }
         self.delta_max = float(delta_max)
         self.use_geo_features = bool(use_geo_features)
         self.center_output = bool(center_output)
-        self.use_x_norm = bool(use_x_norm)
-        self.use_hidden_state = bool(use_hidden_state)
-        self.hidden_cond_mode = str(hidden_cond_mode)
-
-        in_dim = (8 if self.use_geo_features else 4) + (1 if self.use_x_norm else 0)
-
-        # Chỉ đăng ký buffer khi bật use_x_norm để checkpoint cũ load với strict=True
-        if self.use_x_norm:
-            self.register_buffer(
-                "x_norm_mean", torch.tensor(0.0, dtype=torch.float32), persistent=True
-            )
-            self.register_buffer(
-                "x_norm_std", torch.tensor(1.0, dtype=torch.float32), persistent=True
-            )
+        in_dim = 8 if self.use_geo_features else 4
 
         self.mlp_enc = nn.Sequential(
             nn.Linear(in_dim, d_model),
             nn.SiLU(),
             nn.Linear(d_model, d_model),
         )
-
-        if self.use_hidden_state:
-            out_h_dim = 2 * d_model if self.hidden_cond_mode == "film" else d_model
-            h_last = nn.Linear(hidden_bottleneck, out_h_dim)
-            nn.init.zeros_(h_last.weight)
-            nn.init.zeros_(h_last.bias)
-            self.h_proj = nn.Sequential(
-                nn.LayerNorm(d_hidden),
-                nn.Linear(d_hidden, hidden_bottleneck),
-                nn.SiLU(),
-                nn.Dropout(hidden_dropout) if hidden_dropout > 0.0 else nn.Identity(),
-                h_last,
-            )
-        else:
-            self.h_proj = None
-
         self.blocks = nn.ModuleList(
             [
                 GeoSetAttnBlock(
@@ -282,20 +229,13 @@ class KEOOperator(nn.Module):
         nn.init.zeros_(self.dec_fc2.weight)
         nn.init.zeros_(self.dec_fc2.bias)
 
-    def set_x_norm_stats(self, mean: float, std: float) -> None:
-        if self.use_x_norm:
-            self.x_norm_mean.fill_(float(mean))
-            self.x_norm_std.fill_(max(float(std), 1e-6))
-
     def forward(
         self,
-        topk_logits: torch.Tensor,                  # [B, K] fp32
-        mask_bool: torch.Tensor,                    # [B, K] bool hoặc 0/1
-        a_vec: torch.Tensor,                        # [B, K] fp32
-        c_mat: torch.Tensor,                        # [B, K, K] fp32
-        c_perp: torch.Tensor,                       # [B, K, K] fp32
-        h_t: Optional[torch.Tensor] = None,         # [B, d_hidden] (nếu use_hidden_state=True)
-        log_x_norm: Optional[torch.Tensor] = None,  # [B] hoặc [B, 1] (nếu use_x_norm=True)
+        topk_logits: torch.Tensor,  # [B, K] fp32
+        mask_bool: torch.Tensor,    # [B, K] bool hoặc 0/1
+        a_vec: torch.Tensor,        # [B, K] fp32
+        c_mat: torch.Tensor,        # [B, K, K] fp32
+        c_perp: torch.Tensor,       # [B, K, K] fp32
     ) -> torch.Tensor:
         z = topk_logits.float()
         log_p = F.log_softmax(z, dim=-1)
@@ -305,55 +245,34 @@ class KEOOperator(nn.Module):
         m_sym = m * 2.0 - 1.0
 
         if self.use_geo_features:
-            g_bar = (p * m).sum(dim=-1, keepdim=True)
-            ent = -(p * log_p).sum(dim=-1, keepdim=True)
-            w_sign = p * (m - g_bar)
+            g_bar = (p * m).sum(dim=-1, keepdim=True)           # [B, 1] khối lượng xanh Teacher
+            ent = -(p * log_p).sum(dim=-1, keepdim=True)        # [B, 1] entropy vị trí
+            w_sign = p * (m - g_bar)                            # [B, K] nguồn tuyến tính eNTK
             g_cos = torch.bmm(c_mat, w_sign.unsqueeze(-1)).squeeze(-1)
             g_perp = torch.bmm(c_perp, w_sign.unsqueeze(-1)).squeeze(-1)
-            feats = [
-                p,
-                ell * 0.1,
-                m_sym,
-                a_vec,
-                g_cos,
-                g_perp,
-                g_bar.expand_as(p),
-                ent.expand_as(p),
-            ]
+            u = torch.stack(
+                [
+                    p,
+                    ell * 0.1,
+                    m_sym,
+                    a_vec,
+                    g_cos,
+                    g_perp,
+                    g_bar.expand_as(p),
+                    ent.expand_as(p),
+                ],
+                dim=-1,
+            )  # [B, K, 8]
         else:
-            feats = [p, ell * 0.1, m_sym, a_vec]
+            u = torch.stack([p, ell * 0.1, m_sym, a_vec], dim=-1)  # [B, K, 4]
 
-        if self.use_x_norm:
-            if log_x_norm is None:
-                raise ValueError(
-                    "KEOOperator được cấu hình use_x_norm=True nhưng không nhận log_x_norm."
-                )
-            xn = log_x_norm.float()
-            if xn.ndim == 1:
-                xn = xn.unsqueeze(-1)
-            xn_normed = ((xn - self.x_norm_mean) / self.x_norm_std).clamp(-10.0, 10.0)
-            feats.append(xn_normed.expand_as(p))
-
-        u = torch.stack(feats, dim=-1)
         h = self.mlp_enc(u)
-
-        if self.use_hidden_state:
-            if h_t is None:
-                raise ValueError(
-                    "KEOOperator được cấu hình use_hidden_state=True nhưng không nhận h_t."
-                )
-            cond = self.h_proj(h_t.float())
-            if self.hidden_cond_mode == "film":
-                gamma_b, beta_b = cond.chunk(2, dim=-1)
-                h = h * (1.0 + gamma_b.unsqueeze(1)) + beta_b.unsqueeze(1)
-            else:
-                h = h + cond.unsqueeze(1)
-
         for blk in self.blocks:
             h = blk(h, c_mat, c_perp, ell)
 
         raw = self.dec_fc2(self.dec_act(self.dec_fc1(self.final_norm(h)))).squeeze(-1)
         if self.center_output:
+            # Loại bỏ hướng vô hiệu dịch hằng số của softmax trước khi đi qua tanh
             raw = raw - (p * raw).sum(dim=-1, keepdim=True)
         return self.delta_max * torch.tanh(raw)
 
@@ -363,15 +282,9 @@ class KEOOperator(nn.Module):
     ) -> Tuple["KEOOperator", dict]:
         blob = torch.load(ckpt_path, map_location="cpu", weights_only=False)
         cfg = dict(blob["model_config"])
-        # Tương thích ngược với các checkpoint v1 (4-dim) và v2 (8-dim, 0-hook)
+        # Tương thích ngược với checkpoint cũ (4-dim, không center_output)
         cfg.setdefault("use_geo_features", False)
         cfg.setdefault("center_output", False)
-        cfg.setdefault("use_x_norm", False)
-        cfg.setdefault("use_hidden_state", False)
-        cfg.setdefault("d_hidden", 0)
-        cfg.setdefault("hidden_bottleneck", 16)
-        cfg.setdefault("hidden_cond_mode", "film")
-        cfg.setdefault("hidden_dropout", 0.0)
         op = cls(**cfg).to(device)
         op.load_state_dict(blob["state_dict"])
         op.eval()
@@ -405,15 +318,10 @@ class KEOADFPProcessor(LogitsProcessor):
     def __call__(
         self, input_ids: torch.LongTensor, scores: torch.FloatTensor
     ) -> torch.FloatTensor:
-        if self.operator.use_x_norm or self.operator.use_hidden_state:
-            raise ValueError(
-                "Checkpoint này yêu cầu h_t hoặc ||x_t||_2; KEOADFPProcessor (0-hook) "
-                "chỉ hỗ trợ mô hình thuần Top-k logits."
-            )
         if input_ids.shape[1] < 2:
             return scores
 
-        bigrams = input_ids[:, -2:]
+        bigrams = input_ids[:, -2:]  # [B, 2]
         topk_vals, topk_ids = torch.topk(scores, k=self.k, dim=-1, sorted=True)
         topk_logits_f32 = topk_vals.float()
 
