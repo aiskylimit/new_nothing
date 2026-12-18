@@ -19,7 +19,7 @@ from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from keo_operator import KEOOperator, TeacherGeometry
-from utils.hashing import bigram_mask_for_ids, compute_mask_sha256
+from hashing import bigram_mask_for_ids, compute_mask_sha256
 
 
 def set_seed(seed: int) -> None:
