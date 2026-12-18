@@ -4,24 +4,25 @@ export VLLM_WORKER_MULTIPROC_METHOD=spawn
 
 # python test.py
 
-python step4_train_keo.py \
-  --train_cache cache/Distill-Qwen-7B/fd_cache_train.pt \
-  --val_cache cache/Distill-Qwen-7B/fd_cache_val.pt \
-  --extract_cache cache/Distill-Qwen-7B/teacher_extract_train.pt \
-  --out_dir checkpoints/keo_k64_tau0.10 \
-  --d_model 128 --use_ffn \
-  --k_train 64 --tau 0.10 --delta_reg 1e-3 \
-  --epochs 3 \
-  --batch_size 256 \
-  --log_steps 50 \
-  --attn_impl sdpa \
-  --teacher_model models/DeepSeek-R1-Distill-Qwen-7B \
-  --rollouts_path cache/rollouts_train_deepseek_qwen.jsonl.gz
+# python step4_train_keo.py \
+#   --train_cache cache/Distill-Qwen-7B/fd_cache_train.pt \
+#   --val_cache cache/Distill-Qwen-7B/fd_cache_val.pt \
+#   --extract_cache cache/Distill-Qwen-7B/teacher_extract_train.pt \
+#   --out_dir checkpoints/keo_k64_tau0.10 \
+#   --d_model 128 --use_ffn \
+#   --k_train 64 --tau 0.10 --delta_reg 1e-3 \
+#   --epochs 3 \
+#   --batch_size 256 \
+#   --log_steps 50 \
+#   --attn_impl sdpa \
+#   --teacher_model models/DeepSeek-R1-Distill-Qwen-7B \
+#   --rollouts_path cache/rollouts_train_deepseek_qwen.jsonl.gz
 
 
 # Run 1 (Ablation A): tạo cache mới có cả ||x_t||_2 + h_t, chỉ bật --use_x_norm (~40.6K params)
 python step4_train_keo.py \
   --train_cache cache/Distill-Qwen-7B/fd_cache_train.pt \
+  --val_cache cache/Distill-Qwen-7B/fd_cache_val.pt \
   --extract_cache cache/teacher_extract_train_h.pt \
   --teacher_model models/DeepSeek-R1-Distill-Qwen-7B \
   --rollouts_path cache/rollouts_train_deepseek_qwen.jsonl.gz \
@@ -34,6 +35,7 @@ python step4_train_keo.py \
 # Run 2 (Ablation B): tái dùng teacher_extract_train_h.pt, bật bottleneck h_t theo FiLM (~107.2K params)
 python step4_train_keo.py \
   --train_cache cache/Distill-Qwen-7B/fd_cache_train.pt \
+  --val_cache cache/Distill-Qwen-7B/fd_cache_val.pt \
   --extract_cache cache/teacher_extract_train_h.pt \
   --teacher_model models/DeepSeek-R1-Distill-Qwen-7B \
   --rollouts_path cache/rollouts_train_deepseek_qwen.jsonl.gz \
@@ -44,6 +46,7 @@ python step4_train_keo.py \
 
 python step4_train_keo.py \
   --train_cache cache/Distill-Qwen-7B/fd_cache_train.pt \
+  --val_cache cache/Distill-Qwen-7B/fd_cache_val.pt \
   --extract_cache cache/teacher_extract_train_h.pt \
   --teacher_model models/DeepSeek-R1-Distill-Qwen-7B \
   --rollouts_path cache/rollouts_train_deepseek_qwen.jsonl.gz \
@@ -55,6 +58,7 @@ python step4_train_keo.py \
 # Run 3 (Ablation A+B): bật cả --use_x_norm và --use_hidden_state (~107.3K params)
 python step4_train_keo.py \
   --train_cache cache/Distill-Qwen-7B/fd_cache_train.pt \
+  --val_cache cache/Distill-Qwen-7B/fd_cache_val.pt \
   --extract_cache cache/teacher_extract_train_h.pt \
   --teacher_model models/DeepSeek-R1-Distill-Qwen-7B \
   --rollouts_path cache/rollouts_train_deepseek_qwen.jsonl.gz \
@@ -65,6 +69,7 @@ python step4_train_keo.py \
 
 python step4_train_keo.py \
   --train_cache cache/Distill-Qwen-7B/fd_cache_train.pt \
+  --val_cache cache/Distill-Qwen-7B/fd_cache_val.pt \
   --extract_cache cache/teacher_extract_train_h.pt \
   --teacher_model models/DeepSeek-R1-Distill-Qwen-7B \
   --rollouts_path cache/rollouts_train_deepseek_qwen.jsonl.gz \
