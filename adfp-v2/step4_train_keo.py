@@ -18,7 +18,7 @@ import torch.nn.functional as F
 from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from keo_operator import KEOOperator, TeacherGeometry
+from models.keo_operator import KEOOperator, TeacherGeometry
 from hashing import bigram_mask_for_ids, compute_mask_sha256
 
 
