@@ -1,8 +1,4 @@
-#d
-#datasets
---hf-dataset openai/gsm8k /mnt/local/@PROJECT@/adfp-v2/datasets/gsm8k
---hf-dataset OpenAssistant/oasst1 /mnt/local/@PROJECT@/adfp-v2/datasets/oasst1
-
+#1 +120
 #adfp
 #v1
 
