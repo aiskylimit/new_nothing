@@ -31,8 +31,9 @@ TASK_MMLU_PRO_MATH="mmlu_pro_math"
 TASK_MMLU="mmlu_stem"
 TASK_Hendrycks_Math="hendrycks_math"
 ALL_TASKS="$TASK_GSM8K,$TASK_MINERVA,$TASK_SCIQ,$TASK_BBH,$TASK_MMLU,$TASK_GSM_PLUS,$TASK_MMLU_PRO_MATH,$TASK_MBPP,$TASK_Hendrycks_Math"
+LM_MATH_TASKS="$TASK_GSM8K,$TASK_GSM_PLUS,$TASK_MINERVA,$TASK_MMLU_PRO_MATH"
 
-MATH_TASKS="${MATH_TASKS:-math500,amc23,aime24,aime25,aime26}"
+MATH_TASKS="${MATH_TASKS:-math500,amc23,aime24}"
 MATH_EVAL_K="${MATH_EVAL_K:-8}"
 MATH_EVAL_TEMPERATURE="${MATH_EVAL_TEMPERATURE:-0.6}"
 MATH_EVAL_TOP_P="${MATH_EVAL_TOP_P:-0.95}"
@@ -65,12 +66,19 @@ if [[ "$EVAL_TASK" == "check" ]]; then
         math)
             "$PYTHON_BIN" scripts/eval/eval_math.py check --tasks "$MATH_TASKS"
             ;;
+        math_lm)
+            "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$LM_MATH_TASKS"
+            ;;
+        math_all)
+            "$PYTHON_BIN" scripts/eval/eval_math.py check --tasks "$MATH_TASKS"
+            "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$LM_MATH_TASKS"
+            ;;
         all)
             "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$ALL_TASKS"
             "$PYTHON_BIN" scripts/eval/eval_math.py check --tasks "$MATH_TASKS"
             ;;
         *)
-            printf 'Usage: %s check [general|math|all]\n' "$0" >&2
+            printf 'Usage: %s check [general|math|math_lm|math_all|all]\n' "$0" >&2
             exit 2
             ;;
     esac
@@ -78,9 +86,9 @@ if [[ "$EVAL_TASK" == "check" ]]; then
 fi
 
 case "$EVAL_TASK" in
-    run|general|math|all) ;;
+    run|general|math|math_lm|math_all|all) ;;
     *)
-        printf 'Usage: %s [run|general|math|all|check [general|math|all]]\n' "$0" >&2
+        printf 'Usage: %s [run|general|math|math_lm|math_all|all|check [general|math|math_lm|math_all|all]]\n' "$0" >&2
         exit 2
         ;;
 esac
@@ -192,6 +200,13 @@ run_general_eval() {
     run_eval "$TASK_MBPP" "${BASE_ARGS_CODE[@]}"
 }
 
+run_lm_math_eval() {
+    run_eval "$TASK_GSM8K" "${BASE_ARGS[@]}"
+    run_eval "$TASK_GSM_PLUS" "${BASE_ARGS[@]}"
+    run_eval "$TASK_MINERVA" "${BASE_ARGS[@]}"
+    run_eval "$TASK_MMLU_PRO_MATH" "${BASE_ARGS[@]}"
+}
+
 run_math_eval() {
     local cmd=(
         "$PYTHON_BIN" scripts/eval/eval_math.py run
@@ -222,6 +237,13 @@ case "$EVAL_TASK" in
         ;;
     math)
         run_math_eval
+        ;;
+    math_lm)
+        run_lm_math_eval
+        ;;
+    math_all)
+        run_math_eval
+        run_lm_math_eval
         ;;
     all)
         run_general_eval
