@@ -207,56 +207,86 @@ def gather_teacher_logits_one_pass(
     return geometry, out_logits
 
 
+def apply_delta_normalization(
+    delta: torch.Tensor,
+    lora_id: Optional[torch.Tensor],
+    stats: dict,
+    clip: bool = True,
+) -> torch.Tensor:
+    """Áp dụng thống kê p99 và sigma (tính từ TRAIN) lên split bất kỳ (train/val/test)."""
+    if delta.ndim == 3 or stats.get("ndim") == 3:
+        M = delta.shape[1]
+        parts = []
+        for j in range(M):
+            d = delta[:, j, :]
+            g = stats["groups"][f"m{j}"]
+            if clip:
+                norms = d.norm(dim=-1)
+                scale = (g["p99"] / norms.clamp_min(1e-12)).clamp_max(1.0)
+                d = d * scale.unsqueeze(-1)
+            parts.append(d / g["sigma"])
+        return torch.stack(parts, dim=0).mean(dim=0)
+
+    out = torch.empty_like(delta)
+    lid = torch.zeros(delta.shape[0], dtype=torch.long) if lora_id is None else lora_id.long()
+    global_p99 = float(stats["global_p99"])
+    global_sigma = float(stats["global_sigma"])
+
+    for m in torch.unique(lid).tolist():
+        sel = lid == m
+        g = stats["groups"].get(f"m{m}")
+        p99 = float(g["p99"]) if g is not None else global_p99
+        sigma = float(g["sigma"]) if g is not None else global_sigma
+        d = delta[sel]
+        if clip:
+            norms = d.norm(dim=-1)
+            scale = (p99 / norms.clamp_min(1e-12)).clamp_max(1.0)
+            d = d * scale.unsqueeze(-1)
+        out[sel] = d / sigma
+    return out
+
+
 def normalize_deltas_global(
     delta_train: torch.Tensor,
     delta_val: torch.Tensor,
     lora_id_train: Optional[torch.Tensor],
     lora_id_val: Optional[torch.Tensor],
     clip_quantile: float = 0.99,
+    clip_eval: bool = True,
 ) -> Tuple[torch.Tensor, torch.Tensor, dict]:
     """
     Chuẩn hóa toàn cục (tuyệt đối KHÔNG chuẩn hóa per-token):
       - Chỉ tính ngưỡng cắt L2 (p99) và độ lệch chuẩn toàn cục sigma_m trên TRAIN.
-      - Cắt ngoại lệ L2 tại p99 trên train, rồi chia cả train và val theo sigma_m.
+      - Cắt ngoại lệ L2 tại p99 trên train, rồi áp dụng đồng nhất (clip + chia sigma) lên val/test.
     """
-    stats = {"clip_quantile": clip_quantile, "groups": {}}
+    stats = {"clip_quantile": clip_quantile, "ndim": int(delta_train.ndim), "groups": {}}
 
     if delta_train.ndim == 3:
         M = delta_train.shape[1]
-        tr_parts, va_parts = [], []
         for j in range(M):
-            d_tr = delta_train[:, j, :].clone()
-            d_va = delta_val[:, j, :].clone()
+            d_tr = delta_train[:, j, :]
             norms = d_tr.norm(dim=-1)
             p99 = float(torch.quantile(norms, clip_quantile).item())
             scale = (p99 / norms.clamp_min(1e-12)).clamp_max(1.0)
             d_tr_clip = d_tr * scale.unsqueeze(-1)
             sigma = float(d_tr_clip.std().clamp_min(1e-12).item())
-
-            tr_parts.append(d_tr_clip / sigma)
-            va_parts.append(d_va / sigma)
             stats["groups"][f"m{j}"] = {"p99": p99, "sigma": sigma}
 
-        return (
-            torch.stack(tr_parts, dim=0).mean(dim=0),
-            torch.stack(va_parts, dim=0).mean(dim=0),
-            stats,
-        )
+        tr_out = apply_delta_normalization(delta_train, None, stats, clip=True)
+        va_out = apply_delta_normalization(delta_val, None, stats, clip=clip_eval)
+        return tr_out, va_out, stats
 
-    tr_out = torch.empty_like(delta_train)
-    va_out = torch.empty_like(delta_val)
+    lid_tr = torch.zeros(delta_train.shape[0], dtype=torch.long) if lora_id_train is None else lora_id_train.long()
+    lid_va = torch.zeros(delta_val.shape[0], dtype=torch.long) if lora_id_val is None else lora_id_val.long()
 
-    if lora_id_train is None:
-        lid_tr = torch.zeros(delta_train.shape[0], dtype=torch.long)
-        lid_va = torch.zeros(delta_val.shape[0], dtype=torch.long)
-    else:
-        lid_tr = lora_id_train.long()
-        lid_va = lora_id_val.long()
+    all_norms = delta_train.norm(dim=-1)
+    global_p99 = float(torch.quantile(all_norms, clip_quantile).item())
+    global_clip = delta_train * (global_p99 / all_norms.clamp_min(1e-12)).clamp_max(1.0).unsqueeze(-1)
+    global_sigma = float(global_clip.std().clamp_min(1e-12).item())
+    stats["global_p99"] = global_p99
+    stats["global_sigma"] = global_sigma
 
-    unique_m = torch.unique(lid_tr).tolist()
-    global_sigma_fallback = float(delta_train.std().clamp_min(1e-12).item())
-
-    for m in unique_m:
+    for m in torch.unique(lid_tr).tolist():
         sel_tr = lid_tr == m
         d_tr = delta_train[sel_tr]
         norms = d_tr.norm(dim=-1)
@@ -264,11 +294,7 @@ def normalize_deltas_global(
         scale = (p99 / norms.clamp_min(1e-12)).clamp_max(1.0)
         d_tr_clip = d_tr * scale.unsqueeze(-1)
         sigma = float(d_tr_clip.std().clamp_min(1e-12).item())
-
-        tr_out[sel_tr] = d_tr_clip / sigma
         sel_va = lid_va == m
-        if sel_va.any():
-            va_out[sel_va] = delta_val[sel_va] / sigma
         stats["groups"][f"m{m}"] = {
             "n_train": int(sel_tr.sum().item()),
             "n_val": int(sel_va.sum().item()),
@@ -276,10 +302,8 @@ def normalize_deltas_global(
             "sigma": sigma,
         }
 
-    seen_va = torch.isin(lid_va, torch.tensor(unique_m, dtype=torch.long))
-    if not bool(seen_va.all()):
-        va_out[~seen_va] = delta_val[~seen_va] / global_sigma_fallback
-
+    tr_out = apply_delta_normalization(delta_train, lora_id_train, stats, clip=True)
+    va_out = apply_delta_normalization(delta_val, lora_id_val, stats, clip=clip_eval)
     return tr_out, va_out, stats
 
 
@@ -368,6 +392,91 @@ def weighted_cosine_score(
     return float((num / den).mean().item())
 
 
+def project_to_exact_kl(
+    z: torch.Tensor,
+    delta_raw: torch.Tensor,
+    log_p: torch.Tensor,
+    p: torch.Tensor,
+    tau: float,
+    max_iters: int = 6,
+) -> Tuple[torch.Tensor, torch.Tensor, float]:
+    """Chuẩn hoá hướng delta_raw sao cho E[KL(softmax(z + s*delta_raw) || softmax(z))] == tau.
+
+    Giải s* bằng Newton trong log(s) (không grad) và lan truyền gradient qua
+    vi phân ẩn chính xác (implicit differentiation), tránh bẫy gradient chảy trực
+    tiếp qua phương sai q để triệt tiêu delta_raw.
+    """
+    with torch.no_grad():
+        dc = delta_raw - (p * delta_raw).sum(dim=-1, keepdim=True)
+        q = 0.5 * (p * dc.pow(2)).sum(dim=-1).mean()
+        if float(q.item()) < 1e-12:
+            return delta_raw, torch.zeros((), device=z.device, dtype=z.dtype), 1.0
+        tau_t = torch.tensor(float(tau), device=z.device, dtype=z.dtype)
+        s_star = torch.sqrt(tau_t / q.clamp_min(1e-12)).clamp(1e-4, 1e4)
+        for _ in range(max_iters):
+            d_try = s_star * delta_raw
+            lpt_try = F.log_softmax(z + d_try, dim=-1)
+            pt_try = lpt_try.exp()
+            kl_try = (pt_try * (lpt_try - log_p)).sum(dim=-1).mean()
+            if abs(float(kl_try.item()) - tau) <= 1e-4 * tau:
+                break
+            d_c = d_try - (pt_try * d_try).sum(dim=-1, keepdim=True)
+            dkl_dlogs = (pt_try * d_c.pow(2)).sum(dim=-1).mean().clamp_min(1e-8)
+            step_log = (
+                (torch.log(tau_t) - torch.log(kl_try.clamp_min(1e-12)))
+                * kl_try
+                / dkl_dlogs
+            ).clamp(-3.0, 3.0)
+            s_star = (s_star * torch.exp(step_log)).clamp(1e-4, 1e4)
+
+    delta_0 = s_star * delta_raw
+    lpt_0 = F.log_softmax(z + delta_0, dim=-1)
+    pt_0 = lpt_0.exp()
+    kl_0 = (pt_0 * (lpt_0 - log_p)).sum(dim=-1).mean()
+    with torch.no_grad():
+        d_c0 = delta_0 - (pt_0 * delta_0).sum(dim=-1, keepdim=True)
+        dkl_dlogs_0 = (pt_0 * d_c0.pow(2)).sum(dim=-1).mean().clamp_min(1e-8)
+
+    s_imp = s_star * (1.0 - (kl_0 - kl_0.detach()) / dkl_dlogs_0)
+    delta = s_imp * delta_raw
+    return delta, kl_0.detach(), float(s_star.item())
+
+
+@torch.no_grad()
+def compute_train_feature_stats(
+    operator: KEOOperator,
+    geometry: TeacherGeometry,
+    train_data: Dict[str, torch.Tensor],
+    batch_size: int,
+    device: torch.device,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Tính mean/std toàn cục trên tập TRAIN (không rò rỉ val/test) và lưu vào buffer."""
+    operator.eval()
+    N = train_data["topk_logits"].shape[0]
+    in_dim = int(operator.feat_mean.numel())
+    sum_u = torch.zeros(in_dim, dtype=torch.float64, device=device)
+    sum_sq = torch.zeros(in_dim, dtype=torch.float64, device=device)
+    count = 0
+
+    for s in range(0, N, batch_size):
+        e = min(s + batch_size, N)
+        tk_ids = train_data["topk_ids"][s:e].to(device, non_blocking=True)
+        z = train_data["topk_logits"][s:e].to(device, non_blocking=True)
+        mask = train_data["mask"][s:e].to(device, non_blocking=True)
+        a_vec, c_mat, c_perp = geometry.compute_geometry(tk_ids, z)
+        u, _, _ = operator.build_node_features(z, mask, a_vec, c_mat, c_perp)
+        u64 = u.to(torch.float64)
+        sum_u += u64.sum(dim=(0, 1))
+        sum_sq += (u64 * u64).sum(dim=(0, 1))
+        count += u.shape[0] * u.shape[1]
+
+    mean = (sum_u / max(count, 1)).float()
+    var = (sum_sq / max(count, 1) - (sum_u / max(count, 1)).pow(2)).clamp_min(1e-12)
+    std = torch.sqrt(var).float().clamp_min(1e-6)
+    operator.set_feature_stats(mean, std)
+    return mean.cpu(), std.cpu()
+
+
 @torch.no_grad()
 def evaluate_split(
     operator: KEOOperator,
@@ -376,6 +485,9 @@ def evaluate_split(
     batch_size: int,
     tau: float,
     device: torch.device,
+    target_key: str = "delta_norm",
+    calibrate_for_metrics: bool = False,
+    compute_breakdown: bool = True,
 ) -> dict:
     operator.eval()
     N, K = data["topk_logits"].shape
@@ -392,7 +504,7 @@ def evaluate_split(
         tk_ids = data["topk_ids"][s:e].to(device, non_blocking=True)
         z = data["topk_logits"][s:e].to(device, non_blocking=True)
         mask = data["mask"][s:e].to(device, non_blocking=True)
-        target = data["delta_norm"][s:e].to(device, non_blocking=True)
+        target = data[target_key][s:e].to(device, non_blocking=True)
 
         a_vec, c_mat, c_perp = geometry.compute_geometry(tk_ids, z)
         delta_psi = operator(z, mask, a_vec, c_mat, c_perp)
@@ -428,41 +540,63 @@ def evaluate_split(
         cos_all[s:e] = cos.cpu()
 
     z_gpu = data["topk_logits"].to(device, non_blocking=True)
-    t_gpu = data["delta_norm"].to(device, non_blocking=True)
+    t_gpu = data[target_key].to(device, non_blocking=True)
     gain_at_tau, kl_at_tau, scale_at_tau = gain_at_exact_kl(
         z_gpu, delta_pred_gpu, t_gpu, tau=tau
     )
+
+    if calibrate_for_metrics and scale_at_tau > 0.0:
+        gain_cal_all = torch.empty(N, dtype=torch.float32)
+        kl_cal_all = torch.empty(N, dtype=torch.float32)
+        for s in range(0, N, batch_size):
+            e = min(s + batch_size, N)
+            z_b = z_gpu[s:e]
+            t_b = t_gpu[s:e]
+            m_b = data["mask"][s:e].to(device, non_blocking=True).float()
+            d_cal = delta_pred_gpu[s:e] * scale_at_tau
+            lp = F.log_softmax(z_b, dim=-1)
+            p_b = lp.exp()
+            lpt = F.log_softmax(z_b + d_cal, dim=-1)
+            pt = lpt.exp()
+            gain_cal_all[s:e] = ((pt - p_b) * t_b).sum(dim=-1).cpu()
+            kl_cal_all[s:e] = (pt * (lpt - lp)).sum(dim=-1).cpu()
+            gshift_all[s:e] = ((pt - p_b) * m_b).sum(dim=-1).cpu()
+            delta_rms_all[s:e] = torch.sqrt((d_cal ** 2).mean(dim=-1)).cpu()
+        bd_gain, bd_kl = gain_cal_all, kl_cal_all
+    else:
+        bd_gain, bd_kl = gain_all, kl_all
 
     mean_gain = float(gain_all.mean().item())
     mean_kl = float(kl_all.mean().item())
 
     breakdown = {}
-    dom = data["domain_id"]
-    for d_id, d_name in [(0, "Math_Cot"), (1, "Logic")]:
-        sel = dom == d_id
-        if sel.any():
-            breakdown[d_name] = {
-                "n": int(sel.sum().item()),
-                "gain": float(gain_all[sel].mean().item()),
-                "kl": float(kl_all[sel].mean().item()),
-                "cos": float(cos_all[sel].mean().item()),
-                "green_shift": float(gshift_all[sel].mean().item()),
-            }
+    if compute_breakdown:
+        dom = data["domain_id"]
+        for d_id, d_name in [(0, "Math_Cot"), (1, "Logic")]:
+            sel = dom == d_id
+            if sel.any():
+                breakdown[d_name] = {
+                    "n": int(sel.sum().item()),
+                    "gain": float(bd_gain[sel].mean().item()),
+                    "kl": float(bd_kl[sel].mean().item()),
+                    "cos": float(cos_all[sel].mean().item()),
+                    "green_shift": float(gshift_all[sel].mean().item()),
+                }
 
-    ent = data["teacher_entropy"].float()
-    for b_name, sel in [
-        ("ent_low", ent < 0.5),
-        ("ent_mid", (ent >= 0.5) & (ent < 1.5)),
-        ("ent_high", ent >= 1.5),
-    ]:
-        if sel.any():
-            breakdown[b_name] = {
-                "n": int(sel.sum().item()),
-                "gain": float(gain_all[sel].mean().item()),
-                "kl": float(kl_all[sel].mean().item()),
-                "cos": float(cos_all[sel].mean().item()),
-                "green_shift": float(gshift_all[sel].mean().item()),
-            }
+        ent = data["teacher_entropy"].float()
+        for b_name, sel in [
+            ("ent_low", ent < 0.5),
+            ("ent_mid", (ent >= 0.5) & (ent < 1.5)),
+            ("ent_high", ent >= 1.5),
+        ]:
+            if sel.any():
+                breakdown[b_name] = {
+                    "n": int(sel.sum().item()),
+                    "gain": float(bd_gain[sel].mean().item()),
+                    "kl": float(bd_kl[sel].mean().item()),
+                    "cos": float(cos_all[sel].mean().item()),
+                    "green_shift": float(gshift_all[sel].mean().item()),
+                }
 
     return {
         "learn_loss": -mean_gain,
@@ -488,12 +622,13 @@ def run_val_benchmark(
     batch_size: int,
     tau: float,
     device: torch.device,
+    target_key: str = "delta_norm",
 ) -> Dict[str, dict]:
     """Đối chiếu Radioactive / Analytical C / Analytical C_perp / KEO-ADFP / Oracle tại đúng KL == tau."""
     operator.eval()
     N, K = val_data["topk_logits"].shape
     z = val_data["topk_logits"].to(device)
-    t = val_data["delta_norm"].to(device)
+    t = val_data[target_key].to(device)
     m = val_data["mask"].to(device).float()
     log_p = F.log_softmax(z, dim=-1)
     p = log_p.exp()
@@ -535,6 +670,100 @@ def run_val_benchmark(
     return results
 
 
+def _slice_blob_split(
+    topk_full: torch.Tensor,
+    logits_full: torch.Tensor,
+    mask_full: torch.Tensor,
+    delta_full: torch.Tensor,
+    meta: dict,
+    idx: Optional[torch.Tensor],
+    k: int,
+) -> dict:
+    lid = meta.get("proxy_lora_id", None)
+    if idx is None:
+        return {
+            "topk_ids": topk_full[:, :k].to(torch.int32),
+            "topk_logits": logits_full[:, :k],
+            "mask": mask_full[:, :k],
+            "delta_raw": delta_full[..., :k],
+            "domain_id": meta["domain_id"],
+            "teacher_entropy": meta["teacher_entropy"],
+            "proxy_lora_id": lid,
+        }
+    return {
+        "topk_ids": topk_full[idx, :k].to(torch.int32),
+        "topk_logits": logits_full[idx, :k],
+        "mask": mask_full[idx, :k],
+        "delta_raw": delta_full[idx, ..., :k],
+        "domain_id": meta["domain_id"][idx],
+        "teacher_entropy": meta["teacher_entropy"][idx],
+        "proxy_lora_id": lid[idx] if lid is not None else None,
+    }
+
+
+def maybe_move_split_to_device(
+    split_dict: Optional[Dict[str, torch.Tensor]],
+    device: torch.device,
+    name: str,
+    enabled: bool = True,
+) -> Optional[Dict[str, torch.Tensor]]:
+    if split_dict is None or not enabled or device.type != "cuda":
+        return split_dict
+    gpu_keys = ("topk_ids", "topk_logits", "mask", "delta_norm", "delta_norm_unclipped")
+    moved = {}
+    try:
+        for k_name, v in split_dict.items():
+            if k_name in gpu_keys and isinstance(v, torch.Tensor):
+                moved[k_name] = v.to(device, non_blocking=True)
+            else:
+                moved[k_name] = v
+        return moved
+    except RuntimeError as exc:
+        if "out of memory" in str(exc).lower():
+            torch.cuda.empty_cache()
+            print(f"[Data] GPU OOM while preloading {name}; keeping {name} on CPU.")
+            return split_dict
+        raise
+
+
+def build_optimizer_param_groups(operator: KEOOperator, weight_decay: float) -> List[dict]:
+    """Tách param groups: không áp weight_decay cho bias, LayerNorm, beta1/beta2/gamma."""
+    decay_params, no_decay_params = [], []
+    for name, param in operator.named_parameters():
+        if not param.requires_grad:
+            continue
+        leaf = name.rsplit(".", 1)[-1]
+        if (
+            param.ndim <= 1
+            or name.endswith(".bias")
+            or leaf == "bias"
+            or "norm" in name.lower()
+            or leaf in {"beta1", "beta2", "gamma"}
+        ):
+            no_decay_params.append(param)
+        else:
+            decay_params.append(param)
+    return [
+        {"params": decay_params, "weight_decay": weight_decay},
+        {"params": no_decay_params, "weight_decay": 0.0},
+    ]
+
+
+def print_benchmark(title: str, bench: Dict[str, dict]) -> None:
+    print(title)
+    rad_g = bench["Radioactive (m_sym)"]["gain_at_tau"]
+    ora_g = bench["Oracle (exact Delta)"]["gain_at_tau"]
+    for name, st in bench.items():
+        rel_rad = (st["gain_at_tau"] / max(rad_g, 1e-12) - 1.0) * 100.0
+        print(
+            f"  {name:26s} | gain={st['gain_at_tau']:.4f} ({rel_rad:+5.1f}% vs Rad) "
+            f"| eff={st['eff_at_tau']:.2f} | cos={st['cos']:.4f} | s={st['scale_at_tau']:.3f}"
+        )
+    keo_g = bench["KEO-ADFP (best)"]["gain_at_tau"]
+    gap_pct = (keo_g - rad_g) / max(ora_g - rad_g, 1e-12) * 100.0
+    print(f"  --> KEO captures {gap_pct:.1f}% of the Radioactive-to-Oracle gap.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     # Dữ liệu
@@ -555,6 +784,7 @@ def main():
         help="Đường dẫn lưu/tái dùng topk_logits + TeacherGeometry để sweep ablation không phải load lại Teacher.",
     )
     parser.add_argument("--out_dir", type=str, default="checkpoints/keo_tau0.10")
+    parser.add_argument("--cpu_dataset", action="store_true", help="Giữ tensor dữ liệu trên CPU thay vì preload lên GPU.")
 
     # Kiến trúc KEOOperator
     parser.add_argument("--k_train", type=int, default=64, help="Số ứng viên Top-k (<= k_cache, VD: 50, 64, 128)")
@@ -568,31 +798,49 @@ def main():
     parser.add_argument("--no_ell_bias", action="store_true", help="Ablation: tắt bias gamma * ell")
     parser.add_argument("--no_geo_features", action="store_true", help="Ablation: chỉ dùng 4 đặc trưng nút gốc")
     parser.add_argument("--no_center_output", action="store_true", help="Ablation: tắt trừ trung bình p-weighted trước tanh")
+    parser.add_argument("--no_feat_norm", action="store_true", help="Tắt chuẩn hóa mean/std đặc trưng đầu vào trên tập train")
 
-    # Tối ưu Primal-Dual trên Reverse KL & Điều chuẩn biên độ
+    # Tối ưu mục tiêu (Exact-KL mặc định hoặc Primal-Dual đã sửa) & Điều chuẩn biên độ
+    parser.add_argument(
+        "--loss_mode",
+        type=str,
+        default="exact_kl",
+        choices=["exact_kl", "primal_dual"],
+        help="exact_kl: chuẩn hóa hướng ngay trong forward tại KL==tau; primal_dual: giữ beta log-space.",
+    )
     parser.add_argument("--tau", type=float, default=0.10, help="Ngân sách Reverse KL mục tiêu (VD: 0.05, 0.10, 0.20)")
-    parser.add_argument("--delta_reg", type=float, default=1e-3, help="Hệ số phạt L2 trên delta_psi chống trôi d_rms")
+    parser.add_argument("--delta_reg", type=float, default=1e-3, help="Hệ số phạt L2 trên delta cuối chống trôi tail tokens")
     parser.add_argument("--beta_init", type=float, default=1.0)
     parser.add_argument("--beta_min", type=float, default=0.01)
     parser.add_argument("--beta_max", type=float, default=50.0)
-    parser.add_argument("--eta_beta", type=float, default=0.25)
-    parser.add_argument("--kl_ema_decay", type=float, default=0.90)
-    parser.add_argument("--kl_tol_rel", type=float, default=0.15, help="Dải dung sai hiệu chỉnh KL của best ckpt: |val_kl - tau| <= tol")
+    parser.add_argument("--eta_beta", type=float, default=0.25, help="(Legacy arg, giữ tương thích CLI)")
+    parser.add_argument("--eta_beta_log", type=float, default=0.02, help="Tốc độ cập nhật log-space beta cho primal_dual")
+    parser.add_argument("--beta_warmup_epochs", type=int, default=1, help="Số epoch đầu đóng băng beta trong primal_dual")
+    parser.add_argument("--kl_ema_decay", type=float, default=0.98)
+    parser.add_argument("--kl_tol_rel", type=float, default=0.15, help="(Legacy arg, giữ tương thích CLI)")
 
     # Siêu tham số huấn luyện & logging
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch_size", type=int, default=256)
-    parser.add_argument("--lr", type=float, default=2e-3)
+    parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--min_lr", type=float, default=1e-4)
+    parser.add_argument("--warmup_ratio", type=float, default=0.05)
+    parser.add_argument("--adam_beta2", type=float, default=0.98)
     parser.add_argument("--weight_decay", type=float, default=1e-4)
     parser.add_argument("--max_grad_norm", type=float, default=1.0)
     parser.add_argument("--clip_quantile", type=float, default=0.99)
     parser.add_argument("--log_steps", type=int, default=10, help="Ghi log console + train_steps.jsonl mỗi N step")
+    parser.add_argument("--eval_steps", type=int, default=250, help="Đo gain_at_tau định kỳ trên train subset + val mỗi N step (0 để tắt)")
+    parser.add_argument("--train_eval_size", type=int, default=20000, help="Số mẫu cố định của tập train để theo dõi gain_at_tau")
     parser.add_argument("--teacher_batch_size", type=int, default=16)
     parser.add_argument("--lm_head_chunk", type=int, default=256)
     parser.add_argument("--attn_impl", type=str, default="sdpa", choices=["sdpa", "eager"])
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
+
+    if torch.cuda.is_available():
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
 
     set_seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -677,24 +925,12 @@ def main():
     # 3. Cắt về k_train và tách train / val
     k = args.k_train
     if va_blob is not None:
-        train_raw = {
-            "topk_ids": tr_topk_full[:, :k],
-            "topk_logits": gathered_logits["train"][:, :k],
-            "mask": tr_mask_full[:, :k],
-            "delta_raw": tr_delta_full[..., :k],
-            "domain_id": tr_blob["meta"]["domain_id"],
-            "teacher_entropy": tr_blob["meta"]["teacher_entropy"],
-            "proxy_lora_id": tr_blob["meta"].get("proxy_lora_id", None),
-        }
-        val_raw = {
-            "topk_ids": va_topk_full[:, :k],
-            "topk_logits": gathered_logits["val"][:, :k],
-            "mask": va_mask_full[:, :k],
-            "delta_raw": va_delta_full[..., :k],
-            "domain_id": va_blob["meta"]["domain_id"],
-            "teacher_entropy": va_blob["meta"]["teacher_entropy"],
-            "proxy_lora_id": va_blob["meta"].get("proxy_lora_id", None),
-        }
+        train_raw = _slice_blob_split(
+            tr_topk_full, gathered_logits["train"], tr_mask_full, tr_delta_full, tr_blob["meta"], None, k
+        )
+        val_raw = _slice_blob_split(
+            va_topk_full, gathered_logits["val"], va_mask_full, va_delta_full, va_blob["meta"], None, k
+        )
     else:
         tr_idx, va_idx = split_train_val_by_sample_id(
             tr_blob["meta"]["sample_id"], args.val_split_ratio, args.seed
@@ -709,34 +945,26 @@ def main():
             f"train={len(tr_idx)} ({len(tr_sids)} seqs), val={len(va_idx)} ({len(va_sids)} seqs)"
         )
 
-        lid_all = tr_blob["meta"].get("proxy_lora_id", None)
-        train_raw = {
-            "topk_ids": tr_topk_full[tr_idx, :k],
-            "topk_logits": gathered_logits["train"][tr_idx, :k],
-            "mask": tr_mask_full[tr_idx, :k],
-            "delta_raw": tr_delta_full[tr_idx, ..., :k],
-            "domain_id": tr_blob["meta"]["domain_id"][tr_idx],
-            "teacher_entropy": tr_blob["meta"]["teacher_entropy"][tr_idx],
-            "proxy_lora_id": lid_all[tr_idx] if lid_all is not None else None,
-        }
-        val_raw = {
-            "topk_ids": tr_topk_full[va_idx, :k],
-            "topk_logits": gathered_logits["train"][va_idx, :k],
-            "mask": tr_mask_full[va_idx, :k],
-            "delta_raw": tr_delta_full[va_idx, ..., :k],
-            "domain_id": tr_blob["meta"]["domain_id"][va_idx],
-            "teacher_entropy": tr_blob["meta"]["teacher_entropy"][va_idx],
-            "proxy_lora_id": lid_all[va_idx] if lid_all is not None else None,
-        }
+        train_raw = _slice_blob_split(
+            tr_topk_full, gathered_logits["train"], tr_mask_full, tr_delta_full, tr_blob["meta"], tr_idx, k
+        )
+        val_raw = _slice_blob_split(
+            tr_topk_full, gathered_logits["train"], tr_mask_full, tr_delta_full, tr_blob["meta"], va_idx, k
+        )
 
-    # 4. Chuẩn hóa toàn cục theo từng adapter (p99 + sigma chỉ tính trên TRAIN)
+    # 4. Chuẩn hóa toàn cục theo từng adapter (p99 + sigma chỉ tính trên TRAIN, áp dụng đồng nhất cho val)
     delta_tr_norm, delta_va_norm, norm_stats = normalize_deltas_global(
         train_raw["delta_raw"],
         val_raw["delta_raw"],
         train_raw["proxy_lora_id"],
         val_raw["proxy_lora_id"],
         clip_quantile=args.clip_quantile,
+        clip_eval=True,
     )
+    delta_va_unclipped = apply_delta_normalization(
+        val_raw["delta_raw"], val_raw["proxy_lora_id"], norm_stats, clip=False
+    )
+
     train_data = {
         "topk_ids": train_raw["topk_ids"],
         "topk_logits": train_raw["topk_logits"],
@@ -750,9 +978,19 @@ def main():
         "topk_logits": val_raw["topk_logits"],
         "mask": val_raw["mask"],
         "delta_norm": delta_va_norm,
+        "delta_norm_unclipped": delta_va_unclipped,
         "domain_id": val_raw["domain_id"],
         "teacher_entropy": val_raw["teacher_entropy"],
     }
+
+    # Giải phóng tensor raw CPU không còn dùng trước khi preload lên GPU
+    del train_raw, val_raw
+    gc.collect()
+
+    preload_gpu = (not args.cpu_dataset) and (device.type == "cuda")
+    train_data = maybe_move_split_to_device(train_data, device, "train", enabled=preload_gpu)
+    val_data = maybe_move_split_to_device(val_data, device, "val", enabled=preload_gpu)
+    print(f"[Data] train_device={train_data['topk_logits'].device} | val_device={val_data['topk_logits'].device}")
 
     # 5. Khởi tạo toán tử KEOOperator
     operator = KEOOperator(
@@ -766,53 +1004,106 @@ def main():
         use_ell_bias=not args.no_ell_bias,
         use_geo_features=not args.no_geo_features,
         center_output=not args.no_center_output,
+        zero_init_output=(args.loss_mode == "primal_dual"),
     ).to(device)
+
+    if not args.no_feat_norm:
+        f_mean, f_std = compute_train_feature_stats(
+            operator, geometry, train_data, max(args.batch_size, 512), device
+        )
+        print(
+            "[FeatNorm] train-only mean="
+            + np.array2string(f_mean.numpy(), precision=3, suppress_small=True)
+            + " std="
+            + np.array2string(f_std.numpy(), precision=3, suppress_small=True)
+        )
 
     n_params = sum(p.numel() for p in operator.parameters())
     print(
         f"[Model] KEOOperator params={n_params:,} | k={k} | tau={args.tau} | "
-        f"delta_reg={args.delta_reg:.1e} | cfg={operator.config}"
+        f"loss_mode={args.loss_mode} | delta_reg={args.delta_reg:.1e} | cfg={operator.config}"
     )
 
     N_tr = train_data["topk_logits"].shape[0]
     steps_per_epoch = max(1, (N_tr + args.batch_size - 1) // args.batch_size)
     total_steps = max(1, args.epochs * steps_per_epoch)
+    warm_steps = int(round(args.warmup_ratio * total_steps))
+    eta_min = min(args.min_lr, args.lr)
 
+    param_groups = build_optimizer_param_groups(operator, args.weight_decay)
     optimizer = torch.optim.AdamW(
-        operator.parameters(), lr=args.lr, weight_decay=args.weight_decay
+        param_groups, lr=args.lr, betas=(0.9, args.adam_beta2)
     )
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-        optimizer, T_max=total_steps, eta_min=args.min_lr
-    )
+    if 0 < warm_steps < total_steps:
+        scheduler = torch.optim.lr_scheduler.SequentialLR(
+            optimizer,
+            schedulers=[
+                torch.optim.lr_scheduler.LinearLR(
+                    optimizer, start_factor=1e-2, end_factor=1.0, total_iters=warm_steps
+                ),
+                torch.optim.lr_scheduler.CosineAnnealingLR(
+                    optimizer, T_max=total_steps - warm_steps, eta_min=eta_min
+                ),
+            ],
+            milestones=[warm_steps],
+        )
+    else:
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer, T_max=total_steps, eta_min=eta_min
+        )
 
-    # Kiểm tra Zero-Init Identity ở epoch 0
-    val_init = evaluate_split(operator, geometry, val_data, args.batch_size, args.tau, device)
+    # Tập con cố định trên train để theo dõi gain_at_tau (không bị nhiễu mini-batch)
+    n_tr_eval = min(N_tr, args.train_eval_size)
+    g_sub = torch.Generator().manual_seed(args.seed)
+    sub_idx = torch.randperm(N_tr, generator=g_sub)[:n_tr_eval]
+    sub_idx_dev = sub_idx.to(train_data["topk_logits"].device)
+    train_eval_sub = {
+        "topk_ids": train_data["topk_ids"][sub_idx_dev],
+        "topk_logits": train_data["topk_logits"][sub_idx_dev],
+        "mask": train_data["mask"][sub_idx_dev],
+        "delta_norm": train_data["delta_norm"][sub_idx_dev],
+        "domain_id": train_data["domain_id"][sub_idx],
+        "teacher_entropy": train_data["teacher_entropy"][sub_idx],
+    }
+
+    # Kiểm tra ở epoch 0
+    calibrate_eval = (args.loss_mode == "exact_kl")
+    val_init = evaluate_split(
+        operator, geometry, val_data, args.batch_size, args.tau, device,
+        calibrate_for_metrics=calibrate_eval,
+    )
     print(
-        f"[Epoch 00] val_gain={val_init['gain']:.5f} | val_kl={val_init['kl']:.6f} "
-        f"(Zero-Init check)"
+        f"[Epoch 00] val_gain@tau={val_init['gain_at_tau']:.5f} | cos={val_init['cos']:.4f} "
+        f"| raw_gain={val_init['gain']:.5f} | raw_kl={val_init['kl']:.6f} (Init check)"
     )
 
-    # 6. Vòng lặp huấn luyện Primal-Dual trên Reverse KL
+    # 6. Vòng lặp huấn luyện
     beta = float(args.beta_init)
     kl_ema: Optional[float] = None
-    kl_tol = max(0.005, args.tau * args.kl_tol_rel)
 
-    best_in_band_score = -1e18
-    best_fallback_score = -1e18
+    best_val_score = -1e18
     best_ckpt_path = os.path.join(args.out_dir, "keo_best.pt")
     last_ckpt_path = os.path.join(args.out_dir, "keo_last.pt")
     step_log_path = os.path.join(args.out_dir, "train_steps.jsonl")
+    eval_log_path = os.path.join(args.out_dir, "eval_steps.jsonl")
     history = []
+    eval_history = []
 
     global_step = 0
     win_loss = win_gain = win_kl = win_gnorm = win_drms = 0.0
     win_n = 0
     t_start = time.time()
+    data_device = train_data["topk_logits"].device
 
     def _build_ckpt_payload(epoch_i: int, val_metrics: dict) -> dict:
+        sd = {k_n: v.detach().cpu().clone() for k_n, v in operator.state_dict().items()}
+        if args.loss_mode == "exact_kl" and val_metrics.get("scale_at_tau", 0.0) > 0:
+            sd["output_scale"] = torch.tensor(
+                float(val_metrics["scale_at_tau"]), dtype=torch.float32
+            )
         return {
             "model_config": operator.config,
-            "state_dict": {k_n: v.cpu() for k_n, v in operator.state_dict().items()},
+            "state_dict": sd,
             "train_args": vars(args),
             "teacher_model": teacher_model,
             "k_train": k,
@@ -829,10 +1120,23 @@ def main():
             },
         }
 
-    with open(step_log_path, "w", encoding="utf-8") as step_f:
+    def _maybe_save_best(epoch_i: int, val_metrics: dict) -> str:
+        nonlocal best_val_score
+        score_exact = float(val_metrics["gain_at_tau"])
+        if score_exact > best_val_score:
+            best_val_score = score_exact
+            torch.save(_build_ckpt_payload(epoch_i, val_metrics), best_ckpt_path)
+            return " *BEST*"
+        return ""
+
+    val_m = val_init
+    with (
+        open(step_log_path, "w", encoding="utf-8") as step_f,
+        open(eval_log_path, "w", encoding="utf-8") as eval_f,
+    ):
         for epoch in range(1, args.epochs + 1):
             operator.train()
-            perm = torch.randperm(N_tr)
+            perm = torch.randperm(N_tr, device=data_device)
             tr_gain_sum, tr_kl_sum, tr_count = 0.0, 0.0, 0
 
             for s in range(0, N_tr, args.batch_size):
@@ -843,17 +1147,30 @@ def main():
                 target = train_data["delta_norm"][idx].to(device, non_blocking=True)
 
                 a_vec, c_mat, c_perp = geometry.compute_geometry(tk_ids, z)
-                delta_psi = operator(z, mask, a_vec, c_mat, c_perp)
+                delta_raw = operator(z, mask, a_vec, c_mat, c_perp)
 
                 log_p = F.log_softmax(z, dim=-1)
                 p = log_p.exp()
-                log_p_tilde = F.log_softmax(z + delta_psi, dim=-1)
-                p_tilde = log_p_tilde.exp()
 
-                l_learn = -((p_tilde - p) * target).sum(dim=-1).mean()
-                l_kl = (p_tilde * (log_p_tilde - log_p)).sum(dim=-1).mean()
-                l_reg = args.delta_reg * (delta_psi ** 2).mean() if args.delta_reg > 0 else 0.0
-                loss = l_learn + beta * l_kl + l_reg
+                if args.loss_mode == "exact_kl":
+                    delta, l_kl_detach, _ = project_to_exact_kl(
+                        z, delta_raw, log_p, p, args.tau
+                    )
+                    log_p_tilde = F.log_softmax(z + delta, dim=-1)
+                    p_tilde = log_p_tilde.exp()
+                    l_learn = -((p_tilde - p) * target).sum(dim=-1).mean()
+                    l_reg = args.delta_reg * (delta ** 2).mean() if args.delta_reg > 0 else 0.0
+                    loss = l_learn + l_reg
+                    kl_val = float(l_kl_detach.item())
+                else:
+                    delta = delta_raw
+                    log_p_tilde = F.log_softmax(z + delta, dim=-1)
+                    p_tilde = log_p_tilde.exp()
+                    l_learn = -((p_tilde - p) * target).sum(dim=-1).mean()
+                    l_kl = (p_tilde * (log_p_tilde - log_p)).sum(dim=-1).mean()
+                    l_reg = args.delta_reg * (delta ** 2).mean() if args.delta_reg > 0 else 0.0
+                    loss = l_learn + beta * l_kl + l_reg
+                    kl_val = float(l_kl.detach().item())
 
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
@@ -866,21 +1183,22 @@ def main():
                 scheduler.step()
                 global_step += 1
 
-                kl_val = float(l_kl.detach().item())
                 gain_val = -float(l_learn.detach().item())
                 loss_val = float(loss.detach().item())
-                drms_val = float(torch.sqrt((delta_psi.detach() ** 2).mean()).item())
+                drms_val = float(torch.sqrt((delta.detach() ** 2).mean()).item())
 
                 kl_ema = kl_val if kl_ema is None else (
                     args.kl_ema_decay * kl_ema + (1.0 - args.kl_ema_decay) * kl_val
                 )
-                beta = float(
-                    np.clip(
-                        beta + args.eta_beta * (kl_ema - args.tau),
-                        args.beta_min,
-                        args.beta_max,
+                if args.loss_mode == "primal_dual" and epoch > args.beta_warmup_epochs:
+                    err = float(np.clip(kl_ema / max(args.tau, 1e-8) - 1.0, -1.0, 1.0))
+                    beta = float(
+                        np.clip(
+                            beta * np.exp(args.eta_beta_log * err),
+                            args.beta_min,
+                            args.beta_max,
+                        )
                     )
-                )
 
                 bs = idx.numel()
                 tr_gain_sum += gain_val * bs
@@ -921,27 +1239,47 @@ def main():
                     win_loss = win_gain = win_kl = win_gnorm = win_drms = 0.0
                     win_n = 0
 
-            val_m = evaluate_split(operator, geometry, val_data, args.batch_size, args.tau, device)
-            tr_gain = tr_gain_sum / tr_count
-            tr_kl = tr_kl_sum / tr_count
+                if args.eval_steps > 0 and (global_step % args.eval_steps == 0):
+                    tr_sub_m = evaluate_split(
+                        operator, geometry, train_eval_sub, args.batch_size, args.tau, device,
+                        calibrate_for_metrics=calibrate_eval, compute_breakdown=False,
+                    )
+                    val_step_m = evaluate_split(
+                        operator, geometry, val_data, args.batch_size, args.tau, device,
+                        calibrate_for_metrics=calibrate_eval,
+                    )
+                    operator.train()
+                    saved_tag = _maybe_save_best(epoch, val_step_m)
+                    lr_now = float(optimizer.param_groups[0]["lr"])
+                    ev_rec = {
+                        "step": global_step,
+                        "epoch": epoch,
+                        "lr": lr_now,
+                        "train_sub_gain_at_tau": tr_sub_m["gain_at_tau"],
+                        "train_sub_cos": tr_sub_m["cos"],
+                        "val_gain_at_tau": val_step_m["gain_at_tau"],
+                        "val_cos": val_step_m["cos"],
+                        "val_scale_at_tau": val_step_m["scale_at_tau"],
+                        "elapsed_s": time.time() - t_start,
+                    }
+                    eval_history.append(ev_rec)
+                    eval_f.write(json.dumps(ev_rec) + "\n")
+                    eval_f.flush()
+                    print(
+                        f"  [Eval @ Step {global_step:05d}] "
+                        f"tr_sub_gain@tau={tr_sub_m['gain_at_tau']:.4f} (cos={tr_sub_m['cos']:.4f}) | "
+                        f"val_gain@tau={val_step_m['gain_at_tau']:.4f} (cos={val_step_m['cos']:.4f}, "
+                        f"s={val_step_m['scale_at_tau']:.3f}){saved_tag}"
+                    )
 
-            # Chọn *BEST* công bằng theo gain_at_tau (tại chính xác KL == tau) trong dải KL hiệu chỉnh
-            in_band = abs(val_m["kl"] - args.tau) <= kl_tol
-            score_exact = val_m["gain_at_tau"]
+            val_m = evaluate_split(
+                operator, geometry, val_data, args.batch_size, args.tau, device,
+                calibrate_for_metrics=calibrate_eval,
+            )
+            tr_gain = tr_gain_sum / max(tr_count, 1)
+            tr_kl = tr_kl_sum / max(tr_count, 1)
 
-            saved_tag = ""
-            save_now = False
-            if in_band and score_exact > best_in_band_score:
-                best_in_band_score = score_exact
-                save_now = True
-                saved_tag = " *BEST*"
-            elif best_in_band_score <= -1e17 and score_exact > best_fallback_score:
-                best_fallback_score = score_exact
-                save_now = True
-                saved_tag = " *BEST(fallback)*"
-
-            if save_now:
-                torch.save(_build_ckpt_payload(epoch, val_m), best_ckpt_path)
+            saved_tag = _maybe_save_best(epoch, val_m)
 
             rec = {
                 "step": global_step,
@@ -975,24 +1313,19 @@ def main():
     # 7. Tổng kết & Đối chiếu công bằng trên best checkpoint tại chính xác KL == tau
     elapsed = time.time() - t_start
     best_op, best_blob = KEOOperator.from_checkpoint(best_ckpt_path, device=device)
-    bench = run_val_benchmark(best_op, geometry, val_data, args.batch_size, args.tau, device)
+    val_bench = run_val_benchmark(
+        best_op, geometry, val_data, args.batch_size, args.tau, device, target_key="delta_norm"
+    )
+    val_bench_unclipped = run_val_benchmark(
+        best_op, geometry, val_data, args.batch_size, args.tau, device, target_key="delta_norm_unclipped"
+    )
 
     print(
         f"\n[Done] Finished in {elapsed:.1f}s | Best ckpt -> {best_ckpt_path} "
         f"(epoch={best_blob['epoch']}, step={best_blob['global_step']})"
     )
-    print(f"[Val Benchmark @ exact KL={args.tau:.4f}]")
-    rad_g = bench["Radioactive (m_sym)"]["gain_at_tau"]
-    ora_g = bench["Oracle (exact Delta)"]["gain_at_tau"]
-    for name, st in bench.items():
-        rel_rad = (st["gain_at_tau"] / max(rad_g, 1e-12) - 1.0) * 100.0
-        print(
-            f"  {name:26s} | gain={st['gain_at_tau']:.4f} ({rel_rad:+5.1f}% vs Rad) "
-            f"| eff={st['eff_at_tau']:.2f} | cos={st['cos']:.4f} | s={st['scale_at_tau']:.3f}"
-        )
-    keo_g = bench["KEO-ADFP (best)"]["gain_at_tau"]
-    gap_pct = (keo_g - rad_g) / max(ora_g - rad_g, 1e-12) * 100.0
-    print(f"  --> KEO captures {gap_pct:.1f}% of the Radioactive-to-Oracle gap.")
+    print_benchmark(f"[Val Benchmark (clipped p99) @ exact KL={args.tau:.4f}]", val_bench)
+    print_benchmark(f"[Val Benchmark (unclipped) @ exact KL={args.tau:.4f}]", val_bench_unclipped)
 
     print("[Best Val Breakdown]")
     for k_b, v_b in best_blob["val_metrics"]["breakdown"].items():
@@ -1010,14 +1343,18 @@ def main():
                 "best_epoch": best_blob["epoch"],
                 "best_step": best_blob["global_step"],
                 "best_val_metrics": best_blob["val_metrics"],
-                "val_benchmark": bench,
+                "val_benchmark": val_bench,
+                "val_benchmark_unclipped": val_bench_unclipped,
                 "norm_stats": norm_stats,
                 "history": history,
+                "eval_history": eval_history,
             },
             f,
             indent=2,
         )
-    print(f"[Logs] Step logs -> {step_log_path} | History -> {history_path}")
+    print(
+        f"[Logs] Step logs -> {step_log_path} | Eval logs -> {eval_log_path} | History -> {history_path}"
+    )
 
 
 if __name__ == "__main__":

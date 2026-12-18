@@ -17,7 +17,7 @@ enable_offline_mode()
 import torch
 from accelerate import Accelerator
 from tqdm.auto import tqdm
-from transformers import AutoConfig, LogitsProcessorList
+from transformers import AutoConfig, LogitsProcessorList, RepetitionPenaltyLogitsProcessor
 
 from config import GenerationConfig, ModelSpec
 from data.gsm8k import GSM8KProvider
@@ -599,15 +599,26 @@ def _generate_with_hf(
     elif cfg.method != "control":
         raise ValueError(f"Unsupported method: {cfg.method}")
 
-    logits_processor_list = (
-        LogitsProcessorList([logits_processor]) if logits_processor is not None else None
-    )
+    if cfg.method == "keo_adfp" and logits_processor is not None:
+        # KEOADFPProcessor kỳ vọng logit thô của Teacher; nếu có repetition_penalty != 1.0,
+        # chèn RepetitionPenaltyLogitsProcessor chạy SAU KEO thay vì để generate() chạy trước.
+        lp_items = [logits_processor]
+        rep_penalty = cfg.repetition_penalty
+        if rep_penalty is not None and rep_penalty != 1.0:
+            lp_items.append(RepetitionPenaltyLogitsProcessor(penalty=float(rep_penalty)))
+            rep_penalty = 1.0
+        logits_processor_list = LogitsProcessorList(lp_items)
+    else:
+        rep_penalty = cfg.repetition_penalty
+        logits_processor_list = (
+            LogitsProcessorList([logits_processor]) if logits_processor is not None else None
+        )
 
     base_gen_kwargs = dict(
         max_new_tokens=cfg.max_new_tokens,
         eos_token_id=teacher_tokenizer.eos_token_id,
         pad_token_id=teacher_tokenizer.pad_token_id,
-        repetition_penalty=cfg.repetition_penalty,
+        repetition_penalty=rep_penalty,
         do_sample=cfg.temperature > 0,
         use_cache=True,
     )

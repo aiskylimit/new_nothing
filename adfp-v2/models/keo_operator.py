@@ -15,10 +15,15 @@ from transformers import LogitsProcessor
 
 def _get_final_norm_weight(teacher_model: nn.Module) -> torch.Tensor:
     backbone = getattr(teacher_model, teacher_model.base_model_prefix)
+    model_type = str(
+        getattr(getattr(teacher_model, "config", None), "model_type", "")
+    ).lower()
     for attr in ("norm", "final_layernorm", "ln_f"):
         mod = getattr(backbone, attr, None)
         if mod is not None and hasattr(mod, "weight") and mod.weight is not None:
-            return mod.weight.detach()
+            w = mod.weight.detach()
+            is_gemma = ("gemma" in type(mod).__name__.lower()) or ("gemma" in model_type)
+            return (1.0 + w.float()) if is_gemma else w
     raise AttributeError(
         f"Không tìm thấy lớp RMSNorm/LayerNorm cuối trong {type(backbone).__name__}"
     )
@@ -88,8 +93,9 @@ class TeacherGeometry(nn.Module):
 
         a_vec = z_adj / (self.sqrt_d * norms_k)  # [B, K] fp32
 
-        w_k = F.embedding(ids, self.w_tilde_unit)  # [B, K, d] (bf16 -> Tensor Core)
-        c_mat = torch.bmm(w_k, w_k.transpose(1, 2)).float()  # [B, K, K] fp32
+        w_k = F.embedding(ids, self.w_tilde_unit).float()  # [B, K, d] fp32
+        w_k = F.normalize(w_k, p=2, dim=-1, eps=1e-12)
+        c_mat = torch.bmm(w_k, w_k.transpose(1, 2))  # [B, K, K] fp32
         c_perp = c_mat - torch.bmm(a_vec.unsqueeze(-1), a_vec.unsqueeze(-2))
         return a_vec, c_mat, c_perp
 
@@ -183,6 +189,7 @@ class KEOOperator(nn.Module):
         use_ell_bias: bool = True,
         use_geo_features: bool = True,
         center_output: bool = True,
+        zero_init_output: bool = True,
     ) -> None:
         super().__init__()
         self.config = {
@@ -196,11 +203,17 @@ class KEOOperator(nn.Module):
             "use_ell_bias": bool(use_ell_bias),
             "use_geo_features": bool(use_geo_features),
             "center_output": bool(center_output),
+            "zero_init_output": bool(zero_init_output),
         }
         self.delta_max = float(delta_max)
         self.use_geo_features = bool(use_geo_features)
         self.center_output = bool(center_output)
+        self.zero_init_output = bool(zero_init_output)
         in_dim = 8 if self.use_geo_features else 4
+
+        self.register_buffer("feat_mean", torch.zeros(in_dim, dtype=torch.float32))
+        self.register_buffer("feat_std", torch.ones(in_dim, dtype=torch.float32))
+        self.register_buffer("output_scale", torch.tensor(1.0, dtype=torch.float32))
 
         self.mlp_enc = nn.Sequential(
             nn.Linear(in_dim, d_model),
@@ -225,18 +238,34 @@ class KEOOperator(nn.Module):
         self.dec_act = nn.SiLU()
         self.dec_fc2 = nn.Linear(d_model // 2, 1)
 
-        # Zero-Init Identity: tại bước 0, Delta = 0 => KL = 0
-        nn.init.zeros_(self.dec_fc2.weight)
-        nn.init.zeros_(self.dec_fc2.bias)
+        if self.zero_init_output:
+            # Zero-Init Identity: tại bước 0, Delta = 0 => KL = 0 (primal-dual)
+            nn.init.zeros_(self.dec_fc2.weight)
+            nn.init.zeros_(self.dec_fc2.bias)
+        else:
+            # Bỏ zero-init khi dùng exact_kl rescale để tránh gradient triệt tiêu ở step 0
+            nn.init.normal_(self.dec_fc2.weight, mean=0.0, std=0.02)
+            nn.init.zeros_(self.dec_fc2.bias)
 
-    def forward(
+    @torch.no_grad()
+    def set_feature_stats(self, mean: torch.Tensor, std: torch.Tensor) -> None:
+        self.feat_mean.copy_(mean.to(device=self.feat_mean.device, dtype=torch.float32))
+        self.feat_std.copy_(
+            std.to(device=self.feat_std.device, dtype=torch.float32).clamp_min(1e-6)
+        )
+
+    @torch.no_grad()
+    def set_output_scale(self, scale: float) -> None:
+        self.output_scale.fill_(float(scale))
+
+    def build_node_features(
         self,
-        topk_logits: torch.Tensor,  # [B, K] fp32
-        mask_bool: torch.Tensor,    # [B, K] bool hoặc 0/1
-        a_vec: torch.Tensor,        # [B, K] fp32
-        c_mat: torch.Tensor,        # [B, K, K] fp32
-        c_perp: torch.Tensor,       # [B, K, K] fp32
-    ) -> torch.Tensor:
+        topk_logits: torch.Tensor,
+        mask_bool: torch.Tensor,
+        a_vec: torch.Tensor,
+        c_mat: torch.Tensor,
+        c_perp: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         z = topk_logits.float()
         log_p = F.log_softmax(z, dim=-1)
         p = log_p.exp()
@@ -265,6 +294,18 @@ class KEOOperator(nn.Module):
             )  # [B, K, 8]
         else:
             u = torch.stack([p, ell * 0.1, m_sym, a_vec], dim=-1)  # [B, K, 4]
+        return u, p, ell
+
+    def forward(
+        self,
+        topk_logits: torch.Tensor,  # [B, K] fp32
+        mask_bool: torch.Tensor,    # [B, K] bool hoặc 0/1
+        a_vec: torch.Tensor,        # [B, K] fp32
+        c_mat: torch.Tensor,        # [B, K, K] fp32
+        c_perp: torch.Tensor,       # [B, K, K] fp32
+    ) -> torch.Tensor:
+        u, p, ell = self.build_node_features(topk_logits, mask_bool, a_vec, c_mat, c_perp)
+        u = (u - self.feat_mean) / self.feat_std.clamp_min(1e-6)
 
         h = self.mlp_enc(u)
         for blk in self.blocks:
@@ -274,7 +315,7 @@ class KEOOperator(nn.Module):
         if self.center_output:
             # Loại bỏ hướng vô hiệu dịch hằng số của softmax trước khi đi qua tanh
             raw = raw - (p * raw).sum(dim=-1, keepdim=True)
-        return self.delta_max * torch.tanh(raw)
+        return self.output_scale * (self.delta_max * torch.tanh(raw))
 
     @classmethod
     def from_checkpoint(
@@ -282,11 +323,20 @@ class KEOOperator(nn.Module):
     ) -> Tuple["KEOOperator", dict]:
         blob = torch.load(ckpt_path, map_location="cpu", weights_only=False)
         cfg = dict(blob["model_config"])
-        # Tương thích ngược với checkpoint cũ (4-dim, không center_output)
+        # Tương thích ngược với checkpoint cũ (4-dim, không center_output, không feat_mean/std/output_scale)
         cfg.setdefault("use_geo_features", False)
         cfg.setdefault("center_output", False)
+        cfg.setdefault("zero_init_output", True)
         op = cls(**cfg).to(device)
-        op.load_state_dict(blob["state_dict"])
+        incompatible = op.load_state_dict(blob["state_dict"], strict=False)
+        allowed_missing = {"feat_mean", "feat_std", "output_scale"}
+        unexpected_missing = set(incompatible.missing_keys) - allowed_missing
+        if unexpected_missing or incompatible.unexpected_keys:
+            raise RuntimeError(
+                f"Incompatible KEOOperator checkpoint {ckpt_path}: "
+                f"missing={sorted(unexpected_missing)}, "
+                f"unexpected={incompatible.unexpected_keys}"
+            )
         op.eval()
         return op, blob
 
@@ -296,6 +346,10 @@ class KEOADFPProcessor(LogitsProcessor):
 
     Không cần Proxy LLM, không KV cache phụ, hỗ trợ xoay khóa zero-shot qua
     bigram_hash và thanh trượt cường độ liên tục delta_scale in [0, 1].
+
+    Lưu ý quan trọng: toán tử kỳ vọng `scores` là logit thô của Teacher (khớp
+    phân phối lúc train), nên phải chạy TRƯỚC repetition_penalty, temperature
+    và top_p warpers.
     """
 
     def __init__(

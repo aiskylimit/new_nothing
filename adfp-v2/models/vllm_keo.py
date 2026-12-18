@@ -101,7 +101,9 @@ def ensure_teacher_geometry_file_offline(
             "Pass --keo-geom-path pointing to cache/teacher_extract_train.pt or use --backend hf."
         )
 
-    W_tilde = W.float() * gamma.float().unsqueeze(0)
+    model_type = str(getattr(cfg, "model_type", "")).lower()
+    gamma_eff = (1.0 + gamma.float()) if ("gemma" in model_type) else gamma.float()
+    W_tilde = W.float() * gamma_eff.unsqueeze(0)
     w_norm = W_tilde.norm(dim=-1).clamp_min(1e-12)
     w_unit = (W_tilde / w_norm.unsqueeze(-1)).to(torch.bfloat16)
 
