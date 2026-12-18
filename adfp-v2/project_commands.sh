@@ -18,6 +18,7 @@ export VLLM_WORKER_MULTIPROC_METHOD=spawn
 #   --teacher_model models/DeepSeek-R1-Distill-Qwen-7B \
 #   --rollouts_path cache/rollouts_train_deepseek_qwen.jsonl.gz
 
+rm -rf cache/teacher_extract_train_h.pt
 
 # Run 1 (Ablation A): tạo cache mới có cả ||x_t||_2 + h_t, chỉ bật --use_x_norm (~40.6K params)
 python step4_train_keo.py \
