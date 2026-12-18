@@ -1,5 +1,6 @@
 #d
-#datasets
---hf-dataset VoCuc/adfp-v2 /mnt/local/@PROJECT@/adfp-v2
 #models
 --hf deepseek-ai/DeepSeek-R1-Distill-Qwen-7B /mnt/local/@PROJECT@/adfp-v2/models/DeepSeek-R1-Distill-Qwen-7B
+--hf VoCuc/adfp-v2 /mnt/local/@PROJECT@/adfp-v2
+--hf meta-llama/Llama-3.2-3B /mnt/local/@PROJECT@/adfp-v2/models/Llama-3.2-3B
+--hf Qwen/Qwen2.5-3B /mnt/local/@PROJECT@/adfp-v2/models/Qwen2.5-3B
