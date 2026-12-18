@@ -39,7 +39,7 @@ ext = torch.load(ext_path, map_location="cpu", weights_only=False)
 geom = TeacherGeometry(ext["w_tilde_unit"], ext["w_tilde_norm"], ext["lm_bias"]).to(device)
 
 tok = AutoTokenizer.from_pretrained("models/DeepSeek-R1-Distill-Qwen-7B")
-seqs = load_and_tokenize_rollouts(blob["header"]["rollouts_path"], tok)
+seqs = load_and_tokenize_rollouts("cache/rollouts_train_deepseek_qwen.jsonl.gz", tok)
 tk_all = unpack_topk_ids(blob["vocab_map"], blob["topk_ids_local"])
 mask_all = verify_and_build_masks(blob, seqs, tk_all, "diag")
 delta_all = dequantize_delta(blob)

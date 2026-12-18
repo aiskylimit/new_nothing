@@ -1,5 +1,5 @@
 #1 +120
-#multi
+#adfp
 #v2
 
 
@@ -27,11 +27,11 @@ export NCCL_DEBUG=WARN
 # cd ./cred
 # bash ./project_commands.sh
 
-cd ./multi-mode-distill
-bash ./project_command.sh
+# cd ./multi-mode-distill
+# bash ./project_command.sh
 
-# cd ./adfp-v2
-# bash ./project_commands.sh
+cd ./adfp-v2
+bash ./project_commands.sh
 
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
