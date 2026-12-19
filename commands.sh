@@ -1,5 +1,5 @@
-#2 +a
-#MRL
+#1 +180
+#unified
 #v1
 
 
@@ -38,8 +38,8 @@ export NCCL_DEBUG=WARN
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
 
-# cd ./unified-ie
-# bash ./project_commands.sh
+cd ./unified-ie
+bash ./project_commands.sh
 # GPU=0 bash dump_teachers.sh
 
 # cd ./adfp
@@ -51,8 +51,8 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 # bash ./project_commands_qwen_coder.sh
 
-cd ./MRL-text
-bash ./project_commands.sh
+# cd ./MRL-text
+# bash ./project_commands.sh
 
 # cd ./talas_vlm_embed
 # bash ./project_commands.sh
