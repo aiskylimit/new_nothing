@@ -14,7 +14,7 @@
 # far, ~24 h. No wait for other runs. A job whose console log already holds a finished run (WorkerState.SUCCEEDED)
 # is skipped; FORCE=1 runs it again.
 # results: grep -h 'RESULT test.*tasks' log2/*_ours_*.log
-# SMOKE=1 bash run30.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
+# SMOKE=1 bash run31.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
 # into results_smoke/ and log2/smoke_*.log on port +1 (never skipped).
 cd "$(dirname "$0")"
 mkdir -p log2
@@ -119,7 +119,7 @@ add 3 vn_ours_notrust_all "${OURS} STUDENT_LR=0.0003 ${DENV[vn]} ${BAM} all"
 
 QUEUE_LOGS=() QUEUE_PIDS=()
 for gpu in "${GPU_LIST[@]}"; do
-    mark=log2/.${PREFIX}run30_gpu${gpu}_started
+    mark=log2/.${PREFIX}run31_gpu${gpu}_started
     cmd=": > ${mark}; " names=""
     IFS=';' read -ra list <<< "${JOBS[$gpu]}"
     for job in "${list[@]}"; do
@@ -129,7 +129,7 @@ for gpu in "${GPU_LIST[@]}"; do
             echo "skip ${name}: already finished (${log}); FORCE=1 runs it again"
             continue
         fi
-        cmd+="GPU=${gpu} PORT=$((30800 + 10 * gpu + PORT_OFFSET)) ${run} > ${log} 2>&1; "
+        cmd+="GPU=${gpu} PORT=$((30900 + 10 * gpu + PORT_OFFSET)) ${run} > ${log} 2>&1; "
         QUEUE_LOGS+=("${log}") names+=" ${name}"
         rm -f ${log}
     done
@@ -149,7 +149,7 @@ for gpu in "${GPU_LIST[@]}"; do
 done
 
 if [ ${#QUEUE_PIDS[@]} = 0 ]; then
-    echo "every run30 job already finished; FORCE=1 runs them again"
+    echo "every run31 job already finished; FORCE=1 runs them again"
     exit 0
 fi
 echo "results: grep -h 'RESULT test' ${QUEUE_LOGS[*]}"
@@ -161,4 +161,4 @@ TAIL=$!
 alive () { for p in "${QUEUE_PIDS[@]}"; do kill -0 ${p} 2>/dev/null && return 0; done; return 1; }
 while alive; do sleep 60; done
 kill ${TAIL} 2>/dev/null
-echo "run30 queues finished"
+echo "run31 queues finished"
