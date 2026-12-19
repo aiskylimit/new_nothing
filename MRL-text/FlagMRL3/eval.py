@@ -1,4 +1,4 @@
-"""Evaluate FlagMRL checkpoints on selected MTEB tasks at Matryoshka dimensions."""
+"""Evaluate FlagMRL-3 checkpoints on selected MTEB tasks at Matryoshka dimensions."""
 
 from pathlib import Path
 import sys
@@ -10,8 +10,8 @@ from utils.mteb_eval import evaluate as _evaluate, evaluate_model, main
 
 
 def evaluate(checkpoint_dir=None, **kwargs):
-    return _evaluate(checkpoint_dir, method="flag_mrl", **kwargs)
+    return _evaluate(checkpoint_dir, method="flag_mrl_3", **kwargs)
 
 
 if __name__ == "__main__":
-    main("flag_mrl")
+    main("flag_mrl_3")

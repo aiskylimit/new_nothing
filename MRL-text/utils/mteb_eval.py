@@ -3,17 +3,23 @@ from copy import deepcopy
 from importlib.metadata import version
 import json
 import math
+import os
 from pathlib import Path
 import random
 from time import perf_counter
+
+# Limit OpenBLAS thread contention during MTEB Classification (sklearn LogisticRegression).
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "8")
+os.environ.setdefault("TQDM_DISABLE", "1")
 
 import numpy as np
 import torch
 from torch.nn import functional as F
 from transformers import AutoModel, AutoTokenizer
+from utils.pooling import mean_pooling
 
 from utils.model_paths import resolve_local_model
-from utils.mteb_tasks import DEFAULT_EVAL_TASKS
+from utils.mteb_tasks import DEFAULT_EVAL_TASKS, EVAL_TASK_GROUPS
 from utils.mteb_results import format_score, write_result_summaries
 from utils.mteb_data import DEFAULT_EVAL_DATA_DIR, load_task, offline_evaluation, require_local_tasks
 
@@ -21,16 +27,18 @@ from utils.mteb_data import DEFAULT_EVAL_DATA_DIR, load_task, offline_evaluation
 def add_eval_args(parser, *, training=False):
     if training:
         parser.add_argument("--run_eval", type=int, choices=[0, 1], default=1,
-                            help="Run selected MTEB tasks after each epoch; 0 disables evaluation")
+                            help="Run selected MTEB tasks once after the final epoch; 0 disables evaluation")
     parser.add_argument("--eval_tasks", nargs="+", default=list(DEFAULT_EVAL_TASKS),
                         help="Override the selected task preset from utils/mteb_tasks.py")
     parser.add_argument("--eval_data_dir", default=str(DEFAULT_EVAL_DATA_DIR),
-                        help="Prepared local MTEB data; run bash prepare_data.sh --eval_only on copied raw files")
+                        help="Prepared local MTEB data; run bash scripts/utils/prepare_data.sh --eval_only on copied raw files")
     parser.add_argument("--eval_splits", nargs="+", default=["test"])
     parser.add_argument("--eval_languages", nargs="+", default=["eng"])
     parser.add_argument(*(["--eval_batch_size"] if training else ["--eval_batch_size", "--batch_size"]),
                         dest="eval_batch_size", type=int, default=64)
     parser.add_argument("--eval_max_length", type=int, default=256)
+    parser.add_argument("--eval_precision", choices=["auto", "fp32", "fp16", "bf16"], default="auto",
+                        help="AMP precision for evaluation encoding; auto uses BF16/FP16 on CUDA and FP32 on CPU")
 
 
 def validate_eval_args(args):
@@ -49,63 +57,221 @@ def evaluation_dims(full_dim, dims=None):
     return sorted(set(dims))
 
 
+def _resolve_eval_precision(device, precision="auto"):
+    if precision == "auto":
+        if device.type == "cuda":
+            return "bf16" if torch.cuda.is_bf16_supported() else "fp16"
+        return "fp32"
+    if precision not in {"fp32", "fp16", "bf16"}:
+        raise ValueError("eval_precision must be auto, fp32, fp16, or bf16.")
+    if device.type == "cpu" and precision != "fp32":
+        raise ValueError("CPU evaluation uses fp32. Select --eval_precision fp32 or auto.")
+    if device.type == "cuda" and precision == "bf16" and not torch.cuda.is_bf16_supported():
+        raise ValueError("This GPU does not support BF16. Use --eval_precision fp16 or auto.")
+    return precision
+
+
 class MatryoshkaEncoder:
-    def __init__(self, model, tokenizer, dim, *, pooling="cls", max_length=256, batch_size=64):
+    def __init__(self, model, tokenizer, dim, *, pooling="mean", max_length=256, batch_size=64, precision="auto"):
         self.model, self.tokenizer, self.dim = model, tokenizer, dim
         self.pooling, self.max_length, self.batch_size = pooling, max_length, batch_size
-        self._embedding_cache = {}
-        evaluation_dims(model.config.hidden_size, [dim])
+        self.precision = precision
+        self._full_dim = model.config.hidden_size
+        self._use_basis_cache = (
+            hasattr(model, "project_embeddings")
+            and hasattr(model, "basis")
+            and hasattr(model.basis, "U")
+        )
+        self._text_to_id = {}
+        self._raw_blocks = []
+        self._raw_cache = None
+        self._proj_blocks = []
+        self._proj_cache = None
+        evaluation_dims(self._full_dim, [dim])
         if pooling not in {"cls", "mean"}:
             raise ValueError("pooling must be cls or mean.")
         self.mteb_model_meta = None  # Assigned by evaluate_model; keeps the adapter importable without MTEB.
 
     def set_dim(self, dim):
-        evaluation_dims(self.model.config.hidden_size, [dim])
+        evaluation_dims(self._full_dim, [dim])
         self.dim = dim
 
     def clear_cache(self):
-        self._embedding_cache.clear()
+        self._text_to_id.clear()
+        self._raw_blocks.clear()
+        self._raw_cache = None
+        self._proj_blocks.clear()
+        self._proj_cache = None
+
+    def _encode_unseen(self, unseen, device):
+        # Sort unseen texts by length to minimize padding waste, then restore order.
+        order = sorted(range(len(unseen)), key=lambda i: len(unseen[i]))
+        resolved = _resolve_eval_precision(device, self.precision)
+        amp_enabled = resolved != "fp32"
+        amp_dtype = torch.bfloat16 if resolved == "bf16" else torch.float16
+        non_blocking = device.type == "cuda"
+
+        pooled_chunks = []
+        for start in range(0, len(order), self.batch_size):
+            batch_texts = [unseen[i] for i in order[start:start + self.batch_size]]
+            features = self.tokenizer(batch_texts, padding=True,
+                                      truncation=True, max_length=self.max_length, return_tensors="pt")
+            features = {key: value.to(device, non_blocking=non_blocking) for key, value in features.items()}
+            with torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_enabled):
+                hidden = self.model(**features, return_dict=True).last_hidden_state
+            hidden = hidden.float()
+            if self.pooling == "cls":
+                embeddings = hidden[:, 0]
+            else:
+                embeddings = mean_pooling(hidden, features["attention_mask"])
+            if hasattr(self.model, "project_sentence_embeddings"):
+                # SpecMRL projects pooled vectors before prefix selection.
+                embeddings = self.model.project_sentence_embeddings(embeddings)
+            pooled_chunks.append(embeddings.detach().cpu())
+
+        sorted_pooled = torch.cat(pooled_chunks, dim=0)
+        inv = torch.empty(len(order), dtype=torch.long)
+        inv[torch.tensor(order, dtype=torch.long)] = torch.arange(len(order), dtype=torch.long)
+        raw_new = sorted_pooled[inv]
+        self._raw_blocks.append(raw_new)
+        self._raw_cache = None
+
+        if self._use_basis_cache:
+            # Precompute e @ U once in FP32 GPU chunks; dim < d slices prefix, dim == d uses raw e.
+            U_mat = self.model.basis.U.detach().to(device=device, dtype=torch.float32)
+            proj_chunks = []
+            with torch.autocast(device_type=device.type, enabled=False):
+                for start in range(0, raw_new.size(0), 8192):
+                    chunk = raw_new[start:start + 8192].to(device=device, dtype=torch.float32,
+                                                           non_blocking=non_blocking)
+                    proj_chunks.append((chunk @ U_mat).cpu())
+            self._proj_blocks.append(torch.cat(proj_chunks, dim=0))
+            self._proj_cache = None
+
+    def _consolidate_cache(self):
+        if self._raw_cache is None:
+            self._raw_cache = (
+                self._raw_blocks[0] if len(self._raw_blocks) == 1
+                else torch.cat(self._raw_blocks, dim=0)
+            )
+            self._raw_blocks = [self._raw_cache]
+        if self._use_basis_cache and self._proj_cache is None:
+            self._proj_cache = (
+                self._proj_blocks[0] if len(self._proj_blocks) == 1
+                else torch.cat(self._proj_blocks, dim=0)
+            )
+            self._proj_blocks = [self._proj_cache]
+
+    def _materialize(self, row_ids, device):
+        self._consolidate_cache()
+        n = len(row_ids)
+        is_identity = (
+            n == self._raw_cache.size(0)
+            and row_ids[0] == 0
+            and row_ids[-1] == n - 1
+            and (n <= 1 or bool(np.all(row_ids[1:] == row_ids[:-1] + 1)))
+        )
+        if self._use_basis_cache:
+            source = self._raw_cache if self.dim == self._full_dim else self._proj_cache[:, :self.dim]
+            eps = getattr(self.model.basis, "eps", 1e-12)
+            generic_project = False
+        elif hasattr(self.model, "project_embeddings"):
+            source = self._raw_cache
+            eps = 1e-12
+            generic_project = True
+        else:
+            source = self._raw_cache[:, :self.dim]
+            eps = 1e-12
+            generic_project = False
+
+        out = np.empty((n, self.dim), dtype=np.float32)
+        chunk_rows = min(65536, max(1, (256 * 1024 * 1024) // max(1, self.dim * 4)))
+        non_blocking = device.type == "cuda"
+        with torch.autocast(device_type=device.type, enabled=False):
+            for start in range(0, n, chunk_rows):
+                end = min(start + chunk_rows, n)
+                if is_identity:
+                    chunk = source[start:end]
+                else:
+                    chunk = source.index_select(0, torch.from_numpy(row_ids[start:end]))
+                chunk = chunk.to(device=device, dtype=torch.float32, non_blocking=non_blocking)
+                if generic_project:
+                    chunk = self.model.project_embeddings(chunk, target_dim=self.dim)
+                else:
+                    chunk = F.normalize(chunk, p=2, dim=-1, eps=eps)
+                out[start:end] = chunk.cpu().numpy()
+        return out
 
     @torch.inference_mode()
     def encode(self, inputs, *, task_metadata=None, hf_split=None, hf_subset=None, prompt_type=None, **kwargs):
-        chunks = []
-        device = next(self.model.parameters()).device
         # Keep the unprompted training protocol for both queries and passages.
+        texts = []
         for batch in inputs:
-            texts = list(batch["text"])
-            if not texts:
-                continue
-            missing = list(dict.fromkeys(text for text in texts if text not in self._embedding_cache))
-            for start in range(0, len(missing), self.batch_size):
-                unseen = missing[start:start + self.batch_size]
-                features = self.tokenizer(unseen, padding=True,
-                                          truncation=True, max_length=self.max_length, return_tensors="pt")
-                features = {key: value.to(device) for key, value in features.items()}
-                hidden = self.model(**features, return_dict=True).last_hidden_state.float()
-                if self.pooling == "cls":
-                    embeddings = hidden[:, 0]
-                else:
-                    mask = features["attention_mask"].unsqueeze(-1).float()
-                    embeddings = (hidden * mask).sum(1) / mask.sum(1).clamp_min(1)
-                # Cache unnormalized full coordinates; every dimension uses its own prefix norm.
-                for text, embedding in zip(unseen, embeddings.cpu().numpy()):
-                    self._embedding_cache[text] = embedding.copy()
-            # Restore duplicates and the exact input order expected by the task evaluator.
-            prefix = np.stack([self._embedding_cache[text][:self.dim] for text in texts])
-            chunks.append(F.normalize(torch.from_numpy(prefix), dim=-1).numpy())
-        return np.concatenate(chunks) if chunks else np.empty((0, self.dim), dtype=np.float32)
+            batch_texts = batch["text"]
+            if batch_texts:
+                texts.extend(batch_texts)
+        if not texts:
+            return np.empty((0, self.dim), dtype=np.float32)
 
-    @staticmethod
-    def similarity(embeddings1, embeddings2):
-        first = F.normalize(torch.as_tensor(embeddings1).float(), dim=-1)
-        second = F.normalize(torch.as_tensor(embeddings2).float(), dim=-1)
-        return first @ second.T
+        text_to_id = self._text_to_id
+        unseen = []
+        row_ids = np.empty(len(texts), dtype=np.int64)
+        next_id = len(text_to_id)
+        for i, text in enumerate(texts):
+            idx = text_to_id.get(text)
+            if idx is None:
+                idx = next_id
+                text_to_id[text] = idx
+                unseen.append(text)
+                next_id += 1
+            row_ids[i] = idx
 
-    @staticmethod
-    def similarity_pairwise(embeddings1, embeddings2):
-        first = F.normalize(torch.as_tensor(embeddings1).float(), dim=-1)
-        second = F.normalize(torch.as_tensor(embeddings2).float(), dim=-1)
-        return (first * second).sum(-1)
+        device = next(self.model.parameters()).device
+        if unseen:
+            self._encode_unseen(unseen, device)
+        return self._materialize(row_ids, device)
+
+    @torch.inference_mode()
+    def similarity(self, embeddings1, embeddings2):
+        device = next(self.model.parameters()).device
+        first = torch.as_tensor(embeddings1, dtype=torch.float32)
+        second = torch.as_tensor(embeddings2, dtype=torch.float32)
+        if first.ndim == 1:
+            first = first.unsqueeze(0)
+        if second.ndim == 1:
+            second = second.unsqueeze(0)
+        n1, n2 = first.size(0), second.size(0)
+        if device.type != "cuda" or n1 == 0 or n2 == 0:
+            return F.normalize(first, dim=-1) @ F.normalize(second, dim=-1).T
+        max_tile_elems = 32_000_000  # ~128 MB float32 tile on GPU
+        with torch.autocast(device_type="cuda", enabled=False):
+            if n1 * n2 <= max_tile_elems:
+                f_gpu = F.normalize(first.to(device, non_blocking=True), dim=-1)
+                s_gpu = F.normalize(second.to(device, non_blocking=True), dim=-1)
+                return (f_gpu @ s_gpu.T).cpu()
+            out = torch.empty((n1, n2), dtype=torch.float32)
+            row_chunk = min(n1, 4096)
+            col_chunk = max(1, min(n2, max_tile_elems // row_chunk))
+            for i0 in range(0, n1, row_chunk):
+                i1 = min(i0 + row_chunk, n1)
+                f_gpu = F.normalize(first[i0:i1].to(device, non_blocking=True), dim=-1)
+                for j0 in range(0, n2, col_chunk):
+                    j1 = min(j0 + col_chunk, n2)
+                    s_gpu = F.normalize(second[j0:j1].to(device, non_blocking=True), dim=-1)
+                    out[i0:i1, j0:j1] = (f_gpu @ s_gpu.T).cpu()
+            return out
+
+    @torch.inference_mode()
+    def similarity_pairwise(self, embeddings1, embeddings2):
+        device = next(self.model.parameters()).device
+        first = torch.as_tensor(embeddings1, dtype=torch.float32)
+        second = torch.as_tensor(embeddings2, dtype=torch.float32)
+        if device.type != "cuda" or first.numel() == 0:
+            return (F.normalize(first, dim=-1) * F.normalize(second, dim=-1)).sum(-1)
+        with torch.autocast(device_type="cuda", enabled=False):
+            f_gpu = F.normalize(first.to(device, non_blocking=True), dim=-1)
+            s_gpu = F.normalize(second.to(device, non_blocking=True), dim=-1)
+            return (f_gpu * s_gpu).sum(-1).cpu()
 
 
 def json_safe(value):
@@ -127,9 +293,126 @@ def write_json(path, value):
     temporary.replace(path)
 
 
+def format_duration(seconds):
+    return f"{seconds:.2f}s ({seconds / 60.0:.2f} min)"
+
+
+def log_train_summary(logger, device, train_seconds, total_samples, total_batches, output_dir=None, *, step_seconds=None):
+    """Log total training duration, average throughput (it/s and samples/s), and peak CUDA VRAM."""
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+        peak_alloc_mb = torch.cuda.max_memory_allocated(device) / (1024.0 ** 2)
+        peak_reserved_mb = torch.cuda.max_memory_reserved(device) / (1024.0 ** 2)
+    else:
+        peak_alloc_mb = None
+        peak_reserved_mb = None
+
+    measure_seconds = float(train_seconds if step_seconds is None else step_seconds)
+    safe_seconds = max(measure_seconds, 1e-9)
+    iters_per_sec = float(total_batches) / safe_seconds
+    samples_per_sec = float(total_samples) / safe_seconds
+
+    logger.info("Total training time: %s (pure train steps: %s)",
+                format_duration(train_seconds), format_duration(measure_seconds))
+    logger.info(
+        "Avg training speed: %.2f it/s | Throughput: %.2f samples/s (total_iters=%d, total_samples=%d)",
+        iters_per_sec, samples_per_sec, int(total_batches), int(total_samples),
+    )
+    if peak_alloc_mb is not None:
+        logger.info(
+            "Peak training VRAM: allocated=%.2f GB (%.1f MB) | reserved=%.2f GB (%.1f MB)",
+            peak_alloc_mb / 1024.0, peak_alloc_mb,
+            peak_reserved_mb / 1024.0, peak_reserved_mb,
+        )
+    else:
+        logger.info("Peak training VRAM: N/A (CPU)")
+
+    summary = {
+        "total_train_seconds": round(float(train_seconds), 2),
+        "train_step_seconds": round(measure_seconds, 2),
+        "total_iterations": int(total_batches),
+        "total_samples": int(total_samples),
+        "iterations_per_sec": round(iters_per_sec, 2),
+        "samples_per_sec": round(samples_per_sec, 2),
+        "peak_vram_allocated_mb": round(peak_alloc_mb, 2) if peak_alloc_mb is not None else None,
+        "peak_vram_reserved_mb": round(peak_reserved_mb, 2) if peak_reserved_mb is not None else None,
+    }
+    if output_dir is not None:
+        write_json(Path(output_dir) / "training_summary.json", summary)
+    return summary
+
+
+def log_eval_summary(logger, eval_results, eval_seconds):
+    """Log eval duration and overall x100 scores into a training logger."""
+    logger.info("Total eval time: %s", format_duration(eval_seconds))
+    if eval_results and eval_results.get("overall_x100"):
+        dims = eval_results["matryoshka_dims"]
+        overall = eval_results["overall_x100"]
+        overall_line = " | ".join(
+            f"dim_{dim}={_format_x100(overall.get(f'dim_{dim}'))}" for dim in dims
+        )
+        logger.info("Overall (%d tasks, scale x100): %s",
+                    len(eval_results.get("completed_tasks", [])), overall_line)
+
+
+def _mean_x100_by_dim(results, task_names):
+    dims = results["matryoshka_dims"]
+    means = {}
+    for dim in dims:
+        dim_scores = results["scores"].get(f"dim_{dim}", {})
+        values = [dim_scores.get(t) for t in task_names]
+        finite = [float(v) for v in values if v is not None and math.isfinite(v)]
+        means[f"dim_{dim}"] = round(sum(finite) / len(finite) * 100.0, 2) if finite else None
+    return means
+
+
+def _format_x100(value):
+    return "N/A" if value is None or not math.isfinite(value) else f"{value:.2f}"
+
+
+def compute_overall_x100(results):
+    """Compute per-group and overall averages grouped by dim on scale x100 (2 decimals)."""
+    completed = list(results.get("completed_tasks", []))
+    overall = _mean_x100_by_dim(results, completed)
+    groups = {}
+    for group_name, group_tasks in EVAL_TASK_GROUPS.items():
+        present = [t for t in completed if t in group_tasks]
+        if present:
+            groups[group_name] = {"num_tasks": len(present), "scores": _mean_x100_by_dim(results, present)}
+    return overall, groups
+
+
+def format_overall_table(results):
+    dims = results["matryoshka_dims"]
+    completed = list(results.get("completed_tasks", []))
+    if not completed:
+        return ""
+    overall, groups = compute_overall_x100(results)
+    rows = [
+        "| Group | Tasks | " + " | ".join(str(dim) for dim in dims) + " |",
+        "| --- | ---: | " + " | ".join("---:" for _ in dims) + " |",
+    ]
+    for group_name, info in groups.items():
+        rows.append(
+            f"| {group_name} | {info['num_tasks']} | "
+            + " | ".join(_format_x100(info["scores"].get(f"dim_{dim}")) for dim in dims)
+            + " |"
+        )
+    rows.append(
+        f"| **Overall** | {len(completed)} | "
+        + " | ".join(_format_x100(overall.get(f"dim_{dim}")) for dim in dims)
+        + " |"
+    )
+    return "Overall MTEB scores by dimension (scale x100, 2 decimals)\n" + "\n".join(rows) + "\n"
+
+
 def write_eval_progress(directory, results):
     """Persist completed scores before starting the next dimension or task."""
     dims, epoch = results["matryoshka_dims"], results["epoch"]
+    if results.get("completed_tasks"):
+        overall, groups = compute_overall_x100(results)
+        results["overall_x100"] = overall
+        results["group_overall_x100"] = {g: info["scores"] for g, info in groups.items()}
     rows = ["| Task | Metric | " + " | ".join(str(dim) for dim in dims) + " |",
             "| --- | --- | " + " | ".join("---:" for _ in dims) + " |"]
     for name in results["tasks"]:
@@ -138,7 +421,11 @@ def write_eval_progress(directory, results):
     label = f"epoch {epoch}" if epoch is not None else "standalone evaluation"
     progress = (f"Completed tasks: {len(results['completed_tasks'])}/{len(results['requested_tasks'])}; "
                 f"status: {results['status']}. N/A means missing or non-finite.")
+    if results.get("eval_seconds") is not None:
+        progress += f" Eval time: {format_duration(results['eval_seconds'])}."
     summary = f"MTEB main_score by embedding dimension ({label})\n{progress}\n\n" + "\n".join(rows) + "\n"
+    if results.get("completed_tasks"):
+        summary += "\n" + format_overall_table(results)
     suffixes = [""] + ([f"_epoch_{epoch}"] if epoch is not None else [])
     for suffix in suffixes:
         write_json(directory / f"result{suffix}.json", results)
@@ -153,7 +440,7 @@ def write_eval_progress(directory, results):
 @offline_evaluation
 def evaluate_model(model, tokenizer, dims, output_dir, *, eval_tasks=None, epoch=None,
                    eval_splits=None, eval_languages=None, batch_size=64, max_length=256,
-                   pooling=None, seed=42, eval_data_dir=None):
+                   pooling=None, seed=42, eval_data_dir=None, eval_precision="auto"):
     eval_data_dir = eval_data_dir or DEFAULT_EVAL_DATA_DIR
     if eval_tasks is None:
         eval_tasks = DEFAULT_EVAL_TASKS
@@ -162,7 +449,7 @@ def evaluate_model(model, tokenizer, dims, output_dir, *, eval_tasks=None, epoch
     if batch_size < 1 or max_length < 1:
         raise ValueError("Evaluation batch_size and max_length must be positive.")
     dims = evaluation_dims(model.config.hidden_size, dims)
-    pooling = pooling or getattr(model, "embedding_pooling", "cls")
+    pooling = pooling or getattr(model, "embedding_pooling", "mean")
     names = list(dict.fromkeys(eval_tasks))
     splits, languages = list(eval_splits or ["test"]), list(eval_languages or ["eng"])
     require_local_tasks(eval_data_dir, names, splits, languages, seed)
@@ -175,7 +462,8 @@ def evaluate_model(model, tokenizer, dims, output_dir, *, eval_tasks=None, epoch
                "eval_data_dir": str(Path(eval_data_dir).expanduser().resolve()),
                "eval_languages": languages, "matryoshka_dims": dims, "pooling": pooling,
                "max_length": max_length, "seed": seed, "metrics": {}, "scores": {}, "raw_results": {},
-               "dataset_load_seconds": {}}
+               "dataset_load_seconds": {}, "eval_seconds": None}
+    eval_start = perf_counter()
     was_training = model.training
     python_state, numpy_state = random.getstate(), np.random.get_state()
     try:
@@ -188,7 +476,8 @@ def evaluate_model(model, tokenizer, dims, output_dir, *, eval_tasks=None, epoch
             raw_by_dim = {}
             for name in names:
                 adapter = MatryoshkaEncoder(model, tokenizer, dims[0], pooling=pooling,
-                                            max_length=max_length, batch_size=batch_size)
+                                            max_length=max_length, batch_size=batch_size,
+                                            precision=eval_precision)
                 prepared_task = task = None
                 try:
                     random.seed(seed)
@@ -239,6 +528,7 @@ def evaluate_model(model, tokenizer, dims, output_dir, *, eval_tasks=None, epoch
                     results["completed_tasks"].append(task_name)
                     if len(results["completed_tasks"]) == len(names):
                         results["status"] = "complete"
+                        results["eval_seconds"] = round(perf_counter() - eval_start, 2)
                     summary = write_eval_progress(directory, results)
                     print(f"Task complete: {task_name} "
                           f"({len(results['completed_tasks'])}/{len(names)}). "
@@ -255,6 +545,16 @@ def evaluate_model(model, tokenizer, dims, output_dir, *, eval_tasks=None, epoch
         model.train(was_training)
         random.setstate(python_state)
         np.random.set_state(numpy_state)
+    eval_seconds = results.get("eval_seconds")
+    if eval_seconds is None:
+        eval_seconds = round(perf_counter() - eval_start, 2)
+        results["eval_seconds"] = eval_seconds
+    if results.get("overall_x100"):
+        overall_line = " | ".join(
+            f"dim_{dim}={_format_x100(results['overall_x100'].get(f'dim_{dim}'))}" for dim in dims
+        )
+        print(f"\nOverall ({len(results['completed_tasks'])} tasks, scale x100): {overall_line}", flush=True)
+    print(f"Total eval time: {format_duration(eval_seconds)}", flush=True)
     print(f"MTEB results: {directory / 'result.json'}")
     print(f"All epochs: {directory / 'summary_all_epochs.txt'} | CSV: {directory / 'results.csv'}")
     return json_safe(results)
@@ -264,7 +564,8 @@ def evaluate_model(model, tokenizer, dims, output_dir, *, eval_tasks=None, epoch
 def evaluate(checkpoint_dir=None, *, method="mrl", model_name=None, model_key=None,
              matryoshka_dims=None, device=None, output_dir=None, pooling=None,
              eval_tasks=None, eval_splits=None, eval_languages=None,
-             eval_batch_size=64, eval_max_length=256, seed=42, eval_data_dir=None):
+             eval_batch_size=64, eval_max_length=256, seed=42, eval_data_dir=None,
+             eval_precision="auto"):
     eval_data_dir = eval_data_dir or DEFAULT_EVAL_DATA_DIR
     if eval_tasks is None:
         eval_tasks = DEFAULT_EVAL_TASKS
@@ -274,14 +575,26 @@ def evaluate(checkpoint_dir=None, *, method="mrl", model_name=None, model_key=No
     checkpoint = Path(checkpoint_dir).expanduser().resolve() if checkpoint_dir else None
     config_path = checkpoint / "training_config.json" if checkpoint else None
     configuration = json.loads(config_path.read_text()) if config_path and config_path.is_file() else {}
-    if checkpoint and (checkpoint / "flag_config.json").is_file():
-        from FlagMRL.model import FlagTextModel
+    if checkpoint and (checkpoint / "spec_config.json").is_file():
+        from SpecMRL.model import SpecTextModel
 
-        model = FlagTextModel.from_pretrained(checkpoint, local_files_only=True)
+        if pooling not in {None, "mean"}:
+            raise ValueError("SpecMRL checkpoints require mean pooling.")
+        model = SpecTextModel.from_pretrained(checkpoint)
+        source = str(checkpoint)
+        pooling = model.embedding_pooling
+    elif method == "spec_mrl" or configuration.get("loss_type") == "spec_mrl":
+        raise ValueError("SpecMRL evaluation requires a checkpoint with spec_config.json and projection state.")
+    elif checkpoint and (checkpoint / "flagmrl3_config.json").is_file():
+        from FlagMRL3.model import FlagMRL3TextModel
+
+        model = FlagMRL3TextModel.from_pretrained(checkpoint, local_files_only=True)
         source = str(checkpoint)
         pooling = pooling or model.embedding_pooling
         if matryoshka_dims is None:
-            matryoshka_dims = model.projector.dims
+            matryoshka_dims = model.basis.m_dims
+    elif (checkpoint and method == "flag_mrl_3") or configuration.get("method") == "flag_mrl_3":
+        raise ValueError("FlagMRL-3 evaluation requires a checkpoint with flagmrl3_config.json and flagmrl3_basis.pt.")
     else:
         if not checkpoint and not model_name:
             if not model_key:
@@ -290,8 +603,9 @@ def evaluate(checkpoint_dir=None, *, method="mrl", model_name=None, model_key=No
 
             model_name = MODEL_CONFIGS[model_key]["model_name"]
         source = resolve_local_model(str(checkpoint) if checkpoint else model_name)
-        model = AutoModel.from_pretrained(source, local_files_only=True, trust_remote_code=True)
-        pooling = pooling or configuration.get("pooling", "mean" if method in {"ese", "original"} else "cls")
+        model = AutoModel.from_pretrained(
+            source, local_files_only=True, trust_remote_code=True, use_kernels=False)
+        pooling = pooling or configuration.get("pooling", "mean")
     tokenizer = AutoTokenizer.from_pretrained(source, local_files_only=True, trust_remote_code=True)
     if tokenizer.pad_token_id is None:
         if tokenizer.eos_token_id is None:
@@ -306,7 +620,7 @@ def evaluate(checkpoint_dir=None, *, method="mrl", model_name=None, model_key=No
     return evaluate_model(model, tokenizer, dims, output_dir, eval_tasks=eval_tasks,
                           eval_splits=eval_splits, eval_languages=eval_languages,
                           batch_size=eval_batch_size, max_length=eval_max_length, pooling=pooling, seed=seed,
-                          eval_data_dir=eval_data_dir)
+                          eval_data_dir=eval_data_dir, eval_precision=eval_precision)
 
 
 def main(method="mrl", argv=None):

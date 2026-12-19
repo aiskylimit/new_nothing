@@ -5,3 +5,5 @@
 __pycache__
 /logs
 .pytest_cache
+mrl_1ep_bert.ipynb
+mrl.ipynb

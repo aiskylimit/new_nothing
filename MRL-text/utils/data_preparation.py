@@ -29,7 +29,7 @@ DEFAULT_TRAIN_DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "quo
 def add_training_data_args(parser):
     parser.add_argument("--data_path", default=str(DEFAULT_TRAIN_DATA_PATH),
                         help="Positive-pair CSV with anchor,positive columns; "
-                             "default: project data/quora-duplicates-pair.csv from bash prepare_data.sh")
+                             "default: project data/quora-duplicates-pair.csv from bash scripts/utils/prepare_data.sh")
     parser.add_argument("--max_train_samples", type=int, default=MAX_TRAIN_SAMPLES,
                         help="Cap on training pairs; use all available rows when fewer (no oversampling)")
 
@@ -39,8 +39,8 @@ def validate_training_data_args(args):
         raise ValueError("max_train_samples must be at least two for in-batch negatives.")
     path = Path(args.data_path or DEFAULT_TRAIN_DATA_PATH).expanduser().resolve()
     if not path.is_file():
-        raise FileNotFoundError(f"Training pair CSV not found: {path}. Download raw files with bash download.sh "
-                                "on an online machine, copy data/raw, then run bash prepare_data.sh --training_only.")
+        raise FileNotFoundError(f"Training pair CSV not found: {path}. Download raw files with bash scripts/utils/download.sh "
+                                "on an online machine, copy data/raw, then run bash scripts/utils/prepare_data.sh --training_only.")
     if not {"anchor", "positive"}.issubset(pd.read_csv(path, nrows=0).columns):
         raise ValueError("Training CSV must contain 'anchor' and 'positive' columns; "
                          "single-text and labeled pair-class CSVs are not positive-pair data.")
@@ -101,8 +101,8 @@ def batch_inputs(batch, side, device):
 def load_training_pairs(data_path=None, *, seed=42, max_train_samples=MAX_TRAIN_SAMPLES):
     path = Path(data_path or DEFAULT_TRAIN_DATA_PATH).expanduser().resolve()
     if not path.is_file():
-        raise FileNotFoundError(f"Training pair CSV not found: {path}. Download raw files with bash download.sh "
-                                "on an online machine, copy data/raw, then run bash prepare_data.sh --training_only.")
+        raise FileNotFoundError(f"Training pair CSV not found: {path}. Download raw files with bash scripts/utils/download.sh "
+                                "on an online machine, copy data/raw, then run bash scripts/utils/prepare_data.sh --training_only.")
     frame = pd.read_csv(path, keep_default_na=False, dtype={"anchor": str, "positive": str})
     metadata = {"source": "local_csv", "path": str(path)}
     return PositivePairDataset(frame, max_train_samples=max_train_samples, seed=seed, metadata=metadata)

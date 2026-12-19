@@ -23,7 +23,7 @@ def prepare_training(raw_data_dir=DEFAULT_RAW_DATA_DIR, output_csv=DEFAULT_TRAIN
         return destination
     source = Path(raw_data_dir).expanduser().resolve() / TRAIN_RAW_PATH
     if not source.is_file():
-        raise FileNotFoundError(f"Raw training data missing: {source}. Run bash download.sh on an online "
+        raise FileNotFoundError(f"Raw training data missing: {source}. Run bash scripts/utils/download.sh on an online "
                                 "machine and copy data/raw to this server.")
     frame = pd.read_parquet(source)
     if not {"anchor", "positive"}.issubset(frame.columns) or len(frame) < 2:

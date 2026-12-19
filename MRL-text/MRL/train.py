@@ -5,28 +5,25 @@ import math
 from pathlib import Path
 import random
 import sys
+from time import perf_counter
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
 import torch
-from tqdm import tqdm
 
-from utils.mteb_eval import add_eval_args, validate_eval_args
+from utils.mteb_eval import add_eval_args, log_eval_summary, log_train_summary, validate_eval_args
 from utils.model_paths import resolve_local_model
-from transformers import AutoModel, get_scheduler
+from utils.scheduling import add_scheduler_args, build_scheduler, validate_scheduler_args
+from transformers import AutoModel
 
 from MRL.config import MODEL_CONFIGS
 from utils.data_preparation import (
     DATASET_NAME, add_training_data_args, batch_inputs, build_train_loader, validate_training_data_args,
 )
 from MRL.loss import Matry_infonce, resolve_dims
-
-
-def mean_pooling(hidden, attention_mask):
-    mask = attention_mask.unsqueeze(-1).float()
-    return (hidden.float() * mask).sum(1) / mask.sum(1).clamp_min(1)
+from utils.pooling import mean_pooling
 
 
 def validate_args(args):
@@ -38,8 +35,6 @@ def validate_args(args):
         raise ValueError("weight_decay must be nonnegative and finite.")
     if not math.isfinite(args.max_grad_norm) or args.max_grad_norm < 0:
         raise ValueError("max_grad_norm must be nonnegative and finite (0 disables clipping).")
-    if not math.isfinite(args.min_lr) or not 0 <= args.min_lr <= args.lr:
-        raise ValueError("min_lr must be finite and between zero and lr.")
     if args.num_workers < 0 or args.eval_batch_size < 1:
         raise ValueError("num_workers must be nonnegative; eval_batch_size must be positive.")
     if not math.isfinite(args.temperature) or args.temperature <= 0:
@@ -48,6 +43,7 @@ def validate_args(args):
         raise ValueError("log_every must be positive.")
     if args.no_amp and args.precision not in {"auto", "fp32"}:
         raise ValueError("--no_amp cannot be combined with --precision fp16/bf16.")
+    validate_scheduler_args(args)
     validate_training_data_args(args)
     validate_eval_args(args)
     args.output_dir = str(Path(args.output_dir).expanduser().resolve())
@@ -112,25 +108,36 @@ def train(args):
         args.data_path, model_name, args.max_length, args.batch_size, args.num_workers,
         seed=args.seed, max_train_samples=args.max_train_samples)
     logger.info("Training pairs: %s", loader.dataset.metadata)
-    encoder = AutoModel.from_pretrained(model_name, local_files_only=True, trust_remote_code=True).to(device)
+    # Mode changes after training must not load Hub kernels in offline evaluation.
+    encoder = AutoModel.from_pretrained(
+        model_name, local_files_only=True, trust_remote_code=True, use_kernels=False,
+        torch_dtype=torch.float32).to(device)
     if args.gradient_checkpointing:
         encoder.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
-        if hasattr(encoder.config, "use_cache"):
-            encoder.config.use_cache = False
+    if hasattr(encoder.config, "use_cache"):
+        encoder.config.use_cache = False
     model = encoder
+    model.embedding_pooling = args.pooling
     dims = resolve_dims(encoder.config.hidden_size, args.matryoshka_dims)
     weights = [1.0] * len(dims) if args.level_weights is None else args.level_weights
     if len(weights) != len(dims) or any(not math.isfinite(w) or w <= 0 for w in weights):
         raise ValueError(f"level_weights must contain {len(dims)} positive finite weights.")
-    optimizer = torch.optim.AdamW(encoder.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    # Exclude biases and LayerNorm/1D weights from weight decay (matching SpecMRL / HF Trainer).
+    decay, no_decay = [], []
+    for name, parameter in encoder.named_parameters():
+        if not parameter.requires_grad:
+            continue
+        if parameter.ndim < 2 or name.endswith(".bias"):
+            no_decay.append(parameter)
+        else:
+            decay.append(parameter)
+    optimizer = torch.optim.AdamW([
+        {"params": decay, "weight_decay": args.weight_decay},
+        {"params": no_decay, "weight_decay": 0.0},
+    ], lr=args.lr)
     steps_per_epoch = len(loader)
     total_steps = steps_per_epoch * args.epochs
-    warmup_steps = int(total_steps * 0.1) if args.warmup_steps is None else args.warmup_steps
-    if not 0 <= warmup_steps <= total_steps:
-        raise ValueError("warmup_steps must be between zero and the total number of updates.")
-    scheduler = get_scheduler("cosine_with_min_lr", optimizer=optimizer,
-                              num_warmup_steps=warmup_steps, num_training_steps=total_steps,
-                              scheduler_specific_kwargs={"min_lr": args.min_lr})
+    scheduler, warmup_steps = build_scheduler(optimizer, total_steps, args)
     amp_enabled = precision != "fp32"
     amp_dtype = torch.bfloat16 if precision == "bf16" else torch.float16
     scaler = torch.amp.GradScaler("cuda", enabled=precision == "fp16")
@@ -142,24 +149,29 @@ def train(args):
     def encode(batch):
         first, second = batch_inputs(batch, 1, device), batch_inputs(batch, 2, device)
         with torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_enabled):
-            q = encoder(**first, return_dict=True).last_hidden_state[:, 0, :]
-            p = encoder(**second, return_dict=True).last_hidden_state[:, 0, :]
+            q = mean_pooling(encoder(**first, return_dict=True).last_hidden_state, first["attention_mask"])
+            p = mean_pooling(encoder(**second, return_dict=True).last_hidden_state, second["attention_mask"])
         return q, p
 
     configuration = {**vars(args), "training_data": loader.dataset.metadata, "model_name": model_name, "matryoshka_dims": dims,
-                     "level_weights": weights, "loss_type": "mrl", "pooling": "cls",
-                     "warmup_steps": warmup_steps, "scheduler": "cosine_with_min_lr",
+                     "level_weights": weights, "loss_type": "mrl", "pooling": model.embedding_pooling,
+                     "warmup_steps": warmup_steps, "scheduler": "cosine",
                      "loss_reduction": "sum", "singleton_batches": "keep",
                      "resolved_device": str(device), "resolved_precision": precision,
-                     "torch_version": str(torch.__version__)}
+                     "parameter_dtype": "float32", "torch_version": str(torch.__version__)}
     (output_dir / "training_config.json").write_text(json.dumps(configuration, indent=2) + "\n")
     optimizer_steps = 0
+    total_samples = total_batches = 0
+    train_step_seconds = 0.0
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+    train_start = perf_counter()
     with (output_dir / "training_metrics.jsonl").open("w") as log:
         for epoch in range(args.epochs):
             model.train()
-            progress = tqdm(loader, desc=f"Epoch {epoch + 1}/{args.epochs}")
             loss_sum, batches, skipped_steps = 0.0, 0, 0
-            for batch in progress:
+            epoch_start = perf_counter()
+            for batch in loader:
                 optimizer.zero_grad(set_to_none=True)
                 with torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_enabled):
                     q, p = encode(batch)
@@ -188,7 +200,8 @@ def train(args):
                     optimizer_steps += 1
                 else:
                     skipped_steps += 1
-                scheduler.step()  # Notebook advances the schedule for every batch.
+                if not optimizer_skipped:
+                    scheduler.step()
                 values = {key: float(value) for key, value in metrics.items()}
                 values.update(loss=float(loss.detach()), epoch=epoch + 1, step=epoch * steps_per_epoch + batches + 1,
                               batch_size=q.size(0),
@@ -198,22 +211,36 @@ def train(args):
                 log.write(json.dumps(values) + "\n")
                 loss_sum += values["loss"]
                 batches += 1
+                total_batches += 1
+                total_samples += q.size(0)
                 if batches % args.log_every == 0:
                     log.flush()
                     logger.info("epoch=%d batch=%d loss=%.6f lr=%.3g optimizer_steps=%d skipped=%d",
                                 epoch + 1, batches, values["loss"], values["lr"], optimizer_steps, skipped_steps)
-                progress.set_postfix({"loss": f"{values['loss']:.4f}"})
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+            train_step_seconds += perf_counter() - epoch_start
             log.flush()
             model.save_pretrained(output_dir)
             tokenizer.save_pretrained(output_dir)
             logger.info("Epoch %d complete | mean_loss=%.6f | skipped optimizer steps=%d | saved %s",
                         epoch + 1, loss_sum / max(batches, 1), skipped_steps, output_dir)
-            if args.run_eval:
-                from MRL.eval import evaluate_model
-                evaluate_model(encoder, tokenizer, dims, output_dir, epoch=epoch + 1,
-                               eval_tasks=args.eval_tasks, eval_splits=args.eval_splits,
-                               eval_languages=args.eval_languages, batch_size=args.eval_batch_size,
-                               max_length=args.eval_max_length, seed=args.seed, eval_data_dir=args.eval_data_dir)
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+    train_seconds = perf_counter() - train_start
+    log_train_summary(logger, device, train_seconds, total_samples, total_batches,
+                      output_dir=output_dir, step_seconds=train_step_seconds)
+    if args.run_eval:
+        from MRL.eval import evaluate_model
+        optimizer.zero_grad(set_to_none=True)
+        logger.info("Evaluating final epoch %d", args.epochs)
+        eval_start = perf_counter()
+        eval_results = evaluate_model(encoder, tokenizer, dims, output_dir, epoch=args.epochs,
+                                      eval_tasks=args.eval_tasks, eval_splits=args.eval_splits,
+                                      eval_languages=args.eval_languages, batch_size=args.eval_batch_size,
+                                      max_length=args.eval_max_length, seed=args.seed, eval_data_dir=args.eval_data_dir,
+                                      eval_precision=args.eval_precision)
+        log_eval_summary(logger, eval_results, perf_counter() - eval_start)
     return model
 
 
@@ -228,13 +255,14 @@ def parse_args(argv=None):
     parser.add_argument("--batch_size", type=int, default=16)
     parser.add_argument("--lr", type=float, default=2e-5)
     parser.add_argument("--weight_decay", type=float, default=0.01)
-    parser.add_argument("--warmup_steps", type=int, default=None, help="Default: 10%% of all batches")
-    parser.add_argument("--min_lr", type=float, default=2e-6)
+    add_scheduler_args(parser)
+    parser.set_defaults(warmup_ratio=0.1)
     parser.add_argument("--max_length", type=int, default=256)
     parser.add_argument("--max_grad_norm", type=float, default=0.0, help="Notebook disables clipping")
     parser.add_argument("--matryoshka_dims", type=int, nargs="+", default=None,
                         help="Prefix dimensions in ascending level weights order; hidden_size is always included")
     parser.add_argument("--temperature", type=float, default=0.07)
+    parser.add_argument("--pooling", choices=["mean"], default="mean")
     parser.add_argument("--level_weights", type=float, nargs="+", default=None,
                         help="Positive weights in ascending dimension order; default is all ones (sum)")
     parser.add_argument("--seed", type=int, default=42)

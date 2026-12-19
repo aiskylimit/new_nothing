@@ -10,11 +10,11 @@ PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
 
 # Models load from project models/ (override with MRL_MODELS_DIR).
-# Keys: bert, bgem3, qwen (gte-Qwen2-1.5B-instruct), tinybert.
+# Keys: bert, bgem3, qwen3 (Qwen3-Embedding-0.6B), tinybert.
 # tinybert requires a separate local TinyBERT_General_6L_768D download.
 
 MODEL_KEY="${MODEL_KEY:-bgem3}"
-# Empty DATA_PATH uses data/quora-duplicates-pair.csv from offline prepare_data.sh.
+# Empty DATA_PATH uses data/quora-duplicates-pair.csv from offline scripts/utils/prepare_data.sh.
 DATA_PATH="${DATA_PATH:-}"
 DATA_ARGS=(--max_train_samples "${MAX_TRAIN_SAMPLES:-150000}")
 
@@ -57,5 +57,5 @@ fi
     --max_grad_norm "${MAX_GRAD_NORM:-0.0}" \
     --num_workers "${NUM_WORKERS:-2}" --log_every "${LOG_EVERY:-10}" \
     --run_eval "$RUN_EVAL" "${EVAL_ARGS[@]}" \
-    --min_lr "${MIN_LR:-2e-6}" \
+    --warmup_ratio "${WARMUP_RATIO:-0.1}" \
     "${EXTRA_ARGS[@]}"

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 wget -c -P data/raw/mteb/STSBenchmark/b0fddb56ed78048fa8b90373c8a3cfc37b684831 'https://huggingface.co/datasets/mteb/stsbenchmark-sts/resolve/b0fddb56ed78048fa8b90373c8a3cfc37b684831/test.jsonl.gz'
 wget -c -P data/raw/mteb/SICK-R/20a6d6f312dd54037fe07a32d58e5e168867909d 'https://huggingface.co/datasets/mteb/sickr-sts/resolve/20a6d6f312dd54037fe07a32d58e5e168867909d/test.jsonl.gz'
 wget -c -P data/raw/mteb/STS12/a0d554a64d88156834ff5ae9920b964011b16384 'https://huggingface.co/datasets/mteb/sts12-sts/resolve/a0d554a64d88156834ff5ae9920b964011b16384/test.jsonl.gz'
