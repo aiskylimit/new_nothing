@@ -1,5 +1,5 @@
 #! /bin/bash
-# Tuning of Ours on the 2000-row data before the full-data runs (run31's part 1 waits for this). Same setup as
+# Tuning of Ours on the 2000-row data before the full-data runs (run30's part 1 waits for this). Same setup as
 # run26-29: "random" 2000 rows per dataset (GENEVA 1872), shuffled, LoRA r8, 10 epochs, H200 teachers.
 # Ours = EventKD (csd, span loss 1.0) + trust gate, KD 0.9; current best per domain:
 #    general  KD_TOKEN_WEIGHT=trust,      lr 2e-4   (52.66 at ep9)
@@ -15,11 +15,9 @@
 #    vn_sel_random_shuf_e10_eventkd_csd_trusth_lr3e-4_kd0.7    KD 0.7 (gave +0.3 at lr 2e-4)
 #    vn_sel_random_shuf_e10_eventkd_csd_trust_lr3e-4           soft gate at lr 3e-4
 #    vn_sel_random_shuf_e10_eventkd_srkl_trusth_lr3e-4         srkl instead of csd
-#  bio (~2 h a job), base trust_bern lr 2e-4 (eventkd_rkl / eventkd_srkl + gate are in run31)
+#  bio (~2 h a job), base trust_bern lr 2e-4 (eventkd_rkl / eventkd_srkl + gate are in run30)
 #    bio_sel_random_shuf_e10_eventkd_csd_trustb_lr3e-4         lr 3e-4
-#  seed 43 (noise: is the gap to the best baselines larger than a seed change?)
-#    general: Ours, fkl (KD), srkl      vn: Ours, csd      bio: Ours, csd
-# = 15 jobs, ~63 GPU hours, each job on the GPU with the least estimated hours so far, ~16 h on GPUs 0, 1, 2, 3
+# = 8 jobs, ~35 GPU hours, each job on the GPU with the least estimated hours so far, ~9 h on GPUs 0, 1, 2, 3
 # (GPUS="..." picks others). No wait for other runs.
 # A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is skipped; FORCE=1 runs it again.
 # results: grep -h 'RESULT dev.*tasks\|RESULT test.*tasks' log2/<job>.log
@@ -132,14 +130,6 @@ addsel 3 vn eventkd_csd_trusth_lr3e-4_kd0.7 "${OURS/KD_RATIO=0.9/KD_RATIO=0.7} K
 addsel 3 vn eventkd_csd_trust_lr3e-4 "${OURS} KD_TOKEN_WEIGHT=trust ${LR3}"
 addsel 3 vn eventkd_srkl_trusth_lr3e-4 "${SRKL} KD_TOKEN_WEIGHT=trust_hard ${LR3}"
 addsel 2 bio eventkd_csd_trustb_lr3e-4 "${OURS} KD_TOKEN_WEIGHT=trust_bern ${LR3}"
-# seed 43
-addsel 6 general eventkd_csd_trust_seed43 "${OURS} KD_TOKEN_WEIGHT=trust SEED=43"
-addsel 6 general fkl_seed43 "${KD} KD_TYPE=fkl SEED=43"
-addsel 6 general srkl_seed43 "${KD} KD_TYPE=srkl SEED=43"
-addsel 3 vn eventkd_csd_trusth_lr3e-4_seed43 "${OURS} KD_TOKEN_WEIGHT=trust_hard ${LR3} SEED=43"
-addsel 3 vn csd_seed43 "${KD} KD_TYPE=csd SEED=43"
-addsel 2 bio eventkd_csd_trustb_seed43 "${OURS} KD_TOKEN_WEIGHT=trust_bern SEED=43"
-addsel 2 bio csd_seed43 "${KD} KD_TYPE=csd SEED=43"
 
 QUEUE_LOGS=() QUEUE_PIDS=()
 for gpu in "${GPU_LIST[@]}"; do
