@@ -1,4 +1,4 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/adfp-v2/logs/keo_k64_tau0.10/ +a
+#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/log2/ +a
 #adfp
 #v1
 
