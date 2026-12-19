@@ -1,5 +1,5 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/log2/ +a
-#adfp
+#1 +10
+#log
 #v1
 
 
@@ -31,7 +31,8 @@ export NCCL_DEBUG=WARN
 # bash ./project_command.sh
 
 cd ./adfp-v2
-bash ./project_commands.sh
+python collect_eval_results.py
+# bash ./project_commands.sh
 
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
