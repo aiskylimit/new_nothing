@@ -1,4 +1,4 @@
-"""MIPIC objectives ported from active notebook cells 13/14.
+"""MIPIC objectives adapted from notebook cells 13/14 with masked mean pooling.
 
 Attention KL is deliberately zero; top-k retains selected padding and CKA is
 computed in FP64, including singleton selections, exactly as in the notebook.
@@ -12,14 +12,14 @@ from torch import nn
 from torch.nn import functional as F
 
 from utils.loss import info_nce
+from utils.pooling import mean_pooling
 
 
-def pool_hidden(hidden, mask=None, pooling="cls"):
+def pool_hidden(hidden, mask=None, pooling="mean"):
     if pooling == "cls":
         return hidden[:, 0, :]
-    if pooling == "mean":  # Compatibility when evaluating older mean checkpoints.
-        weights = mask.unsqueeze(-1).float()
-        return (hidden.float() * weights).sum(1) / weights.sum(1).clamp_min(1)
+    if pooling == "mean":
+        return mean_pooling(hidden, mask)
     raise ValueError("pooling must be cls or mean.")
 
 
@@ -71,9 +71,9 @@ class HorizontalAttentionAlignment(nn.Module):
     def compute_attention_dist(self, hidden: torch.Tensor, proj: nn.Linear, mask: Optional[torch.Tensor]=None, temperature: float=1.0) -> Tuple[torch.Tensor, torch.Tensor]:
         B, L, _ = hidden.shape
         h_proj = proj(hidden)
-        q_cls = self.W_Q(h_proj[:, 0, :])
+        query = self.W_Q(mean_pooling(h_proj, mask))
         k_all = self.W_K(h_proj)
-        scores = torch.matmul(q_cls.unsqueeze(1), k_all.transpose(1, 2))
+        scores = torch.matmul(query.unsqueeze(1), k_all.transpose(1, 2))
         scores = scores.squeeze(1) / math.sqrt(self.d_att)
         if mask is not None:
             scores = scores.masked_fill(mask == 0, float('-inf'))
@@ -129,11 +129,11 @@ class PipelineInfoNCELoss(nn.Module):
         # In FP16, normalize's eps=1e-12 rounds to zero: a zero projection
         # becomes 0/0. Keep the same objective, evaluated in FP32.
         with torch.autocast(device_type=src_hidden.device.type, enabled=False):
-            return self._forward(src_hidden.float(), tgt_hidden.float(), temperature)
+            return self._forward(src_hidden.float(), tgt_hidden.float(), temperature, mask)
 
-    def _forward(self, src_hidden, tgt_hidden, temperature):
-        u_src = src_hidden[:, 0, :]
-        v_tgt = tgt_hidden[:, 0, :]
+    def _forward(self, src_hidden, tgt_hidden, temperature, mask=None):
+        u_src = mean_pooling(src_hidden, mask)
+        v_tgt = mean_pooling(tgt_hidden, mask)
         u_proj = self.phi(u_src)
         v_tgt = v_tgt.detach()
         return info_nce(u_proj, v_tgt, temperature)[0]

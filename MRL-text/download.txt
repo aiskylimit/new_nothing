@@ -33,4 +33,4 @@
 #models
 --hf BAAI/bge-m3 /mnt/local/@PROJECT@/MRL-text/models/bge-m3
 --hf google-bert/bert-base-uncased /mnt/local/@PROJECT@/MRL-text/models/bert-base-uncased
---hf Alibaba-NLP/gte-Qwen2-1.5B-instruct /mnt/local/@PROJECT@/MRL-text/models/gte-Qwen2-1.5B-instruct
+--hf Qwen/Qwen3-Embedding-0.6B /mnt/local/@PROJECT@/MRL-text/models/Qwen3-Embedding-0.6B

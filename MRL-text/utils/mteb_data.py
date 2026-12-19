@@ -1,6 +1,6 @@
 """Prepare existing raw MTEB files and restore prepared tasks without Hub access.
 
-On the offline server: bash prepare_data.sh --eval_only --eval_tasks STSBenchmark SICK-R
+On the offline server: bash scripts/utils/prepare_data.sh --eval_only --eval_tasks STSBenchmark SICK-R
 The saved Arrow/JSON bundles include classification training splits and retrieval
 corpora, queries and qrels. They can be moved independently of Hugging Face caches.
 """
@@ -35,8 +35,8 @@ def offline_mode():
 
     def blocked(*args, **kwargs):
         raise RuntimeError("Offline processing blocked network access. Download raw data on an online machine "
-                           "with bash download_mteb.sh, copy data/raw, then run "
-                           "bash prepare_data.sh --eval_only; "
+                           "with bash scripts/utils/download_mteb.sh, copy data/raw, then run "
+                           "bash scripts/utils/prepare_data.sh --eval_only; "
                            "use a local or already cached model/tokenizer.")
 
     with patch.dict(os.environ, {"HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1",
@@ -135,7 +135,7 @@ def _load_data(node, directory):
     path = (directory / node["path"]).resolve()
     if not path.is_relative_to(directory.resolve()) or not path.exists():
         raise FileNotFoundError(f"Missing/invalid local MTEB data: {path}. "
-                                "Run bash prepare_data.sh --eval_only --force on the copied raw files.")
+                                "Run bash scripts/utils/prepare_data.sh --eval_only --force on the copied raw files.")
     if node["kind"] == "arrow":
         return load_from_disk(str(path))
     if node["kind"] == "json":
@@ -153,8 +153,8 @@ def read_manifest(data_dir, name, splits, languages, seed):
     path = _task_directory(data_dir, name) / "manifest.json"
     if not path.is_file():
         raise FileNotFoundError(f"Local MTEB data missing for {name}: {path}. "
-                                f"Download raw files for {name} with bash download_mteb.sh on an online "
-                                "machine, copy data/raw, then run bash prepare_data.sh --eval_only "
+                                f"Download raw files for {name} with bash scripts/utils/download_mteb.sh on an online "
+                                "machine, copy data/raw, then run bash scripts/utils/prepare_data.sh --eval_only "
                                 f"--eval_tasks {name} --eval_data_dir {Path(data_dir).expanduser().resolve()} "
                                 "with the same --eval_splits, --eval_languages and --seed.")
     manifest = json.loads(path.read_text())
@@ -164,7 +164,7 @@ def read_manifest(data_dir, name, splits, languages, seed):
         if manifest.get(key) != value:
             raise ValueError(f"Local MTEB data for {name} has incompatible {key}: "
                              f"saved={manifest.get(key)!r}, requested={value!r}. "
-                             f"Run bash prepare_data.sh --eval_only --eval_tasks {name} --force with matching options.")
+                             f"Run bash scripts/utils/prepare_data.sh --eval_only --eval_tasks {name} --force with matching options.")
     if manifest["mteb_version"] != version("mteb"):
         raise ValueError(f"Local {name} was prepared with MTEB {manifest['mteb_version']}; "
                          f"installed version is {version('mteb')}. Use matching MTEB or prepare again --force.")
@@ -173,7 +173,7 @@ def read_manifest(data_dir, name, splits, languages, seed):
         if (not data_path.is_relative_to(path.parent.resolve()) or not data_path.is_file()
                 or data_path.stat().st_size != size):
             raise FileNotFoundError(f"Local MTEB data incomplete for {name}: {data_path}. "
-                                    f"Run bash prepare_data.sh --eval_only --eval_tasks {name} --force.")
+                                    f"Run bash scripts/utils/prepare_data.sh --eval_only --eval_tasks {name} --force.")
     return manifest
 
 

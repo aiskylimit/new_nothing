@@ -41,7 +41,7 @@ def require_raw_files(raw_dir, plan):
     for item in plan:
         path = root / item["raw_path"]
         if not path.is_file() or path.stat().st_size == 0:
-            raise FileNotFoundError(f"Raw data missing: {path}. Run download_mteb.sh on an online machine "
+            raise FileNotFoundError(f"Raw data missing: {path}. Run bash scripts/utils/download_mteb.sh on an online machine "
                                     "and copy the raw data directory to this server before preparing.")
 
 

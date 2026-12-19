@@ -5,6 +5,7 @@ import warnings
 import torch
 
 from utils.loss import info_nce as pair_info_nce
+from utils.pooling import mean_pooling
 
 
 def resolve_dims(full_dim, dims=None):
@@ -28,8 +29,7 @@ def pool_hidden(hidden, attention_mask, pooling):
         return hidden[:, 0, :].float()
     if pooling != "mean":
         raise ValueError("pooling must be cls or mean.")
-    mask = attention_mask.unsqueeze(-1).float()
-    return (hidden.float() * mask).sum(1) / mask.sum(1).clamp_min(1e-9)
+    return mean_pooling(hidden, attention_mask)
 
 
 def info_nce(first, second, temperature):

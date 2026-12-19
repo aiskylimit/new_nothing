@@ -8,7 +8,7 @@ MODEL_REPOS = {
     "bert": "google-bert/bert-base-uncased",
     "tinybert": "huawei-noah/TinyBERT_General_6L_768D",
     "bgem3": "BAAI/bge-m3",
-    "qwen": "Alibaba-NLP/gte-Qwen2-1.5B-instruct",
+    "qwen3": "Qwen/Qwen3-Embedding-0.6B",
 }
 
 
