@@ -1,20 +1,28 @@
 #! /bin/bash
-# Ours on the full data. Ours = EventKD (csd, span loss 1.0) on one multi-task LoRA student (every dataset of a
+# 1) Ours on the full data. Ours = EventKD (csd, span loss 1.0) on one multi-task LoRA student (every dataset of a
 # domain at once, each row distilled from its own dataset's teacher) + the trust gate on gold tokens, with the
 # setting that won on the 2000-row runs (run24-29):
 #    bio      KD_TOKEN_WEIGHT=trust_bern, lr 2e-4        (2000 rows: 68.81)
 #    vn       KD_TOKEN_WEIGHT=trust_hard, lr 3e-4        (2000 rows: 53.49)
 #    general  KD_TOKEN_WEIGHT=trust, lr 2e-4, mt_v2       (2000 rows: 52.66)
-# plus the same runs without the gate (ablation: what the gate adds). Same setup as the "-all" baselines of run18:
-# full train data, LoRA r8, constant KD 0.9, 5 epochs, H200 teachers. The rows of the old "Ours" (BAM multi-teacher
-# with RKL, no span loss) are replaced by these.
-#    bio_ours_all       bio_ours_notrust_all       vn_ours_all       vn_ours_notrust_all     (~2.5-3 h a job)
+# plus the same runs without the gate (what the gate adds). Same setup as the "-all" baselines of run18: full train
+# data, LoRA r8, constant KD 0.9, 5 epochs, H200 teachers. They replace the rows of the old "Ours" (BAM
+# multi-teacher with RKL, no span loss).
+#    bio_ours_all       bio_ours_notrust_all       vn_ours_all       vn_ours_notrust_all     (~3 h a job)
 #    general_ours_mt_v2 general_ours_notrust_mt_v2                                           (~24 h a job)
-# = 6 jobs on GPUs 0, 1, 2, 3 (GPUS="..." picks others), each job on the GPU with the least estimated hours so
-# far, ~24 h. No wait for other runs. A job whose console log already holds a finished run (WorkerState.SUCCEEDED)
-# is skipped; FORCE=1 runs it again.
-# results: grep -h 'RESULT test.*tasks' log2/*_ours_*.log
-# SMOKE=1 bash run31.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
+# 2) the ablations the CL paper still needs, kept small. Same setup as run26-29: "random" 2000 rows per dataset
+# (GENEVA 1872), shuffled, LoRA r8, 10 epochs, lr 2e-4, KD 0.9, H200 teachers. GATE = the trust gate picked
+# for Ours (KD_TOKEN_WEIGHT: trust | trust_bern | trust_hard, default trust_bern); job names end in _${GATE}.
+# Ablation table (gate without the span loss; base CSD, EventKD csd and Ours already ran):
+#    <d>_sel_random_shuf_e10_csd_<gate>             d = bio, vn, general
+# Divergence table, bio only (gate + span loss on other KD losses; rkl, srkl, eventkd_rkl already ran):
+#    bio_sel_random_shuf_e10_eventkd_rkl_<gate>
+#    bio_sel_random_shuf_e10_eventkd_srkl           bio_sel_random_shuf_e10_eventkd_srkl_<gate>
+# = 6 + 6 jobs, ~76 GPU hours, each job on the GPU with the least estimated hours so far, ~24 h on GPUs 0, 1, 2, 3
+# (GPUS="..." picks others). No wait for other runs.
+# A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is skipped; FORCE=1 runs it again.
+# results: grep -h 'RESULT test.*tasks' log2/*_ours_*.log log2/*_sel_random_shuf_e10_{csd_trust,eventkd_rkl_trust,eventkd_srkl}*.log
+# SMOKE=1 bash run30.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
 # into results_smoke/ and log2/smoke_*.log on port +1 (never skipped).
 cd "$(dirname "$0")"
 mkdir -p log2
@@ -116,10 +124,26 @@ add 3 bio_ours_all "${OURS} STUDENT_LR=0.0002 KD_TOKEN_WEIGHT=trust_bern ${DENV[
 add 3 bio_ours_notrust_all "${OURS} STUDENT_LR=0.0002 ${DENV[bio]} ${BAM} all"
 add 3 vn_ours_all "${OURS} STUDENT_LR=0.0003 KD_TOKEN_WEIGHT=trust_hard ${DENV[vn]} ${BAM} all"
 add 3 vn_ours_notrust_all "${OURS} STUDENT_LR=0.0003 ${DENV[vn]} ${BAM} all"
+GATE=${GATE:-trust_bern}
+declare -A GSUF=([trust]=trust [trust_bern]=trustb [trust_hard]=trusth)
+g=${GSUF[$GATE]}
+[ -n "${g}" ] || { echo "GATE must be trust, trust_bern or trust_hard"; exit 1; }
+for d in general bio vn; do
+    base="TRAIN_ROWS=${SEL[$d]} CURRICULUM=0 ${KD}"
+    bam="${DENV[$d]} ${BAM} ${DATA[$d]}"
+    h=2; [ $d = general ] && h=6
+    add $h ${d}_sel_random_shuf_e10_csd_${g} "${base} KD_TYPE=csd KD_TOKEN_WEIGHT=${GATE} ${bam}"
+done
+d=bio
+base="TRAIN_ROWS=${SEL[$d]} CURRICULUM=0 ${KD}"
+bam="${DENV[$d]} ${BAM} ${DATA[$d]}"
+add 2 bio_sel_random_shuf_e10_eventkd_rkl_${g} "${base} KD_TYPE=rkl W_SPAN=1.0 KD_TOKEN_WEIGHT=${GATE} ${bam}"
+add 2 bio_sel_random_shuf_e10_eventkd_srkl "${base} KD_TYPE=srkl W_SPAN=1.0 ${bam}"
+add 2 bio_sel_random_shuf_e10_eventkd_srkl_${g} "${base} KD_TYPE=srkl W_SPAN=1.0 KD_TOKEN_WEIGHT=${GATE} ${bam}"
 
 QUEUE_LOGS=() QUEUE_PIDS=()
 for gpu in "${GPU_LIST[@]}"; do
-    mark=log2/.${PREFIX}run31_gpu${gpu}_started
+    mark=log2/.${PREFIX}run30_gpu${gpu}_started
     cmd=": > ${mark}; " names=""
     IFS=';' read -ra list <<< "${JOBS[$gpu]}"
     for job in "${list[@]}"; do
@@ -129,7 +153,7 @@ for gpu in "${GPU_LIST[@]}"; do
             echo "skip ${name}: already finished (${log}); FORCE=1 runs it again"
             continue
         fi
-        cmd+="GPU=${gpu} PORT=$((30900 + 10 * gpu + PORT_OFFSET)) ${run} > ${log} 2>&1; "
+        cmd+="GPU=${gpu} PORT=$((30800 + 10 * gpu + PORT_OFFSET)) ${run} > ${log} 2>&1; "
         QUEUE_LOGS+=("${log}") names+=" ${name}"
         rm -f ${log}
     done
@@ -149,7 +173,7 @@ for gpu in "${GPU_LIST[@]}"; do
 done
 
 if [ ${#QUEUE_PIDS[@]} = 0 ]; then
-    echo "every run31 job already finished; FORCE=1 runs them again"
+    echo "every run30 job already finished; FORCE=1 runs them again"
     exit 0
 fi
 echo "results: grep -h 'RESULT test' ${QUEUE_LOGS[*]}"
@@ -161,4 +185,4 @@ TAIL=$!
 alive () { for p in "${QUEUE_PIDS[@]}"; do kill -0 ${p} 2>/dev/null && return 0; done; return 1; }
 while alive; do sleep 60; done
 kill ${TAIL} 2>/dev/null
-echo "run31 queues finished"
+echo "run30 queues finished"
