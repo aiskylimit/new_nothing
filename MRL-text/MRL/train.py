@@ -14,9 +14,8 @@ import numpy as np
 import torch
 
 from utils.mteb_eval import add_eval_args, log_eval_summary, log_train_summary, validate_eval_args
-from utils.model_paths import resolve_local_model
+from utils.model_paths import load_fp32_encoder, resolve_local_model
 from utils.scheduling import add_scheduler_args, build_scheduler, validate_scheduler_args
-from transformers import AutoModel
 
 from MRL.config import MODEL_CONFIGS
 from utils.data_preparation import (
@@ -108,10 +107,8 @@ def train(args):
         args.data_path, model_name, args.max_length, args.batch_size, args.num_workers,
         seed=args.seed, max_train_samples=args.max_train_samples)
     logger.info("Training pairs: %s", loader.dataset.metadata)
-    # Mode changes after training must not load Hub kernels in offline evaluation.
-    encoder = AutoModel.from_pretrained(
-        model_name, local_files_only=True, trust_remote_code=True, use_kernels=False,
-        torch_dtype=torch.float32).to(device)
+    # AMP controls forward precision; optimizer master weights/gradients stay FP32.
+    encoder = load_fp32_encoder(model_name).to(device=device, dtype=torch.float32)
     if args.gradient_checkpointing:
         encoder.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     if hasattr(encoder.config, "use_cache"):
@@ -140,7 +137,7 @@ def train(args):
     scheduler, warmup_steps = build_scheduler(optimizer, total_steps, args)
     amp_enabled = precision != "fp32"
     amp_dtype = torch.bfloat16 if precision == "bf16" else torch.float16
-    scaler = torch.amp.GradScaler("cuda", enabled=precision == "fp16")
+    scaler = torch.amp.GradScaler("cuda", enabled=device.type == "cuda" and precision == "fp16")
     logger.info("Examples: %d | batches/epoch: %d | optimizer steps planned: %d",
                 len(loader.dataset), steps_per_epoch, total_steps)
     logger.info("Dims: %s | batch_size: %d | max_length: %d | gradient_checkpointing: %s",

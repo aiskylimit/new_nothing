@@ -36,3 +36,17 @@ def resolve_local_model(source):
             "using download.txt, set MRL_MODELS_DIR, or pass --model_name /path/to/model. "
             "Models are loaded offline; no Hub download will be attempted.")
     return str(path)
+
+
+def load_fp32_encoder(model_path, **kwargs):
+    """Load a local AutoModel with FP32 master weights, compatible across Transformers versions."""
+    import torch
+    from transformers import AutoModel
+
+    kwargs["local_files_only"] = True
+    kwargs.setdefault("trust_remote_code", True)
+    kwargs.setdefault("use_kernels", False)
+    try:
+        return AutoModel.from_pretrained(model_path, dtype=torch.float32, **kwargs)
+    except TypeError:
+        return AutoModel.from_pretrained(model_path, torch_dtype=torch.float32, **kwargs)

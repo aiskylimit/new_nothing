@@ -20,7 +20,7 @@ if __package__ in {None, ""}:
 
 import numpy as np
 import torch
-from transformers import AutoConfig, AutoModel
+from transformers import AutoConfig
 
 from SpecMRL.config import (
     MODEL_CONFIGS, POWER_ITERATIONS, PROJECTION_EXPANSION, PROJECTION_INIT_STD,
@@ -29,7 +29,7 @@ from SpecMRL.model import SpecTextModel
 from utils.data_preparation import (
     DATASET_NAME, add_training_data_args, batch_inputs, build_train_loader, validate_training_data_args,
 )
-from utils.model_paths import resolve_local_model
+from utils.model_paths import load_fp32_encoder, resolve_local_model
 from utils.scheduling import add_scheduler_args, build_scheduler, validate_scheduler_args
 from utils.mteb_eval import add_eval_args, evaluation_dims, log_eval_summary, log_train_summary, validate_eval_args
 
@@ -117,14 +117,12 @@ def train(args):
                 raw = json.loads(cf.read_text(encoding="utf-8"))
                 if "rope_theta" in raw:
                     cfg.rope_theta = raw["rope_theta"]
-    encoder = AutoModel.from_pretrained(
-        model_name, config=cfg, local_files_only=True, trust_remote_code=True, use_kernels=False,
-        torch_dtype=torch.float32)
+    encoder = load_fp32_encoder(model_name, config=cfg)
     if args.gradient_checkpointing:
         encoder.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     if hasattr(encoder.config, "use_cache"):
         encoder.config.use_cache = False
-    model = SpecTextModel(encoder, args.training_dims, args.level_weights).to(device)
+    model = SpecTextModel(encoder, args.training_dims, args.level_weights).to(device=device, dtype=torch.float32)
     dims = evaluation_dims(encoder.config.hidden_size, args.matryoshka_dims)
     # Include the projection head in AdamW, as in the original HF Trainer.
     # HF Trainer excludes biases and normalization weights from weight decay.
@@ -143,7 +141,7 @@ def train(args):
     total_steps = len(loader) * args.epochs
     scheduler, warmup_steps = build_scheduler(optimizer, total_steps, args)
     amp_dtype = torch.bfloat16 if precision == "bf16" else torch.float16
-    scaler = torch.amp.GradScaler("cuda", enabled=precision == "fp16")
+    scaler = torch.amp.GradScaler("cuda", enabled=device.type == "cuda" and precision == "fp16")
     configuration = {
         **vars(args), "model_name": model_name, "training_data": loader.dataset.metadata,
         "loss_type": "spec_mrl", "pooling": model.embedding_pooling, "matryoshka_dims": dims,

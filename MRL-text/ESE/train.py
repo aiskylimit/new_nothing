@@ -14,9 +14,8 @@ import numpy as np
 import torch
 
 from utils.mteb_eval import add_eval_args, log_eval_summary, log_train_summary, validate_eval_args
-from utils.model_paths import resolve_local_model
+from utils.model_paths import load_fp32_encoder, resolve_local_model
 from utils.scheduling import add_scheduler_args, build_scheduler, validate_scheduler_args
-from transformers import AutoModel
 
 from ESE.config import MODEL_CONFIGS
 from utils.data_preparation import (
@@ -107,9 +106,10 @@ def train(args):
         args.data_path, model_name, args.max_length, args.batch_size, args.num_workers,
         seed=args.seed, max_train_samples=args.max_train_samples)
     logger.info("Training pairs: %s", loader.dataset.metadata)
-    # Mode changes after training must not load Hub kernels in offline evaluation.
-    encoder = AutoModel.from_pretrained(
-        model_name, local_files_only=True, trust_remote_code=True, use_kernels=False).to(device)
+    # AMP controls forward precision; optimizer master weights/gradients stay FP32.
+    # Checkpoints such as Qwen3 otherwise load native BF16 weights, which CUDA
+    # GradScaler cannot unscale under FP16 AMP.
+    encoder = load_fp32_encoder(model_name).to(device=device, dtype=torch.float32)
     if hasattr(encoder.config, "use_cache"):
         encoder.config.use_cache = False
     if args.gradient_checkpointing:
@@ -123,11 +123,12 @@ def train(args):
     scheduler, warmup_steps = build_scheduler(optimizer, total_steps, args)
     amp_enabled = precision != "fp32"
     amp_dtype = torch.bfloat16 if precision == "bf16" else torch.float16
-    scaler = torch.amp.GradScaler("cuda", enabled=precision == "fp16")
+    scaler = torch.amp.GradScaler("cuda", enabled=device.type == "cuda" and precision == "fp16")
     logger.info("Examples: %d | batches/epoch: %d | optimizer steps planned: %d",
                 len(loader.dataset), steps_per_epoch, total_steps)
-    logger.info("Dims: %s | batch_size: %d | max_length: %d | gradient_checkpointing: %s",
-                dims, args.batch_size, args.max_length, args.gradient_checkpointing)
+    logger.info("Dims: %s | batch_size: %d | max_length: %d | gradient_checkpointing: %s | param_dtype: %s",
+                dims, args.batch_size, args.max_length, args.gradient_checkpointing,
+                next(encoder.parameters()).dtype)
 
     configuration = {**vars(args), "training_data": loader.dataset.metadata, "model_name": model_name, "matryoshka_dims": dims,
                      "loss_type": "ese", "task_loss": "one_way_infonce", "pooling": args.pooling,
@@ -137,7 +138,7 @@ def train(args):
                      "intermediate_weight": "1/(1+ln(len(hidden_states)-layer_index))",
                      "warmup_steps": warmup_steps, "scheduler": "cosine",
                      "resolved_device": str(device), "resolved_precision": precision,
-                     "torch_version": str(torch.__version__)}
+                     "parameter_dtype": "float32", "torch_version": str(torch.__version__)}
     (output_dir / "training_config.json").write_text(json.dumps(configuration, indent=2) + "\n")
     optimizer_steps = 0
     total_samples = total_batches = 0

@@ -4,6 +4,7 @@
 /data/
 __pycache__
 /logs
+*.log
 .pytest_cache
 mrl_1ep_bert.ipynb
 mrl.ipynb
