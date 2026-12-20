@@ -140,6 +140,27 @@ def add_gen_args(parser: argparse.ArgumentParser):
     group.add_argument("--repetition-penalty", type=float, default=None)
     group.add_argument("--num-beams", type=int, default=1)
     group.add_argument("--temperature", type=float, default=1.0)
+    group.add_argument(
+        "--use-vllm",
+        action="store_true",
+        help="Use colocated vLLM for on-policy student generation",
+    )
+    group.add_argument(
+        "--vllm-gpu-memory-utilization",
+        type=float,
+        default=0.20,
+        help="Fraction of GPU memory reserved for the colocated vLLM engine",
+    )
+    group.add_argument(
+        "--vllm-enable-sleep-mode",
+        action="store_true",
+        help="Sleep colocated vLLM engine (level=1) between generation calls",
+    )
+    group.add_argument(
+        "--vllm-enforce-eager",
+        action="store_true",
+        help="Disable CUDA graph capture in colocated vLLM",
+    )
     return parser
 
 

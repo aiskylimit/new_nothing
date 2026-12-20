@@ -77,10 +77,10 @@ if [[ "$EVAL_TASK" == "check" ]]; then
             ;;
         math_all)
             "$PYTHON_BIN" scripts/eval/eval_math.py check --tasks "$MATH_TASKS"
-            "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$LM_MATH_TASKS,$GPQA_TASKS"
+            "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$LM_MATH_TASKS"
             ;;
         all)
-            "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$ALL_TASKS,$GPQA_TASKS"
+            "$PYTHON_BIN" scripts/eval/local_lm_eval.py check --tasks "$ALL_TASKS"
             "$PYTHON_BIN" scripts/eval/eval_math.py check --tasks "$MATH_TASKS"
             ;;
         *)
@@ -92,9 +92,9 @@ if [[ "$EVAL_TASK" == "check" ]]; then
 fi
 
 case "$EVAL_TASK" in
-    run|general|math|math_lm|gpqa|math_all|all) ;;
+    run|general|math|math_lm|gpqa|math_all|all|summary) ;;
     *)
-        printf 'Usage: %s [run|general|math|math_lm|gpqa|math_all|all|check [general|math|math_lm|gpqa|math_all|all]]\n' "$0" >&2
+        printf 'Usage: %s [run|general|math|math_lm|gpqa|math_all|all|summary|check [general|math|math_lm|gpqa|math_all|all]]\n' "$0" >&2
         exit 2
         ;;
 esac
@@ -241,11 +241,25 @@ run_math_eval() {
     fi
 }
 
+run_summary() {
+    local cmd=(
+        "$PYTHON_BIN" scripts/eval/summarize_eval.py
+        --eval-dir "$OUT"
+        --math-tasks "$MATH_TASKS"
+        --lm-math-tasks "$LM_MATH_TASKS"
+    )
+    if [[ "${DRY_RUN:-0}" == 1 ]]; then
+        printf 'Command: '; printf '%q ' "${cmd[@]}"; printf '\n'
+    else
+        "${cmd[@]}"
+    fi
+}
+
 case "$EVAL_TASK" in
     run|math_all)
         run_math_eval
         run_lm_math_eval
-        run_gpqa_eval
+        run_summary
         ;;
     general)
         run_general_eval
@@ -259,9 +273,11 @@ case "$EVAL_TASK" in
     gpqa)
         run_gpqa_eval
         ;;
+    summary)
+        run_summary
+        ;;
     all)
         run_general_eval
         run_math_eval
-        run_gpqa_eval
         ;;
 esac

@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export CUDA_VISIBLE_DEVICES="${CUDA_DEVICES:-${CUDA_VISIBLE_DEVICES:-${GPU_IDS:-0,1}}}"
+IFS=, read -r -a GPUS <<< "$CUDA_VISIBLE_DEVICES"
+GPUS_PER_NODE=${#GPUS[@]}
+NNODES="${NNODES:-1}"
+DISTRIBUTED_ARGS=(
+    --standalone
+    --nproc_per_node "$GPUS_PER_NODE"
+)
+
+BASE_PATH="${BASE_PATH:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)}"
+cd "$BASE_PATH"
+BASE_PATH="$PWD"
+ASSET_ROOT="${ASSET_ROOT:-/mnt/local/aiskylimit_new_nothing/multi-mode-distill}"
+CKPT_NAME="${CKPT_NAME:-qwen2.5-0.5B-Instruct}"
+MODEL_TYPE="${MODEL_TYPE:-qwen}"
+CKPT="${CKPT:-$ASSET_ROOT/models/Qwen/Qwen2.5-0.5B-Instruct}"
+PROCESSED_DATA_ROOT="${PROCESSED_DATA_ROOT:-$ASSET_ROOT/processed_data/ultraInteract}"
+DATA_SUBSET="${DATA_SUBSET:-math}"
+RESOLVED_DATA_DIR="$(PYTHONPATH="$BASE_PATH${PYTHONPATH:+:$PYTHONPATH}" python3 -c \
+    'import sys; from tools.process_data_ultraInteract import resolve_processed_data_dir; print(resolve_processed_data_dir(*sys.argv[1:]))' \
+    "$PROCESSED_DATA_ROOT" "$CKPT" "$BASE_PATH" "$DATA_SUBSET")"
+DATA_DIR="${DATA_DIR:-$RESOLVED_DATA_DIR}"
+DS_CONFIG="${DS_CONFIG:-$BASE_PATH/configs/deepspeed/ds_config_bf16.json}"
+
+# Effective batch size matching RIVAD, AMiD, and CSD.
+BATCH_SIZE="${BATCH_SIZE:-8}"
+GRAD_ACC="${GRAD_ACC:-4}"
+EVAL_BATCH_SIZE="${EVAL_BATCH_SIZE:-16}"
+LR="${LR:-2e-5}"
+EPOCHS="${EPOCHS:-2}"
+LR_DECAY_STYLE="${LR_DECAY_STYLE:-cosine}"
+WARMUP_ITERS="${WARMUP_ITERS:-0}"
+MAX_LENGTH="${MAX_LENGTH:-1024}"
+MAX_PROMPT_LENGTH="${MAX_PROMPT_LENGTH:-512}"
+EVAL_INTERVAL="${EVAL_INTERVAL:--1}"
+NUM_WORKERS="${NUM_WORKERS:-4}"
+DEV_NUM="${DEV_NUM:-512}"
+SEED="${SEED:-42}"
+
+LORA_R="${LORA_R:-16}"
+LORA_ALPHA="${LORA_ALPHA:-128}"
+LORA_DROPOUT="${LORA_DROPOUT:-0.05}"
+
+SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/sft/${CKPT_NAME}/sft_bs${BATCH_SIZE}_ga${GRAD_ACC}_lr${LR}_seed${SEED}}"
+
+OPTS=(
+    --base-path "$BASE_PATH"
+    --model-path "$CKPT" --model-type "$MODEL_TYPE" --ckpt-name "$CKPT_NAME"
+    --n-gpu "$GPUS_PER_NODE" --n-nodes "$NNODES" --bf16
+    --data-dir "$DATA_DIR" --json-data --num-workers "$NUM_WORKERS" --dev-num "$DEV_NUM"
+    --lr "$LR" --batch-size "$BATCH_SIZE" --eval-batch-size "$EVAL_BATCH_SIZE"
+    --gradient-accumulation-steps "$GRAD_ACC" --gradient-checkpointing
+    --lr-decay-style "$LR_DECAY_STYLE" --warmup-iters "$WARMUP_ITERS"
+    --weight-decay 1e-2 --clip-grad 1.0 --epochs "$EPOCHS"
+    --max-length "$MAX_LENGTH" --max-prompt-length "$MAX_PROMPT_LENGTH"
+    --peft lora --peft-lora-r "$LORA_R" --peft-lora-alpha "$LORA_ALPHA" --peft-lora-dropout "$LORA_DROPOUT"
+    --do-train --do-valid
+    --save-interval "${SAVE_INTERVAL:-0}" --eval-interval "$EVAL_INTERVAL" --log-interval 10 --mid-log-num 0
+    --save "$SAVE_PATH" --seed "$SEED" --seed-data "$SEED" --seed-lm "$SEED"
+    --deepspeed --deepspeed_config "$DS_CONFIG"
+)
+
+export NCCL_DEBUG="${NCCL_DEBUG:-WARN}"
+export TOKENIZERS_PARALLELISM=false
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
+export WANDB_DISABLED=True
+export TF_CPP_MIN_LOG_LEVEL=3
+export PYTHONPATH="$BASE_PATH${PYTHONPATH:+:$PYTHONPATH}"
+export CODE_BASE=HF
+
+CMD=(torchrun "${DISTRIBUTED_ARGS[@]}" "$BASE_PATH/methods/sft/finetune.py" "${OPTS[@]}" "$@")
+printf 'CUDA_VISIBLE_DEVICES=%s\nCommand: ' "$CUDA_VISIBLE_DEVICES"
+printf '%q ' "${CMD[@]}"
+printf '\n'
+
+if [[ "${DRY_RUN:-0}" == 1 ]]; then exit 0; fi
+mkdir -p -- "$SAVE_PATH"
+exec "${CMD[@]}"

@@ -31,6 +31,20 @@ def validate_mode_args(args):
     adaptive_mode_set = getattr(args, "adaptive_mode_set", "all")
     if adaptive_mode_set != "all" and not adaptive:
         raise ValueError("--adaptive-mode-set requires --dual-adaptive-exposure")
+    from .adaptive import AdaptiveScheduler
+    adaptive_scheduler_type = getattr(args, "adaptive_scheduler_type", "legacy")
+    if adaptive_scheduler_type not in AdaptiveScheduler.SCHEDULER_TYPES:
+        raise ValueError(
+            f"Unsupported --adaptive-scheduler-type {adaptive_scheduler_type!r}; "
+            f"choose from {AdaptiveScheduler.SCHEDULER_TYPES}"
+        )
+    if adaptive_scheduler_type != "legacy" and not adaptive:
+        raise ValueError("--adaptive-scheduler-type requires --dual-adaptive-exposure")
+    if adaptive_scheduler_type == "teacher_anchored" and adaptive_mode_set == "on_self":
+        raise ValueError(
+            "--adaptive-scheduler-type teacher_anchored requires off_policy "
+            "(use --adaptive-mode-set all or off_self)"
+        )
     if adaptive:
         from .adaptive import AdaptiveConfig
         AdaptiveConfig.from_args(args)
@@ -65,6 +79,42 @@ def validate_mode_args(args):
     args.distill_temperature = getattr(args, "distill_temperature", 2.0)
     if not math.isfinite(args.distill_temperature) or args.distill_temperature <= 0:
         raise ValueError("--distill-temperature must be finite and positive")
+    from .losses import DISTILL_LOSS_TYPES
+    from methods.csd.loss import CSD_MODES
+    args.distill_loss_type = getattr(args, "distill_loss_type", "topk_fkl")
+    if args.distill_loss_type not in DISTILL_LOSS_TYPES:
+        raise ValueError(
+            f"Unsupported --distill-loss-type {args.distill_loss_type!r}; choose from {DISTILL_LOSS_TYPES}"
+        )
+    args.self_distill_loss_type = getattr(args, "self_distill_loss_type", None)
+    if (args.self_distill_loss_type is not None
+            and args.self_distill_loss_type not in DISTILL_LOSS_TYPES):
+        raise ValueError(
+            f"Unsupported --self-distill-loss-type {args.self_distill_loss_type!r}; "
+            f"choose from {DISTILL_LOSS_TYPES}"
+        )
+    active_losses = {args.distill_loss_type}
+    if args.self_distill_loss_type is not None:
+        active_losses.add(args.self_distill_loss_type)
+    if "amid" in active_losses:
+        args.amid_div_name = getattr(args, "amid_div_name", "ab")
+        args.amid_div_order = getattr(args, "amid_div_order", "pr")
+        args.amid_alpha = getattr(args, "amid_alpha", -5.0)
+        args.amid_lam = getattr(args, "amid_lam", 0.1)
+        args.amid_ab_alpha = getattr(args, "amid_ab_alpha", 0.2)
+        args.amid_ab_beta = getattr(args, "amid_ab_beta", 0.7)
+        if not math.isfinite(args.amid_lam) or not 0.0 <= args.amid_lam <= 1.0:
+            raise ValueError("--amid-lam must be finite and in [0, 1]")
+        if not math.isfinite(args.amid_alpha) or args.amid_alpha > 1.0:
+            raise ValueError("--amid-alpha must be finite and <= 1.0")
+    if "csd" in active_losses:
+        args.csd_mode = getattr(args, "csd_mode", "TS")
+        if args.csd_mode not in CSD_MODES:
+            raise ValueError(f"Unsupported --csd-mode {args.csd_mode!r}; choose from {CSD_MODES}")
+    if "jsd" in active_losses:
+        args.jsd_lam = getattr(args, "jsd_lam", 0.5)
+        if not math.isfinite(args.jsd_lam) or not 0.0 < args.jsd_lam < 1.0:
+            raise ValueError("--jsd-lam must be finite and strictly in (0, 1)")
     uses_generation = args.distill_mode == "on_policy"
     if args.do_train and not args.teacher_model_path and legacy_type != "lm" and args.distill_mode != "self_distill":
         raise ValueError("Distillation requires --teacher-model-path")

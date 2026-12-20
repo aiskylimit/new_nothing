@@ -54,6 +54,8 @@ CSD_MODE="${CSD_MODE:-TS}"
 LORA_R="${LORA_R:-16}"
 LORA_ALPHA="${LORA_ALPHA:-128}"
 LORA_DROPOUT="${LORA_DROPOUT:-0.05}"
+USE_VLLM="${USE_VLLM:-1}"
+VLLM_GPU_MEMORY_UTILIZATION="${VLLM_GPU_MEMORY_UTILIZATION:-0.20}"
 
 SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/csd/${CKPT_NAME}/${CSD_MODE}_bs${BATCH_SIZE}_ga${GRAD_ACC}_lr${LR}_seed${SEED}}"
 
@@ -80,6 +82,9 @@ OPTS=(
 )
 if [[ "$STUDENT_GEN" == 1 ]]; then
     OPTS+=(--student-gen)
+    if [[ "$USE_VLLM" == 1 ]]; then
+        OPTS+=(--use-vllm --vllm-gpu-memory-utilization "$VLLM_GPU_MEMORY_UTILIZATION")
+    fi
 fi
 
 export NCCL_DEBUG="${NCCL_DEBUG:-WARN}"
@@ -87,6 +92,7 @@ export TOKENIZERS_PARALLELISM=false
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
 export WANDB_DISABLED=True
 export TF_CPP_MIN_LOG_LEVEL=3
+export VLLM_ENABLE_V1_MULTIPROCESSING="${VLLM_ENABLE_V1_MULTIPROCESSING:-0}"
 export PYTHONPATH="$BASE_PATH${PYTHONPATH:+:$PYTHONPATH}"
 export CODE_BASE=HF
 

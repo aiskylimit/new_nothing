@@ -1,1 +1,1 @@
-"""Isolated distillation methods: rivad, amid, and csd."""
+"""Isolated distillation and SFT methods: rivad, amid, csd, and sft."""

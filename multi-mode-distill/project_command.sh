@@ -30,11 +30,10 @@ export LORA_ALPHA="${LORA_ALPHA:-128}"
 export LORA_DROPOUT="${LORA_DROPOUT:-0.05}"
 export SAVE_INTERVAL="${SAVE_INTERVAL:-0}"
 
-# Eval settings: RIVAD on 5 math + 2 GPQA; AMiD/CSD/Base CPU re-grade pass@1,3,5 on math500 + aime24.
-export RIVAD_EVAL_TASK="${RIVAD_EVAL_TASK:-math_all}"
+# Eval settings: 5 math tasks (math500, aime24, gsm8k, gsm_plus, minerva_math) + automatic summary table.
+export EVAL_TASK="${EVAL_TASK:-${RIVAD_EVAL_TASK:-math_all}}"
 export MATH_TASKS="${MATH_TASKS:-math500,aime24}"
 export MATH_EVAL_K="${MATH_EVAL_K:-8}"
-EVAL_PYTHON="${EVAL_PYTHON:-${VENV_PATH:-/mnt/local/uvenvs/multi-mode-distill}/bin/python}"
 
 export PYTHONPATH="$BASE_PATH${PYTHONPATH:+:$PYTHONPATH}"
 export CUDA_VISIBLE_DEVICES="$CUDA_DEVICES"
@@ -69,53 +68,42 @@ run_method() {
         bash "$BASE_PATH/scripts/eval/eval.sh" "$eval_task"
 }
 
-grade_math() {
-    local output_dir="$1"
-    local cmd=("$EVAL_PYTHON" "$BASE_PATH/scripts/eval/eval_math.py" grade --output-dir "$output_dir" --tasks "$MATH_TASKS")
-    if [[ "${DRY_RUN:-0}" == 1 ]]; then
-        printf 'Command: '; printf '%q ' "${cmd[@]}"; printf '\n'
-    else
-        "${cmd[@]}"
-    fi
-}
+SFT_SAVE_PATH="${SFT_SAVE_PATH:-$BASE_PATH/results/sft/qwen2.5-0.5B-Instruct/seed${SEED}}"
+run_method "1/2 SFT" "$BASE_PATH/scripts/sft/qwen/train_qwen2.5_0.5b.sh" \
+    "$SFT_SAVE_PATH" "$EVAL_TASK" "$@"
 
-run_method "1/5 RIVAD" "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_0.5b.sh" \
-    "$BASE_PATH/results/rivad/qwen2.5-0.5B-Instruct/seed${SEED}" "$RIVAD_EVAL_TASK" \
+# New RIVAD settings (overridable via environment variables).
+ADAPTIVE_SCHEDULER_TYPE="${ADAPTIVE_SCHEDULER_TYPE:-teacher_anchored}"
+ADAPTIVE_MODE_SET="${ADAPTIVE_MODE_SET:-all}"
+DISTILL_LOSS_TYPE="${DISTILL_LOSS_TYPE:-amid}"
+KD_RATIO="${KD_RATIO:-1.0}"
+SELF_DISTILL_MASK_KEPT_STEPS="${SELF_DISTILL_MASK_KEPT_STEPS:-1}"
+SELF_DISTILL_CONTEXT_DROP_RATIO="${SELF_DISTILL_CONTEXT_DROP_RATIO:-0.5}"
+RHO_SELF_INIT="${RHO_SELF_INIT:-0.05}"
+RHO_ON_INIT="${RHO_ON_INIT:-0.05}"
+RHO_SELF_MAX="${RHO_SELF_MAX:-0.15}"
+RHO_ON_MAX="${RHO_ON_MAX:-0.15}"
+RHO_SELF_INCREMENT="${RHO_SELF_INCREMENT:-0.05}"
+RHO_ON_INCREMENT="${RHO_ON_INCREMENT:-0.025}"
+ADAPTIVE_THRESHOLD="${ADAPTIVE_THRESHOLD:-0.02}"
+USE_VLLM="${USE_VLLM:-1}"
+
+RIVAD_SAVE_PATH="${RIVAD_SAVE_PATH:-$BASE_PATH/results/rivad/qwen2.5-0.5B-Instruct/${DISTILL_LOSS_TYPE}_${ADAPTIVE_SCHEDULER_TYPE}_seed${SEED}}"
+ADAPTIVE_SCHEDULER_TYPE="$ADAPTIVE_SCHEDULER_TYPE" \
+ADAPTIVE_MODE_SET="$ADAPTIVE_MODE_SET" \
+DISTILL_LOSS_TYPE="$DISTILL_LOSS_TYPE" \
+KD_RATIO="$KD_RATIO" \
+SELF_DISTILL_MASK_KEPT_STEPS="$SELF_DISTILL_MASK_KEPT_STEPS" \
+SELF_DISTILL_CONTEXT_DROP_RATIO="$SELF_DISTILL_CONTEXT_DROP_RATIO" \
+RHO_SELF_INIT="$RHO_SELF_INIT" \
+RHO_ON_INIT="$RHO_ON_INIT" \
+RHO_SELF_MAX="$RHO_SELF_MAX" \
+RHO_ON_MAX="$RHO_ON_MAX" \
+RHO_SELF_INCREMENT="$RHO_SELF_INCREMENT" \
+RHO_ON_INCREMENT="$RHO_ON_INCREMENT" \
+ADAPTIVE_THRESHOLD="$ADAPTIVE_THRESHOLD" \
+USE_VLLM="$USE_VLLM" \
+    run_method "2/2 RIVAD (${DISTILL_LOSS_TYPE}/${ADAPTIVE_SCHEDULER_TYPE})" \
+    "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_0.5b.sh" \
+    "$RIVAD_SAVE_PATH" "$EVAL_TASK" \
     --track-experiment --experiment-log-interval 100 "$@"
-
-# run_method "AMiD" "$BASE_PATH/scripts/amid/qwen/train_qwen2.5_14b_to_0.5b.sh" \
-#     "$BASE_PATH/results/amid/qwen2.5-0.5B-Instruct/seed${SEED}" "$RIVAD_EVAL_TASK" "$@"
-
-AMID_LORA_PATH="${AMID_LORA_PATH:-$BASE_PATH/results/amid/qwen2.5-0.5B-Instruct/seed${SEED}/1398}"
-printf '\n=== [2/5 AMiD] Grade (%s pass@1,3,5) + Eval (gpqa) ===\n' "$MATH_TASKS"
-grade_math "$AMID_LORA_PATH/evaluation/math"
-LORA_PATH="$AMID_LORA_PATH" MODEL_PATH="$CKPT" \
-    SAVE_PATH="$(dirname -- "$AMID_LORA_PATH")" \
-    EVAL_OUTPUT_DIR="$AMID_LORA_PATH/evaluation" \
-    EVAL_MAX_LORA_RANK="${EVAL_MAX_LORA_RANK:-${LORA_R:-16}}" \
-    bash "$BASE_PATH/scripts/eval/eval.sh" gpqa
-
-# run_method "CSD" "$BASE_PATH/scripts/csd/qwen/train_qwen2.5_14b_to_0.5b.sh" \
-#     "$BASE_PATH/results/csd/qwen2.5-0.5B-Instruct/seed${SEED}" "$RIVAD_EVAL_TASK" "$@"
-
-CSD_LORA_PATH="${CSD_LORA_PATH:-$BASE_PATH/results/csd/qwen2.5-0.5B-Instruct/seed${SEED}/1398}"
-printf '\n=== [3/5 CSD] Grade (%s pass@1,3,5) + Eval (gpqa) ===\n' "$MATH_TASKS"
-grade_math "$CSD_LORA_PATH/evaluation/math"
-LORA_PATH="$CSD_LORA_PATH" MODEL_PATH="$CKPT" \
-    SAVE_PATH="$(dirname -- "$CSD_LORA_PATH")" \
-    EVAL_OUTPUT_DIR="$CSD_LORA_PATH/evaluation" \
-    EVAL_MAX_LORA_RANK="${EVAL_MAX_LORA_RANK:-${LORA_R:-16}}" \
-    bash "$BASE_PATH/scripts/eval/eval.sh" gpqa
-
-printf '\n=== [4/5 Base Student] Grade (%s pass@1,3,5) + Eval (gpqa) ===\n' "$MATH_TASKS"
-BASE_SAVE_PATH="${BASE_SAVE_PATH:-$BASE_PATH/results/base/qwen2.5-0.5B-Instruct}"
-grade_math "$BASE_SAVE_PATH/evaluation/math"
-NO_LORA=1 MODEL_PATH="$CKPT" SAVE_PATH="$BASE_SAVE_PATH" \
-    EVAL_OUTPUT_DIR="$BASE_SAVE_PATH/evaluation" \
-    bash "$BASE_PATH/scripts/eval/eval.sh" gpqa
-
-printf '\n=== [5/5 Teacher] Eval (gpqa) ===\n'
-TEACHER_SAVE_PATH="${TEACHER_SAVE_PATH:-$BASE_PATH/results/teacher/qwen2.5-14B-Instruct}"
-NO_LORA=1 MODEL_PATH="$TEACHER_CKPT" SAVE_PATH="$TEACHER_SAVE_PATH" \
-    EVAL_OUTPUT_DIR="$TEACHER_SAVE_PATH/evaluation" \
-    bash "$BASE_PATH/scripts/eval/eval.sh" gpqa

@@ -63,20 +63,40 @@ def split_reasoning_step_spans(text, separator="\n"):
     return _trimmed_spans(text, [(0, len(text))])
 
 
-def complete_visible_steps(sample, tokenizer, separator="\n"):
-    """Return complete text steps visible in the canonical response window."""
+def complete_visible_steps_with_spans(sample, tokenizer, separator="\n"):
+    """Return complete visible text steps and their response-relative token spans."""
     visible = sample["label"][len(sample["prompt_ids"]) - 1:]
     if visible and visible[-1] == tokenizer.eos_token_id:
         visible = visible[:-1]
     if not visible:
-        return []
+        return [], []
     response = sample["response"]
     encoded = tokenizer(response, add_special_tokens=False, return_offsets_mapping=True)
     if encoded["input_ids"][:len(visible)] != visible:
         raise ValueError("Canonical response text does not align with visible training tokens")
-    visible_end = encoded["offset_mapping"][len(visible) - 1][1]
+    offsets = encoded["offset_mapping"][:len(visible)]
+    visible_end = offsets[-1][1]
+    starts = [start for start, _ in offsets]
+    ends = [end for _, end in offsets]
     spans = split_reasoning_step_spans(response, separator)
-    return [response[start:end] for start, end in spans if end <= visible_end]
+    step_texts = []
+    step_token_spans = []
+    prev_token_end = 0
+    for start, end in spans:
+        if end > visible_end:
+            continue
+        token_start = max(prev_token_end, bisect_right(ends, start))
+        token_end = bisect_left(starts, end)
+        if token_end > token_start:
+            step_texts.append(response[start:end])
+            step_token_spans.append((token_start, token_end))
+            prev_token_end = token_end
+    return step_texts, step_token_spans
+
+
+def complete_visible_steps(sample, tokenizer, separator="\n"):
+    """Return complete text steps visible in the canonical response window."""
+    return complete_visible_steps_with_spans(sample, tokenizer, separator)[0]
 
 def _count_indexed_steps(response_ids, marker_ids):
     marker_count = 0
@@ -332,8 +352,10 @@ class LMTrainDataset(Dataset):
         if self.needs_self_distill_context:
             if not record:
                 raise ValueError("Self-distillation requires matching JSONL metadata")
-            student["self_distill_steps"] = complete_visible_steps(
+            step_texts, step_token_spans = complete_visible_steps_with_spans(
                 student, self.tokenizer, self.separator)
+            student["self_distill_steps"] = step_texts
+            student["self_distill_step_token_spans"] = step_token_spans
             student["self_distill_record"] = record
         # Explicit v2 modes construct the teacher batch after routing; collating
         # a duplicate student batch here only allocates unused CPU tensors.
@@ -411,6 +433,9 @@ class LMTrainDataset(Dataset):
         no_model_data["loss_mask"] = (no_model_data["label"] != -100).float()
         if self.needs_self_distill_context:
             no_model_data["self_distill_steps"] = [sample["self_distill_steps"] for sample in samples]
+            no_model_data["self_distill_step_token_spans"] = [
+                sample["self_distill_step_token_spans"] for sample in samples
+            ]
             no_model_data["self_distill_records"] = [sample["self_distill_record"] for sample in samples]
         return model_data, no_model_data
 
