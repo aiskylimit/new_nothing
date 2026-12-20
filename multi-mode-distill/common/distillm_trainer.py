@@ -186,11 +186,12 @@ def finetune_baseline(
         collate_fn=dataset["train"].collate,
     )
 
-    student_generator = SampleGenerator(args, tokenizer)
+    use_student_gen = bool(getattr(args, "student_gen", False))
+    student_generator = SampleGenerator(args, tokenizer) if use_student_gen else None
     args.pad_token_id = (
         tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
     )
-    replay_buffer = ReplayBuffer(args)
+    replay_buffer = ReplayBuffer(args) if use_student_gen else None
 
     step, global_step = 1, 1
     total_loss, total_distil_loss, total_time = 0.0, 0.0, 0.0
@@ -201,178 +202,183 @@ def finetune_baseline(
         )
     }
 
-    replay_threshold = args.init_threshold if args.student_gen else None
+    replay_threshold = getattr(args, "init_threshold", 0.0) if use_student_gen else None
     prev_avg_loss = None
-    if args.student_gen and args.do_valid and "dev" in dataset:
-        prev_avg_loss = evaluate_dev_loss(
-            args, model, dataset["dev"], "dev", 0, device, replay_threshold, global_step=0
-        )
+    try:
+        if use_student_gen and args.do_valid and "dev" in dataset:
+            prev_avg_loss = evaluate_dev_loss(
+                args, model, dataset["dev"], "dev", 0, device, replay_threshold, global_step=0
+            )
 
-    for epoch in range(args.epochs):
-        sampler.set_epoch(epoch)
-        model.train()
+        for epoch in range(args.epochs):
+            sampler.set_epoch(epoch)
+            model.train()
 
-        for model_batch, no_model_batch, gen_data, _, _ in train_dataloader:
-            dataset["train"].move_to_device(model_batch, no_model_batch, gen_data, device)
+            for model_batch, no_model_batch, gen_data, _, _ in train_dataloader:
+                dataset["train"].move_to_device(model_batch, no_model_batch, gen_data, device)
 
-            torch.cuda.synchronize()
-            st_time = time.time()
+                torch.cuda.synchronize()
+                st_time = time.time()
 
-            is_generated_batch = False
-            # DistiLLM student generation + replay buffer (matches AMiD-nnm/base_finetune.py).
-            if teacher_model is not None and args.student_gen:
-                if args.replay_ratio == "constant":
-                    samp_threshold = replay_threshold * 0.5
-                elif args.replay_ratio == "increasing":
-                    samp_threshold = replay_threshold * global_step / args.total_iters
+                is_generated_batch = False
+                # DistiLLM student generation + replay buffer (matches AMiD-nnm/base_finetune.py).
+                if teacher_model is not None and use_student_gen:
+                    if args.replay_ratio == "constant":
+                        samp_threshold = replay_threshold * 0.5
+                    elif args.replay_ratio == "increasing":
+                        samp_threshold = replay_threshold * global_step / args.total_iters
+                    else:
+                        samp_threshold = replay_threshold * (1.0 - global_step / args.total_iters)
+
+                    r = _broadcast_uniform(device)
+                    if r < samp_threshold or (
+                        r < replay_threshold and len(replay_buffer) < args.capacity
+                    ):
+                        model_batch = student_generator.run_sample(model, gen_data)
+                        label = model_batch.pop("no_model_batch")
+                        no_model_batch = {
+                            "label": label,
+                            "loss_mask": (label != -100).float(),
+                        }
+                        replay_buffer.move_to_memory(model_batch, no_model_batch)
+                        is_generated_batch = True
+                    elif r < replay_threshold and len(replay_buffer) >= args.batch_size:
+                        model_batch, no_model_batch, _ = replay_buffer.sample()
+                        model_batch, no_model_batch, _ = replay_buffer.move_to_device(
+                            model_batch, no_model_batch, {}, device
+                        )
+                        is_generated_batch = True
+                    model.train()
+
+                outputs = model(**model_batch, use_cache=False)
+                logits = outputs.logits
+
+                if teacher_model is not None:
+                    with torch.no_grad():
+                        teacher_model.eval()
+                        teacher_logits = teacher_model(**model_batch, use_cache=False).logits
+                    distil_loss = distil_loss_fn(
+                        logits, teacher_logits, no_model_batch, args, epoch=epoch
+                    )
+                    if args.kd_ratio >= 1.0 or is_generated_batch:
+                        loss = distil_loss
+                    else:
+                        lm_loss = loss_func(
+                            logits.float().view(-1, logits.shape[-1]),
+                            no_model_batch["label"].view(-1),
+                        )
+                        loss = (1.0 - args.kd_ratio) * lm_loss + args.kd_ratio * distil_loss
                 else:
-                    samp_threshold = replay_threshold * (1.0 - global_step / args.total_iters)
+                    distil_loss = None
+                    loss = loss_func(
+                        logits.float().view(-1, logits.shape[-1]), no_model_batch["label"].view(-1)
+                    )
 
-                r = _broadcast_uniform(device)
-                if r < samp_threshold or (
-                    r < replay_threshold and len(replay_buffer) < args.capacity
+                finite = torch.isfinite(loss).long()
+                dist.all_reduce(finite, op=dist.ReduceOp.MIN)
+                if not bool(finite):
+                    raise FloatingPointError(f"Non-finite {method_name} loss on at least one rank")
+
+                model.backward(loss)
+                boundary = step % args.gradient_accumulation_steps == 0
+                model.step()
+                if boundary and student_generator is not None:
+                    student_generator.mark_weights_dirty()
+
+                dist.all_reduce(loss, dist.ReduceOp.SUM)
+                global_loss = loss.item() / dp_world_size
+                global_distil_loss = 0.0
+                if distil_loss is not None:
+                    dist.all_reduce(distil_loss, dist.ReduceOp.SUM)
+                    global_distil_loss = distil_loss.item() / dp_world_size
+                    total_distil_loss += global_distil_loss
+
+                torch.cuda.synchronize()
+                elapsed_time = time.time() - st_time
+
+                total_loss += global_loss
+                total_time += elapsed_time
+
+                def get_log(log_loss, log_distil_loss, log_time):
+                    return (
+                        "train | epoch {:3d} | Iter: {:6d}/{:6d} | global iter: {:6d}/{:6d} | "
+                        "loss: {:.4f} | ds_loss: {:.4f} | lr: {:.4e} | scale: {:10.4f} | "
+                        "micro time: {:.3f} | step time: {:.3f}"
+                    ).format(
+                        epoch,
+                        step,
+                        args.total_iters * args.gradient_accumulation_steps,
+                        global_step,
+                        args.total_iters,
+                        log_loss,
+                        log_distil_loss,
+                        lr_scheduler.get_last_lr()[0],
+                        optimizer.cur_scale if hasattr(optimizer, "cur_scale") else 0,
+                        elapsed_time,
+                        log_time,
+                    )
+
+                if args.mid_log_num > 0:
+                    mid_log_step = max(1, args.gradient_accumulation_steps // args.mid_log_num)
+                    if step % mid_log_step == 0:
+                        print_rank(get_log(global_loss, global_distil_loss, 0.0))
+
+                if boundary and global_step % args.log_interval == 0:
+                    denom = args.log_interval * args.gradient_accumulation_steps
+                    log_str = get_log(
+                        total_loss / denom, total_distil_loss / denom, total_time / args.log_interval
+                    )
+                    print_rank("*" * 100)
+                    print_rank(log_str)
+                    print_rank(args.save)
+                    print_rank("*" * 100)
+                    save_rank(log_str, os.path.join(args.save, "log.txt"))
+                    total_loss, total_distil_loss, total_time = 0.0, 0.0, 0.0
+
+                if (
+                    boundary
+                    and args.do_valid
+                    and "dev" in dataset
+                    and args.eval_interval
+                    and global_step % args.eval_interval == 0
                 ):
-                    model_batch = student_generator.run_sample(model, gen_data)
-                    label = model_batch.pop("no_model_batch")
-                    no_model_batch = {
-                        "label": label,
-                        "loss_mask": (label != -100).float(),
-                    }
-                    replay_buffer.move_to_memory(model_batch, no_model_batch)
-                    is_generated_batch = True
-                elif r < replay_threshold and len(replay_buffer) >= args.batch_size:
-                    model_batch, no_model_batch, _ = replay_buffer.sample()
-                    model_batch, no_model_batch, _ = replay_buffer.move_to_device(
-                        model_batch, no_model_batch, {}, device
+                    curr_avg_loss = evaluate_dev_loss(
+                        args,
+                        model,
+                        dataset["dev"],
+                        "dev",
+                        epoch,
+                        device,
+                        replay_threshold,
+                        global_step=global_step,
                     )
-                    is_generated_batch = True
-                model.train()
+                    if replay_threshold is not None and prev_avg_loss is not None:
+                        if curr_avg_loss >= prev_avg_loss + args.loss_eps:
+                            replay_threshold = min(replay_threshold + 0.1, 1.0)
+                            prev_avg_loss = curr_avg_loss
+                    model.train()
 
-            outputs = model(**model_batch, use_cache=False)
-            logits = outputs.logits
-
-            if teacher_model is not None:
-                with torch.no_grad():
-                    teacher_model.eval()
-                    teacher_logits = teacher_model(**model_batch, use_cache=False).logits
-                distil_loss = distil_loss_fn(
-                    logits, teacher_logits, no_model_batch, args, epoch=epoch
-                )
-                if args.kd_ratio >= 1.0 or is_generated_batch:
-                    loss = distil_loss
-                else:
-                    lm_loss = loss_func(
-                        logits.float().view(-1, logits.shape[-1]),
-                        no_model_batch["label"].view(-1),
+                if (
+                    boundary
+                    and args.save
+                    and (
+                        (args.save_interval and global_step % args.save_interval == 0)
+                        or global_step in milestone_steps
+                        or global_step == args.total_iters
                     )
-                    loss = (1.0 - args.kd_ratio) * lm_loss + args.kd_ratio * distil_loss
-            else:
-                distil_loss = None
-                loss = loss_func(
-                    logits.float().view(-1, logits.shape[-1]), no_model_batch["label"].view(-1)
-                )
+                ):
+                    save_checkpoint(args, tokenizer, model, global_step)
 
-            finite = torch.isfinite(loss).long()
-            dist.all_reduce(finite, op=dist.ReduceOp.MIN)
-            if not bool(finite):
-                raise FloatingPointError(f"Non-finite {method_name} loss on at least one rank")
+                step += 1
+                if boundary:
+                    if global_step >= args.total_iters:
+                        return model
+                    global_step += 1
 
-            model.backward(loss)
-            model.step()
-
-            dist.all_reduce(loss, dist.ReduceOp.SUM)
-            global_loss = loss.item() / dp_world_size
-            global_distil_loss = 0.0
-            if distil_loss is not None:
-                dist.all_reduce(distil_loss, dist.ReduceOp.SUM)
-                global_distil_loss = distil_loss.item() / dp_world_size
-                total_distil_loss += global_distil_loss
-
-            torch.cuda.synchronize()
-            elapsed_time = time.time() - st_time
-
-            total_loss += global_loss
-            total_time += elapsed_time
-
-            boundary = step % args.gradient_accumulation_steps == 0
-
-            def get_log(log_loss, log_distil_loss, log_time):
-                return (
-                    "train | epoch {:3d} | Iter: {:6d}/{:6d} | global iter: {:6d}/{:6d} | "
-                    "loss: {:.4f} | ds_loss: {:.4f} | lr: {:.4e} | scale: {:10.4f} | "
-                    "micro time: {:.3f} | step time: {:.3f}"
-                ).format(
-                    epoch,
-                    step,
-                    args.total_iters * args.gradient_accumulation_steps,
-                    global_step,
-                    args.total_iters,
-                    log_loss,
-                    log_distil_loss,
-                    lr_scheduler.get_last_lr()[0],
-                    optimizer.cur_scale if hasattr(optimizer, "cur_scale") else 0,
-                    elapsed_time,
-                    log_time,
-                )
-
-            if args.mid_log_num > 0:
-                mid_log_step = max(1, args.gradient_accumulation_steps // args.mid_log_num)
-                if step % mid_log_step == 0:
-                    print_rank(get_log(global_loss, global_distil_loss, 0.0))
-
-            if boundary and global_step % args.log_interval == 0:
-                denom = args.log_interval * args.gradient_accumulation_steps
-                log_str = get_log(
-                    total_loss / denom, total_distil_loss / denom, total_time / args.log_interval
-                )
-                print_rank("*" * 100)
-                print_rank(log_str)
-                print_rank(args.save)
-                print_rank("*" * 100)
-                save_rank(log_str, os.path.join(args.save, "log.txt"))
-                total_loss, total_distil_loss, total_time = 0.0, 0.0, 0.0
-
-            if (
-                boundary
-                and args.do_valid
-                and "dev" in dataset
-                and args.eval_interval
-                and global_step % args.eval_interval == 0
-            ):
-                curr_avg_loss = evaluate_dev_loss(
-                    args,
-                    model,
-                    dataset["dev"],
-                    "dev",
-                    epoch,
-                    device,
-                    replay_threshold,
-                    global_step=global_step,
-                )
-                if replay_threshold is not None and prev_avg_loss is not None:
-                    if curr_avg_loss >= prev_avg_loss + args.loss_eps:
-                        replay_threshold = min(replay_threshold + 0.1, 1.0)
-                        prev_avg_loss = curr_avg_loss
-                model.train()
-
-            if (
-                boundary
-                and args.save
-                and (
-                    (args.save_interval and global_step % args.save_interval == 0)
-                    or global_step in milestone_steps
-                    or global_step == args.total_iters
-                )
-            ):
-                save_checkpoint(args, tokenizer, model, global_step)
-
-            step += 1
-            if boundary:
-                if global_step >= args.total_iters:
-                    return model
-                global_step += 1
-
-    return model
+        return model
+    finally:
+        if student_generator is not None:
+            student_generator.close()
 
 
 def run_baseline_main(args, distil_loss_fn, method_name: str):
@@ -382,6 +388,8 @@ def run_baseline_main(args, distil_loss_fn, method_name: str):
             "--load is unavailable without training-state checkpoints; "
             "start a new run with --model-path or --peft-path"
         )
+    if getattr(args, "use_vllm", False):
+        os.environ.setdefault("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
     initialize(args)
 
     if dist.get_rank() == 0:

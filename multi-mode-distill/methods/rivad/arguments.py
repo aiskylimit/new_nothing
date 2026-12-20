@@ -5,7 +5,9 @@ import math
 import deepspeed
 
 from common.arguments import build_base_parser, finalize_base_args
-from .adaptive import AdaptiveConfig, DEPRECATED_ADAPTIVE_ARGUMENTS
+from methods.csd.loss import CSD_MODES
+from .adaptive import AdaptiveConfig, AdaptiveScheduler, DEPRECATED_ADAPTIVE_ARGUMENTS
+from .losses import DISTILL_LOSS_TYPES
 from .predetermined import PredeterminedConfig
 
 
@@ -39,6 +41,26 @@ def add_rivad_args(parser: argparse.ArgumentParser):
         default=2.0,
         help="Distillation temperature for teacher-selected top-k logits",
     )
+    group.add_argument(
+        "--distill-loss-type",
+        choices=list(DISTILL_LOSS_TYPES),
+        default="topk_fkl",
+        help="Distillation loss operator (default: topk_fkl to preserve original RIVAD behavior)",
+    )
+    group.add_argument(
+        "--self-distill-loss-type",
+        choices=list(DISTILL_LOSS_TYPES),
+        default=None,
+        help="Optional override loss operator for self_distill mode (defaults to --distill-loss-type)",
+    )
+    group.add_argument("--amid-div-name", type=str, default="ab", choices=["fkl", "rkl", "ab"])
+    group.add_argument("--amid-div-order", type=str, default="pr", choices=["pr", "qr", "rp", "rq"])
+    group.add_argument("--amid-alpha", type=float, default=-5.0)
+    group.add_argument("--amid-lam", type=float, default=0.1)
+    group.add_argument("--amid-ab-alpha", type=float, default=0.2)
+    group.add_argument("--amid-ab-beta", type=float, default=0.7)
+    group.add_argument("--csd-mode", type=str, default="TS", choices=list(CSD_MODES))
+    group.add_argument("--jsd-lam", type=float, default=0.5)
 
     # Explicit distillation modes and losses
     group.add_argument(
@@ -49,13 +71,24 @@ def add_rivad_args(parser: argparse.ArgumentParser):
     group.add_argument("--disable-lm-loss", action="store_true")
 
     # Self-distillation privileged context settings
-    group.add_argument("--self-distill-context-drop-ratio", type=float, default=0.5)
+    group.add_argument(
+        "--self-distill-context-drop-ratio",
+        type=float,
+        default=0.5,
+        help="Fixed per-step drop probability for self-distillation context",
+    )
     group.add_argument("--self-distill-context-fixed-drop-ratio", type=float, default=None)
     group.add_argument("--self-distill-context-max-tokens", type=int, default=1024)
     group.add_argument("--self-distill-eval-seed", type=int, default=1234)
     group.add_argument(
         "--self-distill-context-template",
         default="\n\nAdditional context:\n{context}\n\n",
+    )
+    group.add_argument(
+        "--self-distill-mask-kept-steps",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Mask out self-distill KD loss on steps kept in the reference prompt to prevent copy-leakage",
     )
     group.add_argument("--student-gen", action="store_true", help=argparse.SUPPRESS)
 
@@ -72,6 +105,12 @@ def add_rivad_args(parser: argparse.ArgumentParser):
         "--adaptive-mode-set",
         choices=["all", "on_self", "off_self"],
         default="all",
+    )
+    group.add_argument(
+        "--adaptive-scheduler-type",
+        choices=list(AdaptiveScheduler.SCHEDULER_TYPES),
+        default="legacy",
+        help="Adaptive routing rule: legacy (monotonic one-way) or teacher_anchored (symmetric 3-branch using eval_off_loss, 0 new hyperparams)",
     )
     for name in (
         "rho_self_init",

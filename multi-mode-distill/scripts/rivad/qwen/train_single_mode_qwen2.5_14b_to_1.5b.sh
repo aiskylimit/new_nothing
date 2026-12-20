@@ -58,12 +58,17 @@ else
 fi
 DISTILL_TOP_K="${DISTILL_TOP_K:-50}"
 DISTILL_TEMPERATURE="${DISTILL_TEMPERATURE:-2.0}"
-SELF_DISTILL_CONTEXT_DROP_MAX="${SELF_DISTILL_CONTEXT_DROP_MAX:-0.5}"
+DISTILL_LOSS_TYPE="${DISTILL_LOSS_TYPE:-topk_fkl}"
+SELF_DISTILL_LOSS_TYPE="${SELF_DISTILL_LOSS_TYPE:-}"
+SELF_DISTILL_CONTEXT_DROP_RATIO="${SELF_DISTILL_CONTEXT_DROP_RATIO:-${SELF_DISTILL_CONTEXT_DROP_MAX:-0.5}}"
+SELF_DISTILL_MASK_KEPT_STEPS="${SELF_DISTILL_MASK_KEPT_STEPS:-1}"
 SELF_DISTILL_CONTEXT_FIXED_DROP_RATIO="${SELF_DISTILL_CONTEXT_FIXED_DROP_RATIO:-}"
 STEP_SEPARATOR="${STEP_SEPARATOR:-$'\n'}"
 LORA_R="${LORA_R:-16}"
 LORA_ALPHA="${LORA_ALPHA:-128}"
 LORA_DROPOUT="${LORA_DROPOUT:-0.05}"
+USE_VLLM="${USE_VLLM:-1}"
+VLLM_GPU_MEMORY_UTILIZATION="${VLLM_GPU_MEMORY_UTILIZATION:-0.20}"
 
 SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/rivad/${CKPT_NAME}-${MODE}/fkl_k${DISTILL_TOP_K}_bs${BATCH_SIZE}_ga${GRAD_ACC}_lr${LR}_seed${SEED}}"
 
@@ -80,6 +85,7 @@ OPTS=(
     --t-max-length "$T_MAX_LENGTH" --t-max-prompt-length "$T_MAX_PROMPT_LENGTH"
     --type kd --distill-mode "$MODE" --kd-ratio "$KD_RATIO"
     --distill-top-k "$DISTILL_TOP_K" --distill-temperature "$DISTILL_TEMPERATURE"
+    --distill-loss-type "$DISTILL_LOSS_TYPE"
     --step-separator "$STEP_SEPARATOR"
     --peft lora --peft-lora-r "$LORA_R" --peft-lora-alpha "$LORA_ALPHA" --peft-lora-dropout "$LORA_DROPOUT"
     --do-train --do-valid
@@ -92,12 +98,41 @@ OPTS=(
 if [[ "$MODE" != self_distill ]]; then
     OPTS+=(--teacher-model-path "$TEACHER_CKPT" --teacher-model-type qwen --teacher-ckpt-name "$TEACHER_CKPT_NAME")
 fi
-if [[ "$MODE" == on_policy ]]; then OPTS+=(--do-sample); fi
+if [[ "$MODE" == on_policy ]]; then
+    OPTS+=(--do-sample)
+    if [[ "$USE_VLLM" == 1 ]]; then
+        OPTS+=(--use-vllm --vllm-gpu-memory-utilization "$VLLM_GPU_MEMORY_UTILIZATION")
+    fi
+fi
+if [[ -n "$SELF_DISTILL_LOSS_TYPE" ]]; then
+    OPTS+=(--self-distill-loss-type "$SELF_DISTILL_LOSS_TYPE")
+fi
+if [[ "$DISTILL_LOSS_TYPE" == amid || "$SELF_DISTILL_LOSS_TYPE" == amid ]]; then
+    OPTS+=(
+        --amid-div-name "${AMID_DIV_NAME:-ab}"
+        --amid-div-order "${AMID_DIV_ORDER:-pr}"
+        --amid-alpha "${AMID_ALPHA:--5.0}"
+        --amid-lam "${AMID_LAM:-0.1}"
+        --amid-ab-alpha "${AMID_AB_ALPHA:-0.2}"
+        --amid-ab-beta "${AMID_AB_BETA:-0.7}"
+    )
+fi
+if [[ "$DISTILL_LOSS_TYPE" == csd || "$SELF_DISTILL_LOSS_TYPE" == csd ]]; then
+    OPTS+=(--csd-mode "${CSD_MODE:-TS}")
+fi
+if [[ "$DISTILL_LOSS_TYPE" == jsd || "$SELF_DISTILL_LOSS_TYPE" == jsd ]]; then
+    OPTS+=(--jsd-lam "${JSD_LAM:-0.5}")
+fi
 if [[ "$MODE" == self_distill ]]; then
-    OPTS+=(--self-distill-context-drop-ratio "$SELF_DISTILL_CONTEXT_DROP_MAX"
+    OPTS+=(--self-distill-context-drop-ratio "$SELF_DISTILL_CONTEXT_DROP_RATIO"
            --self-distill-context-max-tokens "$CONTEXT_MAX_NEW_TOKENS")
     if [[ -n "$SELF_DISTILL_CONTEXT_FIXED_DROP_RATIO" ]]; then
         OPTS+=(--self-distill-context-fixed-drop-ratio "$SELF_DISTILL_CONTEXT_FIXED_DROP_RATIO")
+    fi
+    if [[ "$SELF_DISTILL_MASK_KEPT_STEPS" == 1 ]]; then
+        OPTS+=(--self-distill-mask-kept-steps)
+    else
+        OPTS+=(--no-self-distill-mask-kept-steps)
     fi
 fi
 
@@ -106,6 +141,7 @@ export TOKENIZERS_PARALLELISM=false
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
 export WANDB_DISABLED=True
 export TF_CPP_MIN_LOG_LEVEL=3
+export VLLM_ENABLE_V1_MULTIPROCESSING="${VLLM_ENABLE_V1_MULTIPROCESSING:-0}"
 export PYTHONPATH="$BASE_PATH${PYTHONPATH:+:$PYTHONPATH}"
 export CODE_BASE=HF
 

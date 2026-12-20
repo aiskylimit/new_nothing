@@ -60,25 +60,41 @@ class AdaptiveScheduler:
         "on_self": ("self_distill", "on_policy"),
         "off_self": ("off_policy", "self_distill"),
     }
+    SCHEDULER_TYPES = ("legacy", "teacher_anchored")
 
-    def __init__(self, config=None, seed=42, mode_set="all"):
+    def __init__(self, config=None, seed=42, mode_set="all", scheduler_type="legacy"):
         self.config = config or AdaptiveConfig()
         if mode_set not in self.MODE_SETS:
             raise ValueError(
                 f"Unknown adaptive mode set {mode_set!r}; "
                 f"choose one of {', '.join(self.MODE_SETS)}")
+        if scheduler_type not in self.SCHEDULER_TYPES:
+            raise ValueError(
+                f"Unknown adaptive scheduler type {scheduler_type!r}; "
+                f"choose one of {', '.join(self.SCHEDULER_TYPES)}")
         self.mode_set = mode_set
         self.enabled_modes = self.MODE_SETS[mode_set]
+        if scheduler_type == "teacher_anchored" and "off_policy" not in self.enabled_modes:
+            raise ValueError(
+                "teacher_anchored scheduler requires off_policy to be enabled "
+                "(use mode_set 'all' or 'off_self')")
         if (mode_set == "on_self"
                 and self.config.rho_self_init + self.config.rho_on_init <= 0):
             raise ValueError(
                 "on_self adaptive routing requires a positive initial SELF or ON weight")
+        self.scheduler_type = scheduler_type
         self.rng = random.Random(seed)
         self.rho_self = self.config.rho_self_init
         self.rho_on = self.config.rho_on_init
         self.prev_self_loss = None
         self.prev_on_loss = None
+        self.prev_off_loss = None
+        self.best_off_loss = None
         self.counts = dict.fromkeys(self.MODES, 0)
+
+    @property
+    def requires_off_loss(self):
+        return self.scheduler_type == "teacher_anchored"
 
     @property
     def rho_off(self):
@@ -137,7 +153,7 @@ class AdaptiveScheduler:
             raise ValueError(f"Unknown distillation mode: {mode}")
         self.counts[mode] += 1
 
-    def on_evaluation(self, self_loss=None, on_loss=None):
+    def on_evaluation(self, self_loss=None, on_loss=None, off_loss=None):
         losses = {"self_distill": self_loss, "on_policy": on_loss}
         monitored_modes = set(self.enabled_modes) & losses.keys()
         for mode in monitored_modes:
@@ -147,30 +163,84 @@ class AdaptiveScheduler:
             if not math.isfinite(loss):
                 raise FloatingPointError("Non-finite adaptive evaluation loss")
         self_improvement = on_improvement = None
+        off_improvement = off_drift = None
+        off_regime = "legacy"
         self_updated = on_updated = False
         c = self.config
-        if "self_distill" in monitored_modes:
-            if self.prev_self_loss is None:
+
+        if self.scheduler_type == "teacher_anchored":
+            if off_loss is None:
+                raise ValueError("Missing adaptive evaluation loss for off_policy")
+            if not math.isfinite(off_loss):
+                raise FloatingPointError("Non-finite adaptive evaluation loss for off_policy")
+            if "self_distill" in monitored_modes:
+                if self.prev_self_loss is not None:
+                    self_improvement = (self.prev_self_loss - self_loss) / (abs(self.prev_self_loss) + c.eps)
                 self.prev_self_loss = self_loss
-            else:
-                self_improvement = (self.prev_self_loss - self_loss) / (abs(self.prev_self_loss) + c.eps)
-                if self_improvement < c.improvement_threshold:
-                    new_rho = min(self.rho_self + c.rho_self_increment, c.rho_self_max)
-                    self_updated = new_rho > self.rho_self
-                    self.rho_self = new_rho
-                self.prev_self_loss = self_loss
-        if "on_policy" in monitored_modes:
-            if self.prev_on_loss is None:
+            if "on_policy" in monitored_modes:
+                if self.prev_on_loss is not None:
+                    on_improvement = (self.prev_on_loss - on_loss) / (abs(self.prev_on_loss) + c.eps)
                 self.prev_on_loss = on_loss
+            if self.prev_off_loss is None:
+                self.prev_off_loss = off_loss
+                self.best_off_loss = off_loss
+                off_regime = "init"
             else:
-                on_improvement = (self.prev_on_loss - on_loss) / (abs(self.prev_on_loss) + c.eps)
-                if on_improvement < c.improvement_threshold:
-                    new_rho = min(self.rho_on + c.rho_on_increment, c.rho_on_max)
-                    on_updated = new_rho > self.rho_on
-                    self.rho_on = new_rho
-                self.prev_on_loss = on_loss
+                off_improvement = (self.prev_off_loss - off_loss) / (abs(self.prev_off_loss) + c.eps)
+                off_drift = (off_loss - self.best_off_loss) / (abs(self.best_off_loss) + c.eps)
+                self.prev_off_loss = off_loss
+                self.best_off_loss = min(self.best_off_loss, off_loss)
+                if off_improvement >= c.improvement_threshold:
+                    off_regime = "absorbing"
+                elif off_improvement < -c.improvement_threshold or off_drift > c.improvement_threshold:
+                    off_regime = "drift_pullback"
+                    if "self_distill" in monitored_modes:
+                        new_rho = max(self.rho_self - c.rho_self_increment, c.rho_self_init)
+                        self_updated = new_rho != self.rho_self
+                        self.rho_self = new_rho
+                    if "on_policy" in monitored_modes:
+                        new_rho = max(self.rho_on - c.rho_on_increment, c.rho_on_init)
+                        on_updated = new_rho != self.rho_on
+                        self.rho_on = new_rho
+                else:
+                    off_regime = "saturated"
+                    if ("self_distill" in monitored_modes
+                            and self_improvement is not None
+                            and self_improvement < c.improvement_threshold):
+                        new_rho = min(self.rho_self + c.rho_self_increment, c.rho_self_max)
+                        self_updated = new_rho > self.rho_self
+                        self.rho_self = new_rho
+                    if ("on_policy" in monitored_modes
+                            and on_improvement is not None
+                            and on_improvement < c.improvement_threshold):
+                        new_rho = min(self.rho_on + c.rho_on_increment, c.rho_on_max)
+                        on_updated = new_rho > self.rho_on
+                        self.rho_on = new_rho
+        else:
+            if "self_distill" in monitored_modes:
+                if self.prev_self_loss is None:
+                    self.prev_self_loss = self_loss
+                else:
+                    self_improvement = (self.prev_self_loss - self_loss) / (abs(self.prev_self_loss) + c.eps)
+                    if self_improvement < c.improvement_threshold:
+                        new_rho = min(self.rho_self + c.rho_self_increment, c.rho_self_max)
+                        self_updated = new_rho > self.rho_self
+                        self.rho_self = new_rho
+                    self.prev_self_loss = self_loss
+            if "on_policy" in monitored_modes:
+                if self.prev_on_loss is None:
+                    self.prev_on_loss = on_loss
+                else:
+                    on_improvement = (self.prev_on_loss - on_loss) / (abs(self.prev_on_loss) + c.eps)
+                    if on_improvement < c.improvement_threshold:
+                        new_rho = min(self.rho_on + c.rho_on_increment, c.rho_on_max)
+                        on_updated = new_rho > self.rho_on
+                        self.rho_on = new_rho
+                    self.prev_on_loss = on_loss
         probabilities = self.mode_probabilities
         return {
+            "scheduler/scheduler_type": self.scheduler_type,
+            "scheduler/off_regime": off_regime,
             "scheduler/mode_set": self.mode_set,
             "scheduler/enabled_modes": list(self.enabled_modes),
             "scheduler/rho_off": probabilities["off_policy"],
@@ -178,6 +248,9 @@ class AdaptiveScheduler:
             "scheduler/rho_on": probabilities["on_policy"],
             "scheduler/eval_self_loss": self_loss,
             "scheduler/eval_on_loss": on_loss,
+            "scheduler/best_off_loss": self.best_off_loss,
+            "scheduler/off_improvement": off_improvement,
+            "scheduler/off_drift": off_drift,
             "scheduler/prev_self_loss": self.prev_self_loss,
             "scheduler/prev_on_loss": self.prev_on_loss,
             "scheduler/self_improvement": self_improvement,
