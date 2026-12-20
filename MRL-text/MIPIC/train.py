@@ -14,9 +14,8 @@ import numpy as np
 import torch
 
 from utils.mteb_eval import add_eval_args, log_eval_summary, log_train_summary, validate_eval_args
-from utils.model_paths import resolve_local_model
+from utils.model_paths import load_fp32_encoder, resolve_local_model
 from utils.scheduling import add_scheduler_args, build_scheduler, validate_scheduler_args
-from transformers import AutoModel
 
 from MIPIC.config import MODEL_CONFIGS, model_name_map_short_name
 from utils.data_preparation import (
@@ -193,10 +192,7 @@ def train(args):
     # AMP controls forward precision; optimizer parameters/gradients stay FP32.
     # Checkpoints (notably Qwen) may otherwise load native BF16 weights, which
     # CUDA GradScaler cannot unscale on some PyTorch versions.
-    encoder = AutoModel.from_pretrained(
-        model_name, local_files_only=True, trust_remote_code=True,
-        use_kernels=False, torch_dtype=torch.float32).to(
-        device=device, dtype=torch.float32)
+    encoder = load_fp32_encoder(model_name).to(device=device, dtype=torch.float32)
     if args.gradient_checkpointing:
         encoder.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     if hasattr(encoder.config, "use_cache"):

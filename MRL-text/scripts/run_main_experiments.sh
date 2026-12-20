@@ -63,7 +63,7 @@ resolve_model_dir() {
 resolve_model_dim() {
     local model_dir="$1"
     if [[ -f "$model_dir/config.json" ]]; then
-        "$PYTHON_BIN" -c "import json; print(json.load(open('$model_dir/config.json'))['hidden_size'])"
+        "$PYTHON_BIN" -c 'import json, sys; print(json.load(open(sys.argv[1]))["hidden_size"])' "$model_dir/config.json"
     else
         case "${model_dir##*/}" in
             bert-base-uncased) echo 768 ;;
@@ -87,7 +87,22 @@ method_script() {
 is_done() {
     local out_dir="$1"
     if [[ "$RUN_EVAL" == "1" ]]; then
-        [[ -f "$out_dir/eval/result.json" ]]
+        local res_file=""
+        if [[ -f "$out_dir/result.json" ]]; then
+            res_file="$out_dir/result.json"
+        elif [[ -f "$out_dir/eval/result.json" ]]; then
+            res_file="$out_dir/eval/result.json"
+        else
+            return 1
+        fi
+        "$PYTHON_BIN" -c '
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    sys.exit(1)
+sys.exit(0 if data.get("status") == "complete" else 1)
+' "$res_file"
     else
         [[ -f "$out_dir/flagmrl3_config.json" || -f "$out_dir/spec_config.json" || -d "$out_dir/encoder" || -f "$out_dir/config.json" ]]
     fi
@@ -165,7 +180,7 @@ for SEED in $SEEDS; do
             echo
         else
             mkdir -p "$OUT_DIR"
-            "${CMD[@]}" 2>&1 | tee "$OUT_DIR/train.log"
+            "${CMD[@]}" 2>&1 | tee "$OUT_DIR/console.log"
         fi
     done
 done

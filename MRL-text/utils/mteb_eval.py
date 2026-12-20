@@ -614,7 +614,7 @@ def evaluate(checkpoint_dir=None, *, method="mrl", model_name=None, model_key=No
     dims = evaluation_dims(model.config.hidden_size, matryoshka_dims if matryoshka_dims is not None
                            else configuration.get("matryoshka_dims"))
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    model.to(device).eval()
+    model.to(device=device, dtype=torch.float32).eval()
     model.embedding_pooling = pooling
     output_dir = output_dir or checkpoint or Path("results") / "original" / (model_key or Path(source).name)
     return evaluate_model(model, tokenizer, dims, output_dir, eval_tasks=eval_tasks,
