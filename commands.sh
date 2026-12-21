@@ -1,6 +1,15 @@
-#1 +120
-#multi
+#1 +10
+#log
 #v1
+
+ps -L -o pid,tid,ppid,user,stat,wchan:30,cmd -p 487461
+
+# 2. Ai đang thực sự mở GPU 4, 5
+for i in 4 5; do
+  m=$(nvidia-smi -q -i $i | awk '/Minor Number/ {print $NF}')
+  echo "== GPU $i (/dev/nvidia$m)"
+  sudo fuser -v /dev/nvidia$m
+done
 
 
 
@@ -29,7 +38,7 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 
 cd ./multi-mode-distill
-bash ./project_command.sh
+# bash ./project_command.sh
 
 # cd ./adfp-v2
 # python collect_eval_results.py
