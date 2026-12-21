@@ -3,14 +3,6 @@
 #v1
 
 
-for p in 487771 487775 487779 487787 487791 487795 487811; do
-  if [ "$(ps -o ppid= -p $p | tr -d ' ')" = 1 ] && ps -o cmd= -p $p | grep -q 'rivad/finetune.py'; then
-    kill -9 $p && echo "killed $p"
-  else
-    echo "skip $p"
-  fi
-done
-
 
 #2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/log2/ +a
 #2 -f-/mnt/local/aiskylimit_new_nothing/adfp/experiments/final/ +a
