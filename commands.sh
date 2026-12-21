@@ -2,13 +2,15 @@
 #log
 #v1
 
-ps -L -o pid,tid,ppid,user,stat,wchan:30,cmd -p 487461
-
-# 2. Ai đang thực sự mở GPU 4, 5
 for i in 4 5; do
   m=$(nvidia-smi -q -i $i | awk '/Minor Number/ {print $NF}')
   echo "== GPU $i (/dev/nvidia$m)"
-  fuser -v /dev/nvidia$m
+  pids=$(find /proc/[0-9]*/fd -lname "/dev/nvidia$m" 2>/dev/null | cut -d/ -f3 | sort -un | paste -sd, -)
+  if [ -n "$pids" ]; then
+    ps -o pid,ppid,user,stat,etime,cmd -p "$pids"
+  else
+    echo "không thấy tiến trình nào"
+  fi
 done
 
 
