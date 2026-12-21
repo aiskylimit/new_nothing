@@ -1,5 +1,5 @@
 #1 +120
-#unified
+#multi
 #v1
 
 
@@ -28,8 +28,8 @@ export NCCL_DEBUG=WARN
 # cd ./cred
 # bash ./project_commands.sh
 
-# cd ./multi-mode-distill
-# bash ./project_command.sh
+cd ./multi-mode-distill
+bash ./project_command.sh
 
 # cd ./adfp-v2
 # python collect_eval_results.py
@@ -38,8 +38,8 @@ export NCCL_DEBUG=WARN
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
 
-cd ./unified-ie
-bash ./project_commands.sh
+# cd ./unified-ie
+# bash ./project_commands.sh
 # GPU=0 bash dump_teachers.sh
 
 # cd ./adfp
