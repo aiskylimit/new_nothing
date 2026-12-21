@@ -64,6 +64,11 @@ LORA_ALPHA="${LORA_ALPHA:-128}"
 LORA_DROPOUT="${LORA_DROPOUT:-0.05}"
 USE_VLLM="${USE_VLLM:-1}"
 VLLM_GPU_MEMORY_UTILIZATION="${VLLM_GPU_MEMORY_UTILIZATION:-0.20}"
+VLLM_ENABLE_SLEEP_MODE="${VLLM_ENABLE_SLEEP_MODE:-0}"
+ON_POLICY_REPLAY="${ON_POLICY_REPLAY:-0}"
+ON_POLICY_POOL_SIZE="${ON_POLICY_POOL_SIZE:-128}"
+ON_POLICY_POOL_MAX_USES="${ON_POLICY_POOL_MAX_USES:-2}"
+ON_POLICY_POOL_MAX_AGE="${ON_POLICY_POOL_MAX_AGE:-50}"
 
 ADAPTIVE_MODE_SUFFIX=""
 if [[ "$ADAPTIVE_MODE_SET" != all ]]; then
@@ -128,6 +133,17 @@ OPTS+=(
 if [[ "$USE_VLLM" == 1 ]]; then
     OPTS+=(--use-vllm --vllm-gpu-memory-utilization "$VLLM_GPU_MEMORY_UTILIZATION")
 fi
+if [[ "$VLLM_ENABLE_SLEEP_MODE" == 1 ]]; then
+    OPTS+=(--vllm-enable-sleep-mode)
+fi
+if [[ "$ON_POLICY_REPLAY" == 1 ]]; then
+    OPTS+=(
+        --on-policy-replay
+        --on-policy-pool-size "$ON_POLICY_POOL_SIZE"
+        --on-policy-pool-max-uses "$ON_POLICY_POOL_MAX_USES"
+        --on-policy-pool-max-age "$ON_POLICY_POOL_MAX_AGE"
+    )
+fi
 if [[ "$SELF_DISTILL_MASK_KEPT_STEPS" == 1 ]]; then
     OPTS+=(--self-distill-mask-kept-steps)
 else
@@ -158,6 +174,7 @@ export TOKENIZERS_PARALLELISM=false
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
 export WANDB_DISABLED=True
 export TF_CPP_MIN_LOG_LEVEL=3
+export PYTORCH_ALLOC_CONF="${PYTORCH_ALLOC_CONF:-expandable_segments:True}"
 export VLLM_ENABLE_V1_MULTIPROCESSING="${VLLM_ENABLE_V1_MULTIPROCESSING:-0}"
 export PYTHONPATH="$BASE_PATH${PYTHONPATH:+:$PYTHONPATH}"
 export CODE_BASE=HF

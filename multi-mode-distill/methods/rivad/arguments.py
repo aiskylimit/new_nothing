@@ -22,6 +22,37 @@ def add_rivad_args(parser: argparse.ArgumentParser):
     )
     group.add_argument("--experiment-log-interval", type=int, default=100)
 
+    # Periodic bulk rollout pool for ON-policy distillation
+    group.add_argument(
+        "--on-policy-replay",
+        action="store_true",
+        help="Enable periodic bulk rollout pool for ON-policy distillation",
+    )
+    group.add_argument(
+        "--on-policy-pool-size",
+        type=int,
+        default=128,
+        help="Trajectories generated per rank per bulk refill",
+    )
+    group.add_argument(
+        "--on-policy-pool-max-uses",
+        type=int,
+        default=2,
+        help="Max times each pooled trajectory can be sampled (1 = single-use bulk rollout)",
+    )
+    group.add_argument(
+        "--on-policy-pool-max-age",
+        type=int,
+        default=50,
+        help="Flush and refill pool when older than this many optimizer steps (0 = disable age limit)",
+    )
+    group.add_argument(
+        "--on-policy-pool-flush-on-eval",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Flush rollout pool at each eval_interval when reference_model refreshes",
+    )
+
     # Step segmentation and top-k forward KL distillation
     group.add_argument(
         "--step-separator",

@@ -316,6 +316,117 @@ class SampleGenerator:
         return batch
 
     @torch.no_grad()
+    def run_sample_prompts(self, model, prompt_id_lists, device, do_sample=None):
+        """Generate responses for a list of raw prompt token-ID lists.
+
+        Returns a list of ``(prompt_ids, response_ids)`` pairs of plain Python
+        ``list[int]`` on CPU, preserving input order.
+        """
+        if not prompt_id_lists:
+            raise ValueError("prompt_id_lists must be non-empty")
+
+        max_prompt_len = int(getattr(self.args, "max_prompt_length", 0) or 0)
+        norm_prompts = []
+        for raw in prompt_id_lists:
+            ids = raw.tolist() if isinstance(raw, torch.Tensor) else list(raw)
+            if max_prompt_len > 0 and len(ids) > max_prompt_len:
+                ids = ids[-max_prompt_len:]
+            if not ids:
+                raise ValueError("Every prompt must contain at least one token")
+            norm_prompts.append(ids)
+
+        effective_do_sample = self.do_sample if do_sample is None else do_sample
+        eos_id = self.tokenizer.eos_token_id
+
+        if self.use_vllm:
+            unwrapped = _unwrap_model(model)
+            was_training = model.training
+            model.eval()
+            try:
+                self._ensure_vllm_engine(unwrapped)
+                use_sleep = bool(getattr(self.args, "vllm_enable_sleep_mode", False))
+                if use_sleep:
+                    self._vllm_engine.wake_up()
+                try:
+                    self._sync_vllm_weights(unwrapped)
+                    sampling_params = self._build_sampling_params(effective_do_sample)
+                    prompt_inputs = [{"prompt_token_ids": p} for p in norm_prompts]
+                    if self._lora_request is not None:
+                        outputs = self._vllm_engine.generate(
+                            prompt_inputs,
+                            sampling_params,
+                            lora_request=self._lora_request,
+                            use_tqdm=False,
+                        )
+                    else:
+                        outputs = self._vllm_engine.generate(
+                            prompt_inputs,
+                            sampling_params,
+                            use_tqdm=False,
+                        )
+                finally:
+                    if use_sleep:
+                        self._vllm_engine.sleep(level=1)
+            finally:
+                model.train(was_training)
+
+            pairs = []
+            for prompt_ids, item in zip(norm_prompts, outputs):
+                token_ids = list(item.outputs[0].token_ids)
+                if eos_id is not None and eos_id in token_ids:
+                    token_ids = token_ids[:token_ids.index(eos_id) + 1]
+                if not token_ids and eos_id is not None:
+                    token_ids = [eos_id]
+                pairs.append((prompt_ids, token_ids))
+            return pairs
+
+        generation_model = model
+        while not callable(getattr(generation_model, "generate", None)):
+            generation_model = generation_model.module
+        gen_config = (
+            self.generation_config
+            if effective_do_sample == self.do_sample
+            else self._build_hf_generation_config(effective_do_sample)
+        )
+        chunk_size = max(1, int(getattr(self.args, "batch_size", 8)))
+        synced = dist.is_initialized() and dist.get_world_size() > 1
+        was_training = model.training
+        model.eval()
+        pairs = []
+        try:
+            for start in range(0, len(norm_prompts), chunk_size):
+                chunk = norm_prompts[start:start + chunk_size]
+                width = max(len(p) for p in chunk)
+                input_ids = torch.full(
+                    (len(chunk), width), self.pad_id, dtype=torch.long, device=device
+                )
+                attention_mask = torch.zeros(
+                    (len(chunk), width), dtype=torch.long, device=device
+                )
+                for row_idx, prompt_ids in enumerate(chunk):
+                    input_ids[row_idx, -len(prompt_ids):] = torch.tensor(
+                        prompt_ids, dtype=torch.long, device=device
+                    )
+                    attention_mask[row_idx, -len(prompt_ids):] = 1
+                output = generation_model.generate(
+                    input_ids=input_ids,
+                    attention_mask=attention_mask,
+                    generation_config=gen_config,
+                    max_new_tokens=self.max_new_token,
+                    synced_gpus=synced,
+                )
+                for prompt_ids, row in zip(chunk, output.sequences[:, width:]):
+                    token_ids = row.tolist()
+                    if eos_id is not None and eos_id in token_ids:
+                        token_ids = token_ids[:token_ids.index(eos_id) + 1]
+                    if not token_ids and eos_id is not None:
+                        token_ids = [eos_id]
+                    pairs.append((prompt_ids, token_ids))
+        finally:
+            model.train(was_training)
+        return pairs
+
+    @torch.no_grad()
     def run_sample(self, model, gen_data, do_sample=None):
         effective_do_sample = self.do_sample if do_sample is None else do_sample
         if self.use_vllm:

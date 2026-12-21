@@ -31,7 +31,9 @@ from common.utils import save_rank
 from common.utils import all_gather
 from common.utils import get_tokenizer, get_model
 
+from common.batching import pack_trajectories
 from common.sampler import SampleGenerator
+from methods.rivad.rollout_pool import OnPolicyRolloutPool
 from methods.rivad.modes import (align_response_logits,
                            validate_mode_args, require_shared_vocabulary)
 from methods.rivad.losses import get_adaptive_discrepancy, get_distil_loss
@@ -206,8 +208,27 @@ def evaluate_adaptive_losses(args, tokenizer, model, teacher_model, reference_mo
     reference_model.eval()
     try:
         with torch.no_grad():
+            dev_on_policy_pairs = None
+            if "on_policy" in evaluation_modes and generator is not None and generator.use_vllm:
+                sampler_indices = list(sampler)
+                samples = getattr(dataset, "samples", None)
+                dev_prompts = [
+                    list(samples[idx][0]["prompt_ids"])
+                    if samples is not None
+                    else list(dataset[idx][0]["prompt_ids"])
+                    for idx in sampler_indices
+                ]
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+                dev_on_policy_pairs = generator.run_sample_prompts(
+                    model, dev_prompts, device, do_sample=False
+                )
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
             for model_batch, metadata, gen_data, _, _ in dataloader:
                 dataset.move_to_device(model_batch, metadata, gen_data, device)
+                batch_offset = offset
                 rows = torch.arange(model_batch["input_ids"].shape[0], device=device) + offset
                 valid_rows = rows * world_size + rank < len(dataset)
                 offset += rows.numel()
@@ -221,9 +242,20 @@ def evaluate_adaptive_losses(args, tokenizer, model, teacher_model, reference_mo
                             args, tokenizer, model_batch, metadata, rngs)
                         source_model = reference_model
                     elif mode == "on_policy":
-                        student_batch = generator.run_sample(model, gen_data, do_sample=False)
-                        labels = student_batch.pop("no_model_batch")
-                        student_meta = {"label": labels}
+                        if dev_on_policy_pairs is not None:
+                            batch_pairs = dev_on_policy_pairs[batch_offset:batch_offset + rows.numel()]
+                            student_batch, student_meta = pack_trajectories(
+                                [p for p, _ in batch_pairs],
+                                [r for _, r in batch_pairs],
+                                pad_id,
+                                args.model_type,
+                                args.max_length,
+                                device,
+                            )
+                        else:
+                            student_batch = generator.run_sample(model, gen_data, do_sample=False)
+                            labels = student_batch.pop("no_model_batch")
+                            student_meta = {"label": labels}
                         teacher_batch = teacher_batch_for_response(args, student_batch)
                         teacher_meta = student_meta
                         source_model = teacher_model
@@ -247,7 +279,9 @@ def evaluate_adaptive_losses(args, tokenizer, model, teacher_model, reference_mo
                             aligned_student[keep], mode=mode)
                         stats[start] += kd.double() * count
                         stats[start + 1] += count
+                    del student_logits, teacher_logits, aligned_student, aligned_teacher
     finally:
+        torch.cuda.empty_cache()
         if owns_generator and generator is not None:
             generator.close()
         model.train(was_training)
@@ -319,6 +353,21 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
     student_gen = ((scheduler is not None and "on_policy" in scheduler.enabled_modes)
                    or args.distill_mode == "on_policy")
     student_generator = SampleGenerator(args, tokenizer) if student_gen else None
+    rollout_pool = None
+    if student_gen and getattr(args, "on_policy_replay", False):
+        pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
+        rollout_pool = OnPolicyRolloutPool(
+            dataset=dataset["train"],
+            rank=dp_rank,
+            world_size=dp_world_size,
+            pad_id=pad_id,
+            model_type=args.model_type,
+            max_length=args.max_length,
+            pool_size=args.on_policy_pool_size,
+            max_uses=args.on_policy_pool_max_uses,
+            max_age=args.on_policy_pool_max_age,
+            seed=args.seed,
+        )
     if teacher_model is not None:
         teacher_model.requires_grad_(False)
         teacher_model.eval()
@@ -380,10 +429,29 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                     data_source = "canonical_context_subset"
 
                 # Generate a fresh student trajectory only for ON-policy mode.
+                fresh_count_val = 0
                 if student_gen:
-                    model_batch = student_generator.run_sample(model, gen_data)
-                    labels = model_batch.pop("no_model_batch")
-                    no_model_batch = {"label": labels, "loss_mask": (labels != -100).float()}
+                    if rollout_pool is not None:
+                        need_refill = torch.tensor(
+                            int(rollout_pool.needs_refill(args.batch_size, global_step)),
+                            device=device,
+                        )
+                        dist.all_reduce(need_refill, op=dist.ReduceOp.MAX, group=dp_group)
+                        if bool(need_refill.item()):
+                            fresh_count_val = rollout_pool.refill(
+                                model, student_generator, device, global_step, args.batch_size
+                            )
+                            data_source = "rollout_pool_refill"
+                        else:
+                            data_source = "rollout_pool"
+                        model_batch, no_model_batch = rollout_pool.pop_batch(
+                            args.batch_size, device
+                        )
+                    else:
+                        model_batch = student_generator.run_sample(model, gen_data)
+                        labels = model_batch.pop("no_model_batch")
+                        no_model_batch = {"label": labels, "loss_mask": (labels != -100).float()}
+                        fresh_count_val = model_batch["input_ids"].shape[0]
 
                 # Prepare the reference batch on exactly the selected response tokens.
                 if selected_mode == "self_distill":
@@ -456,7 +524,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
 
                 context_tokens = no_model_batch.get("self_distill_context_tokens") if selected_mode == "self_distill" else None
                 context_count = context_tokens.sum() if context_tokens is not None else loss.new_zeros(())
-                fresh_count = loss.new_tensor(model_batch["input_ids"].shape[0] if student_gen else 0)
+                fresh_count = loss.new_tensor(fresh_count_val)
                 global_losses = torch.stack((
                     loss, distil_loss, lm_loss, kl_loss,
                     context_count, fresh_count)).detach().double()
@@ -532,6 +600,8 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                     if reference_model is not None:
                         refresh_reference_model(reference_model, model.module)
                         reference_eval_step = global_step
+                    if rollout_pool is not None and getattr(args, "on_policy_pool_flush_on_eval", True):
+                        rollout_pool.flush()
                     if tracker is not None:
                         tracker.seconds["dev_evaluation"] += time.perf_counter() - dev_started
 

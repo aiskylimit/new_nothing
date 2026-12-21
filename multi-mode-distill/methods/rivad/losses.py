@@ -158,10 +158,32 @@ def get_adaptive_discrepancy(args, teacher_logits, labels, student_logits, mode=
     loss_type = resolve_loss_type(args, mode=mode)
     if loss_type == "topk_fkl":
         return _topk_forward_kl(args, teacher_logits, student_logits).clamp_min(0)
-    if loss_type == "csd":
-        return _csd_discrepancy(
-            student_logits, teacher_logits, {"label": labels}, args=args, epoch=epoch
+
+    def _one(t_logits, s_logits, lab):
+        if loss_type == "csd":
+            return _csd_discrepancy(
+                s_logits, t_logits, {"label": lab}, args=args, epoch=epoch
+            ).clamp_min(0)
+        return get_distil_loss(
+            args, t_logits, {"label": lab}, s_logits, mode=mode, epoch=epoch
         ).clamp_min(0)
-    return get_distil_loss(
-        args, teacher_logits, {"label": labels}, student_logits, mode=mode, epoch=epoch
-    ).clamp_min(0)
+
+    # Full-vocab losses create many float32 [tokens, vocab] temporaries; evaluate in
+    # token chunks (token-weighted mean) to bound peak memory. Eval is no-grad.
+    chunk = int(getattr(args, "adaptive_eval_chunk_tokens", 512))
+    n = student_logits.shape[0]
+    if chunk <= 0 or n <= chunk or student_logits.dim() != 2:
+        return _one(teacher_logits, student_logits, labels)
+    total = None
+    count = 0
+    for i in range(0, n, chunk):
+        lab = labels[i:i + chunk]
+        c = int((lab != -100).sum())
+        if c == 0:
+            continue
+        val = _one(teacher_logits[i:i + chunk], student_logits[i:i + chunk], lab).float() * c
+        total = val if total is None else total + val
+        count += c
+    if total is None:
+        return student_logits.reshape(-1)[:0].sum().float()
+    return total / count
