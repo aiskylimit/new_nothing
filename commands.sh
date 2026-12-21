@@ -1,5 +1,5 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/log2/ +a
-#MRL
+#1 +120
+#multi
 #v1
 
 
@@ -28,8 +28,8 @@ export NCCL_DEBUG=WARN
 # cd ./cred
 # bash ./project_commands.sh
 
-# cd ./multi-mode-distill
-# bash ./project_command.sh
+cd ./multi-mode-distill
+bash ./project_command.sh
 
 # cd ./adfp-v2
 # python collect_eval_results.py
@@ -51,8 +51,8 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 # bash ./project_commands_qwen_coder.sh
 
-cd ./MRL-text
-bash ./project_commands.sh
+# cd ./MRL-text
+# bash ./project_commands.sh
 
 # cd ./talas_vlm_embed
 # bash ./project_commands.sh
