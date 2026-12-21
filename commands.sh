@@ -8,7 +8,7 @@ ps -L -o pid,tid,ppid,user,stat,wchan:30,cmd -p 487461
 for i in 4 5; do
   m=$(nvidia-smi -q -i $i | awk '/Minor Number/ {print $NF}')
   echo "== GPU $i (/dev/nvidia$m)"
-  sudo fuser -v /dev/nvidia$m
+  fuser -v /dev/nvidia$m
 done
 
 
