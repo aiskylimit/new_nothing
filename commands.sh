@@ -2,17 +2,14 @@
 #log
 #v1
 
-for i in 4 5; do
-  m=$(nvidia-smi -q -i $i | awk '/Minor Number/ {print $NF}')
-  echo "== GPU $i (/dev/nvidia$m)"
-  pids=$(find /proc/[0-9]*/fd -lname "/dev/nvidia$m" 2>/dev/null | cut -d/ -f3 | sort -un | paste -sd, -)
-  if [ -n "$pids" ]; then
-    ps -o pid,ppid,user,stat,etime,cmd -p "$pids"
+
+for p in 487771 487775 487779 487787 487791 487795 487811; do
+  if [ "$(ps -o ppid= -p $p | tr -d ' ')" = 1 ] && ps -o cmd= -p $p | grep -q 'rivad/finetune.py'; then
+    kill -9 $p && echo "killed $p"
   else
-    echo "không thấy tiến trình nào"
+    echo "skip $p"
   fi
 done
-
 
 
 #2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/log2/ +a
