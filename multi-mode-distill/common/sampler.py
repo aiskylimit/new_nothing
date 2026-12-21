@@ -214,6 +214,8 @@ class SampleGenerator:
                 max_lora_rank=_valid_vllm_lora_rank(lora_r),
             )
 
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
         self._vllm_engine = LLM(**llm_kwargs)
         self._closed = False
         if getattr(self.args, "vllm_enable_sleep_mode", False):

@@ -60,8 +60,8 @@ def add_data_args(parser: argparse.ArgumentParser):
         "--data-subset",
         type=str,
         default="both",
-        choices=["both", "math", "original"],
-        help="Dataset subset to prepare ('both', 'math', or 'original') or train on.",
+        choices=["both", "math", "math_boxed", "original"],
+        help="Dataset subset to prepare ('both', 'math', 'math_boxed', or 'original') or train on.",
     )
     group.add_argument("--force-process", action="store_true")
     group.add_argument("--force-process-demo", action="store_true")

@@ -6,15 +6,17 @@ import sys
 import random
 from pathlib import Path
 from data_utils.records import get_raw_prompt, get_response
+from tools.ensure_math_boxed import extract_last_boxed, prepare_math_boxed_records
 
 random.seed(42)
 
 MATH_PROMPT_MARKER = "Solve the following math problem step-by-step.\n"
-DATA_SUBSET_CHOICES = ("math", "original")
-PROCESS_SUBSET_CHOICES = ("both", "math", "original")
+DATA_SUBSET_CHOICES = ("math", "math_boxed", "original")
+PROCESS_SUBSET_CHOICES = ("both", "math", "math_boxed", "original")
 SUBSET_DIR_NAMES = {
     "original": "ultrainteract",
     "math": "ultrainteract-math",
+    "math_boxed": "ultrainteract-math-boxed",
 }
 
 
@@ -163,7 +165,8 @@ def write_processed_subset(raw_data, out_dir, args, make_builder, torch, np):
 
     for split in all_data:
         encoder = Encoder(args)
-        pool = multiprocessing.Pool(processes=args.data_process_workers, initializer=encoder.initializer)
+        mp_ctx = multiprocessing.get_context("spawn") if torch.cuda.is_initialized() else multiprocessing
+        pool = mp_ctx.Pool(processes=args.data_process_workers, initializer=encoder.initializer)
         encoded_docs = pool.imap_unordered(encoder.encode, all_data[split], chunksize=50)
         proc_start = time.time()
         total_bytes_processed = 0
@@ -181,6 +184,8 @@ def write_processed_subset(raw_data, out_dir, args, make_builder, torch, np):
 
         prompt_lens = []
         response_lens = []
+        boxed_total = 0
+        boxed_in_max_len = 0
 
         json_file = open(os.path.join(out_dir, f"{split}.jsonl"), "w")
 
@@ -197,8 +202,13 @@ def write_processed_subset(raw_data, out_dir, args, make_builder, torch, np):
             else:
                 binary_builder.add_item(torch.IntTensor(prompt + [-1] + response))
 
-            json_file.write(json.dumps(processed_record(
-                line, prompt_str, privileged_prompt)) + "\n")
+            rec = processed_record(line, prompt_str, privileged_prompt)
+            json_file.write(json.dumps(rec) + "\n")
+
+            if extract_last_boxed(rec["output"]) is not None:
+                boxed_total += 1
+                if len(prompt) + len(response) <= args.max_length:
+                    boxed_in_max_len += 1
 
             prompt_lens.append(len(prompt))
             response_lens.append(len(response))
@@ -218,19 +228,58 @@ def write_processed_subset(raw_data, out_dir, args, make_builder, torch, np):
         json_file.close()
 
         print("Data num", len(prompt_lens))
-        print("Prompt lengths.", "Mean:", np.mean(prompt_lens), "Max:", np.max(prompt_lens), "Min:",
-              np.min(prompt_lens))
-        print("Response", "Mean:", np.mean(response_lens), "Max:", np.max(response_lens), "Min:", np.min(response_lens))
+        if prompt_lens:
+            print("Prompt lengths.", "Mean:", np.mean(prompt_lens), "Max:", np.max(prompt_lens), "Min:",
+                  np.min(prompt_lens))
+            print("Response", "Mean:", np.mean(response_lens), "Max:", np.max(response_lens), "Min:",
+                  np.min(response_lens))
+            print(
+                f"Boxed coverage: {boxed_total}/{len(prompt_lens)} "
+                f"({100.0 * boxed_total / len(prompt_lens):.1f}%), "
+                f"within max_length={args.max_length}: {boxed_in_max_len}/{len(prompt_lens)} "
+                f"({100.0 * boxed_in_max_len / len(prompt_lens):.1f}%)"
+            )
+
+
+def _parse_args():
+    from common.arguments import build_base_parser, finalize_base_args
+
+    parser = build_base_parser()
+    group = parser.add_argument_group("math_boxed", "Teacher prefill \\boxed{} formatting")
+    group.add_argument(
+        "--ensure-math-boxed",
+        action="store_true",
+        help="Ensure math subset responses end with 'The final answer is \\boxed{...}.' via teacher prefill",
+    )
+    group.add_argument(
+        "--boxed-output-jsonl",
+        type=str,
+        default=None,
+        help="Path to save/reuse the deduplicated math boxed JSONL file",
+    )
+    group.add_argument("--boxed-tp-size", type=int, default=1)
+    group.add_argument("--boxed-gpu-memory-utilization", type=float, default=0.85)
+    group.add_argument("--boxed-max-model-len", type=int, default=4096)
+    group.add_argument("--boxed-max-new-tokens", type=int, default=64)
+    group.add_argument("--boxed-chunk-size", type=int, default=2048)
+    group.add_argument("--boxed-on-fail", type=str, choices=["keep", "drop"], default="keep")
+    group.add_argument(
+        "--force-boxed",
+        action="store_true",
+        help="Rebuild --boxed-output-jsonl even if it already exists",
+    )
+    args, unknown = parser.parse_known_args()
+    assert all("--" not in x for x in unknown), unknown
+    return finalize_base_args(args)
 
 
 def main():
     import torch
     import numpy as np
     from data_utils.indexed_dataset import make_builder
-    from common.arguments import get_base_args as get_args
 
     print("OK")
-    args = get_args()
+    args = _parse_args()
     validate_data_subset(args.data_subset, allow_both=True)
 
     print(f"Reading data from: {args.data_dir} (subset={args.data_subset})")
@@ -250,6 +299,26 @@ def main():
             raise ValueError(
                 f"No rows remain for data_subset={subset!r} with nonempty reference responses"
             )
+        if subset == "math_boxed" or (subset == "math" and args.ensure_math_boxed):
+            boxed_jsonl = args.boxed_output_jsonl or os.path.join(
+                args.processed_data_dir,
+                SUBSET_DIR_NAMES[subset],
+                "generated_train_math_boxed.jsonl",
+            )
+            subset_data = prepare_math_boxed_records(
+                subset_data,
+                boxed_jsonl,
+                args.teacher_model_path,
+                force=args.force_boxed or args.force_process,
+                tp_size=args.boxed_tp_size,
+                gpu_memory_utilization=args.boxed_gpu_memory_utilization,
+                max_model_len=args.boxed_max_model_len,
+                max_new_tokens=args.boxed_max_new_tokens,
+                chunk_size=args.boxed_chunk_size,
+                on_fail=args.boxed_on_fail,
+            )
+            if not subset_data:
+                raise ValueError("No math rows remain after ensure_math_boxed filtering")
         out_dir = resolve_processed_data_dir(
             args.processed_data_dir,
             args.model_path,
