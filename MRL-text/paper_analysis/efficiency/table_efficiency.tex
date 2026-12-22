@@ -1,0 +1,29 @@
+\begin{table}[t]
+\centering
+\small
+\caption{Training efficiency, peak VRAM, and inference latency (1k sentences, $m=64$) across backbones.}
+\label{tab:efficiency}
+\begin{tabular}{llccccrr}
+\toprule
+Model & Method & Prec. & Train (min) & Rel. & VRAM (GB) & Rel. & Inf. (ms/1k) \\
+\midrule
+BERT-base (d=768) & \textbf{FlagMRL} & bf16 & 2.26 & 0.98$\times$ & 6.19 & 1.00$\times$ & -- \\
+ & MRL & fp16 & 2.31 & 1.00$\times$ & 6.17 & 1.00$\times$ & -- \\
+ & SpecMRL & bf16 & 2.59 & 1.12$\times$ & 7.48 & 1.21$\times$ & -- \\
+ & MIPIC & fp16 & 47.33 & 20.52$\times$ & 15.79 & 2.56$\times$ & -- \\
+ & ESE & fp16 & 2.62 & 1.14$\times$ & 6.69 & 1.08$\times$ & -- \\
+\midrule
+BGE-M3 (d=1024) & \textbf{FlagMRL} & bf16 & 5.65 & 1.34$\times$ & 17.89 & 1.00$\times$ & -- \\
+ & MRL & fp16 & 4.23 & 1.00$\times$ & 17.91 & 1.00$\times$ & -- \\
+ & SpecMRL & bf16 & 5.21 & 1.23$\times$ & 20.33 & 1.14$\times$ & -- \\
+ & MIPIC & fp16 & 123.55 & 29.20$\times$ & 56.09 & 3.13$\times$ & -- \\
+ & ESE & fp16 & 4.57 & 1.08$\times$ & 19.12 & 1.07$\times$ & -- \\
+\midrule
+Qwen3-0.6B (d=1024) & \textbf{FlagMRL} & bf16 & 10.61 & 0.93$\times$ & 33.82 & 1.00$\times$ & -- \\
+ & MRL & fp16 & 11.45 & 1.00$\times$ & 33.73 & 1.00$\times$ & -- \\
+ & SpecMRL & bf16 & 14.10 & 1.23$\times$ & 36.14 & 1.07$\times$ & -- \\
+ & MIPIC & fp16 & 145.83 & 12.74$\times$ & 71.32 & 2.11$\times$ & -- \\
+ & ESE & fp16 & 12.74 & 1.11$\times$ & 33.84 & 1.00$\times$ & -- \\
+\bottomrule
+\end{tabular}
+\end{table}

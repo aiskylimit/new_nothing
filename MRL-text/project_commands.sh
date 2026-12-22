@@ -7,12 +7,16 @@ if [[ -d data/raw ]]; then
     bash scripts/utils/prepare_data.sh
 fi
 
+# --- Previous runs (kept for reference; scripts/run_main_experiments.sh is untouched) ---
 # CUDA_DEVICE=6 MODEL_NAME="${MRL_MODELS_DIR:-$PWD/models}/bert-base-uncased" bash ./scripts/run_flagmrl3.sh
 # CUDA_DEVICE=4 MODEL=bert  bash scripts/run_main_experiments.sh &
 # CUDA_DEVICE=5 MODEL=bgem3 bash scripts/run_main_experiments.sh &
-CUDA_DEVICE=6 MODEL=qwen3 bash scripts/run_main_experiments.sh &
+# CUDA_DEVICE=6 MODEL=qwen3 bash scripts/run_main_experiments.sh &
+# CUDA_DEVICE=7 MODEL_NAME="${MRL_MODELS_DIR:-$PWD/models}/bge-m3" U_INIT=pca PCA_SAMPLES=4096 LR_U_VALUES="0.05" RSD_TEMP=0.1 LAMBDA_RSD_VALUES="0.0 1.0 2.0 4.0 5.0" bash scripts/run_flagmrl3.sh &
 
-# Lambda sweep for BGE-M3 (FlagMRL-3, PCA init, 4*d=4096)
-CUDA_DEVICE=7 MODEL_NAME="${MRL_MODELS_DIR:-$PWD/models}/bge-m3" U_INIT=pca PCA_SAMPLES=4096 LR_U_VALUES="0.05" RSD_TEMP=0.1 LAMBDA_RSD_VALUES="0.0 1.0 2.0 4.0 5.0" bash scripts/run_flagmrl3.sh &
+# --- Paper re-runs & ablations (sequential on GPU 6; writes strictly to checkpoints/paper_runs/) ---
+MODE=main CUDA_DEVICE=6 RUN_QWEN_ESE_BF16=1 bash scripts/run_paper_experiments.sh
+MODE=ablations CUDA_DEVICE=6 bash scripts/run_paper_experiments.sh
 
-wait
+# --- Paper motivation, analyses, efficiency benchmark & appendix tables (writes to paper_analysis/) ---
+CUDA_DEVICE=6 bash scripts/run_paper_analysis.sh
