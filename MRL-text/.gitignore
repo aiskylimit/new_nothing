@@ -8,3 +8,5 @@ __pycache__
 .pytest_cache
 mrl_1ep_bert.ipynb
 mrl.ipynb
+analyze_erank.ipynb
+motivation_sm_vs_sfull.ipynb

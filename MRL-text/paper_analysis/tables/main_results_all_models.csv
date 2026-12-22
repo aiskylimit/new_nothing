@@ -1,0 +1,1786 @@
+model,method,level,group,task,metric,dim,score_x100,note,source
+bert,mrl,group,STS,STS,mean_x100,16,66.54,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,STS,STS,mean_x100,32,68.79,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,STS,STS,mean_x100,64,70.53,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,STS,STS,mean_x100,128,71.53,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,STS,STS,mean_x100,256,72.45,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,STS,STS,mean_x100,512,73.51,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,STS,STS,mean_x100,768,73.52,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Retrieval,Retrieval,mean_x100,16,37.05,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Retrieval,Retrieval,mean_x100,32,47.64,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Retrieval,Retrieval,mean_x100,64,52.08,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Retrieval,Retrieval,mean_x100,128,55.34,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Retrieval,Retrieval,mean_x100,256,56.18,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Retrieval,Retrieval,mean_x100,512,56.85,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Retrieval,Retrieval,mean_x100,768,56.98,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Classification,Classification,mean_x100,16,43.21,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Classification,Classification,mean_x100,32,48.57,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Classification,Classification,mean_x100,64,53.33,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Classification,Classification,mean_x100,128,56.61,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Classification,Classification,mean_x100,256,58.37,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Classification,Classification,mean_x100,512,59.57,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Classification,Classification,mean_x100,768,60.02,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Overall,Overall,mean_x100,16,52.56,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Overall,Overall,mean_x100,32,57.69,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Overall,Overall,mean_x100,64,60.98,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Overall,Overall,mean_x100,128,63.2,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Overall,Overall,mean_x100,256,64.36,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Overall,Overall,mean_x100,512,65.38,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,group,Overall,Overall,mean_x100,768,65.55,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STSBenchmark,cosine_spearman,16,68.81,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STSBenchmark,cosine_spearman,32,71.00999999999999,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STSBenchmark,cosine_spearman,64,72.53,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STSBenchmark,cosine_spearman,128,73.59,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STSBenchmark,cosine_spearman,256,74.67,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STSBenchmark,cosine_spearman,512,75.92999999999999,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STSBenchmark,cosine_spearman,768,75.86,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,SICK-R,cosine_spearman,16,63.73,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,SICK-R,cosine_spearman,32,65.58,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,SICK-R,cosine_spearman,64,67.49000000000001,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,SICK-R,cosine_spearman,128,68.91000000000001,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,SICK-R,cosine_spearman,256,69.89999999999999,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,SICK-R,cosine_spearman,512,70.27,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,SICK-R,cosine_spearman,768,70.25,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS12,cosine_spearman,16,62.13999999999999,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS12,cosine_spearman,32,63.61,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS12,cosine_spearman,64,64.57000000000001,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS12,cosine_spearman,128,65.31,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS12,cosine_spearman,256,64.96,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS12,cosine_spearman,512,66.13,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS12,cosine_spearman,768,66.08000000000001,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS13,cosine_spearman,16,72.2,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS13,cosine_spearman,32,75.83,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS13,cosine_spearman,64,77.21000000000001,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS13,cosine_spearman,128,78.03999999999999,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS13,cosine_spearman,256,79.10000000000001,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS13,cosine_spearman,512,80.41,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS13,cosine_spearman,768,80.41,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS14,cosine_spearman,16,62.68,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS14,cosine_spearman,32,64.67,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS14,cosine_spearman,64,66.56,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS14,cosine_spearman,128,67.58999999999999,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS14,cosine_spearman,256,68.83,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS14,cosine_spearman,512,69.94,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS14,cosine_spearman,768,70.13000000000001,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS15,cosine_spearman,16,69.65,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS15,cosine_spearman,32,72.03,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS15,cosine_spearman,64,74.83,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS15,cosine_spearman,128,75.71,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS15,cosine_spearman,256,77.25999999999999,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS15,cosine_spearman,512,78.36,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,STS,STS15,cosine_spearman,768,78.39,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,70.8,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,79.73,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,82.91,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,84.1,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,84.58,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,85.0,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,768,85.06,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,ArguAna,ndcg_at_10,16,26.82,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,ArguAna,ndcg_at_10,32,35.56,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,ArguAna,ndcg_at_10,64,41.94,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,ArguAna,ndcg_at_10,128,46.01,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,ArguAna,ndcg_at_10,256,48.24,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,ArguAna,ndcg_at_10,512,49.87,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,ArguAna,ndcg_at_10,768,50.01,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,16,13.54,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,32,27.62,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,64,31.380000000000003,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,128,35.91,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,256,35.72,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,512,35.67,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,768,35.85,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,Banking77Classification,accuracy,16,47.28,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,Banking77Classification,accuracy,32,56.98,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,Banking77Classification,accuracy,64,62.470000000000006,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,Banking77Classification,accuracy,128,66.52,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,Banking77Classification,accuracy,256,68.58999999999999,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,Banking77Classification,accuracy,512,68.44,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,Banking77Classification,accuracy,768,69.03,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,ToxicConversationsClassification,accuracy,16,57.74,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,ToxicConversationsClassification,accuracy,32,59.38,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,ToxicConversationsClassification,accuracy,64,61.39,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,ToxicConversationsClassification,accuracy,128,62.78,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,ToxicConversationsClassification,accuracy,256,63.74999999999999,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,ToxicConversationsClassification,accuracy,512,66.36,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,ToxicConversationsClassification,accuracy,768,66.47,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,EmotionClassification,accuracy,16,29.84,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,EmotionClassification,accuracy,32,32.519999999999996,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,EmotionClassification,accuracy,64,36.69,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,EmotionClassification,accuracy,128,39.83,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,EmotionClassification,accuracy,256,41.71,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,EmotionClassification,accuracy,512,43.26,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,EmotionClassification,accuracy,768,43.22,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,MassiveIntentClassification,accuracy,16,37.980000000000004,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,MassiveIntentClassification,accuracy,32,45.410000000000004,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,MassiveIntentClassification,accuracy,64,52.75,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,MassiveIntentClassification,accuracy,128,57.32000000000001,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,MassiveIntentClassification,accuracy,256,59.419999999999995,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,MassiveIntentClassification,accuracy,512,60.24,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,mrl,task,Classification,MassiveIntentClassification,accuracy,768,61.35,,_run-2026-12-19_06-48-42-MRL.log:2278
+bert,ese,group,STS,STS,mean_x100,16,65.86,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,STS,STS,mean_x100,32,68.04,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,STS,STS,mean_x100,64,69.63,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,STS,STS,mean_x100,128,70.5,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,STS,STS,mean_x100,256,71.34,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,STS,STS,mean_x100,512,72.33,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,STS,STS,mean_x100,768,72.25,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Retrieval,Retrieval,mean_x100,16,36.79,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Retrieval,Retrieval,mean_x100,32,45.99,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Retrieval,Retrieval,mean_x100,64,51.13,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Retrieval,Retrieval,mean_x100,128,53.03,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Retrieval,Retrieval,mean_x100,256,54.52,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Retrieval,Retrieval,mean_x100,512,55.15,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Retrieval,Retrieval,mean_x100,768,55.51,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Classification,Classification,mean_x100,16,43.5,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Classification,Classification,mean_x100,32,48.63,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Classification,Classification,mean_x100,64,52.88,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Classification,Classification,mean_x100,128,56.0,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Classification,Classification,mean_x100,256,58.08,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Classification,Classification,mean_x100,512,59.07,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Classification,Classification,mean_x100,768,59.5,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Overall,Overall,mean_x100,16,52.27,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Overall,Overall,mean_x100,32,56.98,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Overall,Overall,mean_x100,64,60.21,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Overall,Overall,mean_x100,128,62.01,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Overall,Overall,mean_x100,256,63.38,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Overall,Overall,mean_x100,512,64.29,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,group,Overall,Overall,mean_x100,768,64.46,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STSBenchmark,cosine_spearman,16,67.83,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STSBenchmark,cosine_spearman,32,70.1,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STSBenchmark,cosine_spearman,64,71.25,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STSBenchmark,cosine_spearman,128,72.21,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STSBenchmark,cosine_spearman,256,73.02,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STSBenchmark,cosine_spearman,512,74.37,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STSBenchmark,cosine_spearman,768,74.26,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,SICK-R,cosine_spearman,16,63.43,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,SICK-R,cosine_spearman,32,64.96,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,SICK-R,cosine_spearman,64,67.01,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,SICK-R,cosine_spearman,128,68.03,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,SICK-R,cosine_spearman,256,69.07,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,SICK-R,cosine_spearman,512,69.57,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,SICK-R,cosine_spearman,768,69.48,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS12,cosine_spearman,16,61.28,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS12,cosine_spearman,32,62.31,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS12,cosine_spearman,64,63.04,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS12,cosine_spearman,128,63.260000000000005,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS12,cosine_spearman,256,63.05,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS12,cosine_spearman,512,64.37,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS12,cosine_spearman,768,64.09,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS13,cosine_spearman,16,71.41,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS13,cosine_spearman,32,74.74,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS13,cosine_spearman,64,76.16000000000001,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS13,cosine_spearman,128,77.0,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS13,cosine_spearman,256,77.97,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS13,cosine_spearman,512,79.12,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS13,cosine_spearman,768,79.02,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS14,cosine_spearman,16,62.78,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS14,cosine_spearman,32,64.97,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS14,cosine_spearman,64,66.24,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS14,cosine_spearman,128,66.93,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS14,cosine_spearman,256,68.0,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS14,cosine_spearman,512,68.94,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS14,cosine_spearman,768,69.04,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS15,cosine_spearman,16,68.45,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS15,cosine_spearman,32,71.17,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS15,cosine_spearman,64,74.09,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS15,cosine_spearman,128,75.58,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS15,cosine_spearman,256,76.92999999999999,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS15,cosine_spearman,512,77.61,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,STS,STS15,cosine_spearman,768,77.58,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,70.03,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,77.96,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,81.27,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,82.86,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,83.49,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,83.81,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,768,83.93,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,ArguAna,ndcg_at_10,16,26.33,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,ArguAna,ndcg_at_10,32,34.78,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,ArguAna,ndcg_at_10,64,40.75,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,ArguAna,ndcg_at_10,128,44.379999999999995,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,ArguAna,ndcg_at_10,256,46.32,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,ArguAna,ndcg_at_10,512,47.04,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,ArguAna,ndcg_at_10,768,47.47,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,TRECCOVID,ndcg_at_10,16,14.02,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,TRECCOVID,ndcg_at_10,32,25.240000000000002,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,TRECCOVID,ndcg_at_10,64,31.369999999999997,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,TRECCOVID,ndcg_at_10,128,31.85,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,TRECCOVID,ndcg_at_10,256,33.739999999999995,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,TRECCOVID,ndcg_at_10,512,34.61,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Retrieval,TRECCOVID,ndcg_at_10,768,35.13,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,Banking77Classification,accuracy,16,45.09,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,Banking77Classification,accuracy,32,54.61,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,Banking77Classification,accuracy,64,60.33,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,Banking77Classification,accuracy,128,64.33,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,Banking77Classification,accuracy,256,66.44,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,Banking77Classification,accuracy,512,66.69,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,Banking77Classification,accuracy,768,67.04,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,ToxicConversationsClassification,accuracy,16,58.53,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,ToxicConversationsClassification,accuracy,32,60.760000000000005,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,ToxicConversationsClassification,accuracy,64,62.339999999999996,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,ToxicConversationsClassification,accuracy,128,63.41,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,ToxicConversationsClassification,accuracy,256,64.66,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,ToxicConversationsClassification,accuracy,512,66.7,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,ToxicConversationsClassification,accuracy,768,66.89,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,EmotionClassification,accuracy,16,29.89,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,EmotionClassification,accuracy,32,31.680000000000003,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,EmotionClassification,accuracy,64,35.260000000000005,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,EmotionClassification,accuracy,128,38.9,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,EmotionClassification,accuracy,256,41.3,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,EmotionClassification,accuracy,512,42.52,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,EmotionClassification,accuracy,768,42.65,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,MassiveIntentClassification,accuracy,16,40.47,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,MassiveIntentClassification,accuracy,32,47.449999999999996,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,MassiveIntentClassification,accuracy,64,53.6,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,MassiveIntentClassification,accuracy,128,57.37,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,MassiveIntentClassification,accuracy,256,59.919999999999995,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,MassiveIntentClassification,accuracy,512,60.39,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,ese,task,Classification,MassiveIntentClassification,accuracy,768,61.42999999999999,,_run-2026-12-19_06-48-42-MRL.log:3807
+bert,mipic,group,STS,STS,mean_x100,16,67.22,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,STS,STS,mean_x100,32,69.27,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,STS,STS,mean_x100,64,70.92,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,STS,STS,mean_x100,128,71.75,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,STS,STS,mean_x100,256,72.65,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,STS,STS,mean_x100,512,73.64,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,STS,STS,mean_x100,768,73.7,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Retrieval,Retrieval,mean_x100,16,39.09,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Retrieval,Retrieval,mean_x100,32,48.11,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Retrieval,Retrieval,mean_x100,64,52.47,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Retrieval,Retrieval,mean_x100,128,54.93,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Retrieval,Retrieval,mean_x100,256,55.86,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Retrieval,Retrieval,mean_x100,512,56.42,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Retrieval,Retrieval,mean_x100,768,56.68,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Classification,Classification,mean_x100,16,44.45,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Classification,Classification,mean_x100,32,49.33,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Classification,Classification,mean_x100,64,53.46,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Classification,Classification,mean_x100,128,56.4,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Classification,Classification,mean_x100,256,58.09,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Classification,Classification,mean_x100,512,59.41,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Classification,Classification,mean_x100,768,59.8,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Overall,Overall,mean_x100,16,53.72,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Overall,Overall,mean_x100,32,58.25,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Overall,Overall,mean_x100,64,61.29,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Overall,Overall,mean_x100,128,63.14,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Overall,Overall,mean_x100,256,64.3,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Overall,Overall,mean_x100,512,65.29,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,group,Overall,Overall,mean_x100,768,65.5,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STSBenchmark,cosine_spearman,16,69.98,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STSBenchmark,cosine_spearman,32,71.77,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STSBenchmark,cosine_spearman,64,73.09,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STSBenchmark,cosine_spearman,128,73.74000000000001,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STSBenchmark,cosine_spearman,256,74.6,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STSBenchmark,cosine_spearman,512,75.75,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STSBenchmark,cosine_spearman,768,75.77000000000001,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,SICK-R,cosine_spearman,16,65.02,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,SICK-R,cosine_spearman,32,66.47,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,SICK-R,cosine_spearman,64,67.85,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,SICK-R,cosine_spearman,128,68.94,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,SICK-R,cosine_spearman,256,69.89999999999999,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,SICK-R,cosine_spearman,512,70.34,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,SICK-R,cosine_spearman,768,70.32000000000001,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS12,cosine_spearman,16,61.4,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS12,cosine_spearman,32,63.31,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS12,cosine_spearman,64,64.86,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS12,cosine_spearman,128,65.57,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS12,cosine_spearman,256,65.55,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS12,cosine_spearman,512,66.57,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS12,cosine_spearman,768,66.59,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS13,cosine_spearman,16,72.68,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS13,cosine_spearman,32,75.88000000000001,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS13,cosine_spearman,64,77.2,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS13,cosine_spearman,128,77.96,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS13,cosine_spearman,256,78.99000000000001,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS13,cosine_spearman,512,80.19,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS13,cosine_spearman,768,80.25,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS14,cosine_spearman,16,63.89,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS14,cosine_spearman,32,65.59,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS14,cosine_spearman,64,67.17,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS14,cosine_spearman,128,68.08,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS14,cosine_spearman,256,69.23,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS14,cosine_spearman,512,70.37,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS14,cosine_spearman,768,70.59,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS15,cosine_spearman,16,70.33,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS15,cosine_spearman,32,72.61999999999999,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS15,cosine_spearman,64,75.33999999999999,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS15,cosine_spearman,128,76.2,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS15,cosine_spearman,256,77.62,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS15,cosine_spearman,512,78.61,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,STS,STS15,cosine_spearman,768,78.66,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,72.85000000000001,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,80.47999999999999,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,83.1,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,84.36,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,84.91,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,85.13,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,768,85.21,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,ArguAna,ndcg_at_10,16,28.689999999999998,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,ArguAna,ndcg_at_10,32,36.88,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,ArguAna,ndcg_at_10,64,43.05,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,ArguAna,ndcg_at_10,128,46.31,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,ArguAna,ndcg_at_10,256,47.97,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,ArguAna,ndcg_at_10,512,49.29,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,ArguAna,ndcg_at_10,768,49.58,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,16,15.709999999999999,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,32,26.97,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,64,31.25,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,128,34.12,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,256,34.71,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,512,34.849999999999994,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,768,35.25,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,Banking77Classification,accuracy,16,48.58,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,Banking77Classification,accuracy,32,57.50999999999999,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,Banking77Classification,accuracy,64,62.32,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,Banking77Classification,accuracy,128,66.16,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,Banking77Classification,accuracy,256,68.07,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,Banking77Classification,accuracy,512,68.4,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,Banking77Classification,accuracy,768,68.86,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,ToxicConversationsClassification,accuracy,16,58.620000000000005,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,ToxicConversationsClassification,accuracy,32,59.37,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,ToxicConversationsClassification,accuracy,64,60.75000000000001,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,ToxicConversationsClassification,accuracy,128,62.36000000000001,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,ToxicConversationsClassification,accuracy,256,63.09,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,ToxicConversationsClassification,accuracy,512,65.51,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,ToxicConversationsClassification,accuracy,768,65.60000000000001,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,EmotionClassification,accuracy,16,31.34,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,EmotionClassification,accuracy,32,33.160000000000004,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,EmotionClassification,accuracy,64,36.86,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,EmotionClassification,accuracy,128,39.410000000000004,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,EmotionClassification,accuracy,256,41.17,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,EmotionClassification,accuracy,512,42.88,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,EmotionClassification,accuracy,768,42.99,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,MassiveIntentClassification,accuracy,16,39.24,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,MassiveIntentClassification,accuracy,32,47.29,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,MassiveIntentClassification,accuracy,64,53.910000000000004,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,MassiveIntentClassification,accuracy,128,57.67,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,MassiveIntentClassification,accuracy,256,60.029999999999994,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,MassiveIntentClassification,accuracy,512,60.86,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,mipic,task,Classification,MassiveIntentClassification,accuracy,768,61.760000000000005,,_run-2026-12-19_06-48-42-MRL.log:5321
+bert,spec_mrl,group,STS,STS,mean_x100,16,68.8,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,STS,STS,mean_x100,32,71.47,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,STS,STS,mean_x100,64,72.53,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,STS,STS,mean_x100,128,72.85,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,STS,STS,mean_x100,256,73.24,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,STS,STS,mean_x100,512,73.45,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,STS,STS,mean_x100,768,73.93,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Retrieval,Retrieval,mean_x100,16,39.89,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Retrieval,Retrieval,mean_x100,32,49.15,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Retrieval,Retrieval,mean_x100,64,52.18,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Retrieval,Retrieval,mean_x100,128,54.29,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Retrieval,Retrieval,mean_x100,256,55.37,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Retrieval,Retrieval,mean_x100,512,56.44,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Retrieval,Retrieval,mean_x100,768,56.96,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Classification,Classification,mean_x100,16,47.69,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Classification,Classification,mean_x100,32,53.32,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Classification,Classification,mean_x100,64,55.75,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Classification,Classification,mean_x100,128,57.49,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Classification,Classification,mean_x100,256,59.05,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Classification,Classification,mean_x100,512,60.52,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Classification,Classification,mean_x100,768,60.37,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Overall,Overall,mean_x100,16,55.63,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Overall,Overall,mean_x100,32,60.74,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Overall,Overall,mean_x100,64,62.67,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Overall,Overall,mean_x100,128,63.84,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Overall,Overall,mean_x100,256,64.75,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Overall,Overall,mean_x100,512,65.54,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,group,Overall,Overall,mean_x100,768,65.84,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STSBenchmark,cosine_spearman,16,71.08,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STSBenchmark,cosine_spearman,32,73.79,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STSBenchmark,cosine_spearman,64,74.7,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STSBenchmark,cosine_spearman,128,75.18,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STSBenchmark,cosine_spearman,256,75.7,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STSBenchmark,cosine_spearman,512,76.05,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STSBenchmark,cosine_spearman,768,76.34,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,SICK-R,cosine_spearman,16,65.09,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,SICK-R,cosine_spearman,32,66.97999999999999,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,SICK-R,cosine_spearman,64,68.51,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,SICK-R,cosine_spearman,128,68.89999999999999,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,SICK-R,cosine_spearman,256,69.39999999999999,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,SICK-R,cosine_spearman,512,69.95,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,SICK-R,cosine_spearman,768,70.25,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS12,cosine_spearman,16,61.75000000000001,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS12,cosine_spearman,32,64.31,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS12,cosine_spearman,64,64.94,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS12,cosine_spearman,128,64.63,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS12,cosine_spearman,256,64.64,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS12,cosine_spearman,512,65.33,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS12,cosine_spearman,768,66.25,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS13,cosine_spearman,16,76.27000000000001,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS13,cosine_spearman,32,78.95,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS13,cosine_spearman,64,79.75999999999999,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS13,cosine_spearman,128,80.19,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS13,cosine_spearman,256,80.36,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS13,cosine_spearman,512,80.2,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS13,cosine_spearman,768,80.88,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS14,cosine_spearman,16,65.92,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS14,cosine_spearman,32,69.17999999999999,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS14,cosine_spearman,64,70.12,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS14,cosine_spearman,128,70.30999999999999,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS14,cosine_spearman,256,70.67999999999999,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS14,cosine_spearman,512,70.48,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS14,cosine_spearman,768,71.0,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS15,cosine_spearman,16,72.7,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS15,cosine_spearman,32,75.61,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS15,cosine_spearman,64,77.18,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS15,cosine_spearman,128,77.88000000000001,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS15,cosine_spearman,256,78.66,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS15,cosine_spearman,512,78.69,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,STS,STS15,cosine_spearman,768,78.86999999999999,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,73.98,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,81.6,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,83.49,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,84.55,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,85.21,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,85.59,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,768,85.59,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,16,29.330000000000002,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,32,39.5,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,64,43.16,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,128,45.79,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,256,46.93,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,512,48.54,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,768,49.669999999999995,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,16,16.35,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,32,26.35,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,64,29.9,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,128,32.519999999999996,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,256,33.97,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,512,35.17,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,768,35.63,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,Banking77Classification,accuracy,16,51.519999999999996,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,Banking77Classification,accuracy,32,61.06,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,Banking77Classification,accuracy,64,64.53,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,Banking77Classification,accuracy,128,66.85,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,Banking77Classification,accuracy,256,68.86,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,Banking77Classification,accuracy,512,69.98,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,Banking77Classification,accuracy,768,69.6,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,16,63.7,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,32,63.2,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,64,64.11,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,128,65.31,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,256,66.0,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,512,67.28,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,768,66.81,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,EmotionClassification,accuracy,16,31.669999999999998,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,EmotionClassification,accuracy,32,36.39,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,EmotionClassification,accuracy,64,38.0,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,EmotionClassification,accuracy,128,38.96,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,EmotionClassification,accuracy,256,40.75,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,EmotionClassification,accuracy,512,42.64,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,EmotionClassification,accuracy,768,43.269999999999996,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,16,43.86,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,32,52.66,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,64,56.36,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,128,58.81999999999999,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,256,60.6,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,512,62.17,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,768,61.82,,_run-2026-12-19_06-48-42-MRL.log:6824
+bert,flag_mrl,group,STS,STS,mean_x100,16,69.53,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,STS,STS,mean_x100,32,71.71,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,STS,STS,mean_x100,64,72.84,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,STS,STS,mean_x100,128,73.67,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,STS,STS,mean_x100,256,74.06,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,STS,STS,mean_x100,512,74.04,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,STS,STS,mean_x100,768,73.98,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Retrieval,Retrieval,mean_x100,16,39.3,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Retrieval,Retrieval,mean_x100,32,49.24,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Retrieval,Retrieval,mean_x100,64,54.29,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Retrieval,Retrieval,mean_x100,128,56.14,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Retrieval,Retrieval,mean_x100,256,56.68,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Retrieval,Retrieval,mean_x100,512,56.6,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Retrieval,Retrieval,mean_x100,768,56.49,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Classification,Classification,mean_x100,16,47.17,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Classification,Classification,mean_x100,32,52.64,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Classification,Classification,mean_x100,64,56.31,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Classification,Classification,mean_x100,128,58.91,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Classification,Classification,mean_x100,256,59.55,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Classification,Classification,mean_x100,512,59.79,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Classification,Classification,mean_x100,768,59.85,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Overall,Overall,mean_x100,16,55.68,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Overall,Overall,mean_x100,32,60.66,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Overall,Overall,mean_x100,64,63.48,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Overall,Overall,mean_x100,128,65.08,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Overall,Overall,mean_x100,256,65.59,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Overall,Overall,mean_x100,512,65.63,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,group,Overall,Overall,mean_x100,768,65.6,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STSBenchmark,cosine_spearman,16,72.18,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STSBenchmark,cosine_spearman,32,74.21,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STSBenchmark,cosine_spearman,64,75.33999999999999,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STSBenchmark,cosine_spearman,128,76.19,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STSBenchmark,cosine_spearman,256,76.5,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STSBenchmark,cosine_spearman,512,76.51,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STSBenchmark,cosine_spearman,768,76.51,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,SICK-R,cosine_spearman,16,64.62,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,SICK-R,cosine_spearman,32,67.05,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,SICK-R,cosine_spearman,64,68.28999999999999,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,SICK-R,cosine_spearman,128,69.32000000000001,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,SICK-R,cosine_spearman,256,69.6,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,SICK-R,cosine_spearman,512,69.65,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,SICK-R,cosine_spearman,768,69.72,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS12,cosine_spearman,16,65.88000000000001,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS12,cosine_spearman,32,67.38,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS12,cosine_spearman,64,67.31,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS12,cosine_spearman,128,67.81,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS12,cosine_spearman,256,67.91,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS12,cosine_spearman,512,67.69,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS12,cosine_spearman,768,67.52,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS13,cosine_spearman,16,76.61,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS13,cosine_spearman,32,79.16,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS13,cosine_spearman,64,80.23,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS13,cosine_spearman,128,80.38,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS13,cosine_spearman,256,80.66,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS13,cosine_spearman,512,80.75,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS13,cosine_spearman,768,80.66,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS14,cosine_spearman,16,66.84,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS14,cosine_spearman,32,69.06,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS14,cosine_spearman,64,70.21,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS14,cosine_spearman,128,70.87,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS14,cosine_spearman,256,71.19,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS14,cosine_spearman,512,71.13000000000001,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS14,cosine_spearman,768,70.99,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS15,cosine_spearman,16,71.06,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS15,cosine_spearman,32,73.41,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS15,cosine_spearman,64,75.68,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS15,cosine_spearman,128,77.42,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS15,cosine_spearman,256,78.5,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS15,cosine_spearman,512,78.53999999999999,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,STS,STS15,cosine_spearman,768,78.45,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,75.14999999999999,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,82.04,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,84.31,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,85.16,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,85.37,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,85.45,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,768,85.44,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,16,28.87,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,32,39.379999999999995,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,64,45.35,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,128,47.949999999999996,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,256,49.14,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,512,49.26,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,768,48.870000000000005,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,16,13.88,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,32,26.31,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,64,33.22,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,128,35.29,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,256,35.54,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,512,35.099999999999994,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,768,35.17,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,Banking77Classification,accuracy,16,49.419999999999995,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,Banking77Classification,accuracy,32,59.74,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,Banking77Classification,accuracy,64,65.4,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,Banking77Classification,accuracy,128,68.67999999999999,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,Banking77Classification,accuracy,256,69.93,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,Banking77Classification,accuracy,512,70.19,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,Banking77Classification,accuracy,768,70.32000000000001,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,16,59.88,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,32,60.440000000000005,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,64,63.690000000000005,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,128,65.62,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,256,65.06,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,512,64.97,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,768,65.08,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,EmotionClassification,accuracy,16,35.949999999999996,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,EmotionClassification,accuracy,32,38.7,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,EmotionClassification,accuracy,64,40.01,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,EmotionClassification,accuracy,128,42.69,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,EmotionClassification,accuracy,256,43.54,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,EmotionClassification,accuracy,512,43.91,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,EmotionClassification,accuracy,768,43.919999999999995,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,16,43.44,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,32,51.68000000000001,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,64,56.16,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,128,58.64,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,256,59.660000000000004,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,512,60.089999999999996,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bert,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,768,60.08,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-19_06-48-42-MRL.log:9842
+bgem3,mrl,group,STS,STS,mean_x100,16,74.32,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,STS,STS,mean_x100,32,77.8,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,STS,STS,mean_x100,64,79.67,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,STS,STS,mean_x100,128,80.48,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,STS,STS,mean_x100,256,81.04,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,STS,STS,mean_x100,512,81.69,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,STS,STS,mean_x100,1024,81.79,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Retrieval,Retrieval,mean_x100,16,40.63,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Retrieval,Retrieval,mean_x100,32,52.07,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Retrieval,Retrieval,mean_x100,64,57.96,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Retrieval,Retrieval,mean_x100,128,59.79,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Retrieval,Retrieval,mean_x100,256,61.66,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Retrieval,Retrieval,mean_x100,512,61.97,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Retrieval,Retrieval,mean_x100,1024,62.25,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Classification,Classification,mean_x100,16,48.85,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Classification,Classification,mean_x100,32,54.98,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Classification,Classification,mean_x100,64,59.68,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Classification,Classification,mean_x100,128,61.57,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Classification,Classification,mean_x100,256,63.02,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Classification,Classification,mean_x100,512,63.63,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Classification,Classification,mean_x100,1024,64.52,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Overall,Overall,mean_x100,16,58.71,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Overall,Overall,mean_x100,32,64.84,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Overall,Overall,mean_x100,64,68.51,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Overall,Overall,mean_x100,128,69.89,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Overall,Overall,mean_x100,256,71.02,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Overall,Overall,mean_x100,512,71.58,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,group,Overall,Overall,mean_x100,1024,71.97,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STSBenchmark,cosine_spearman,16,78.34,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STSBenchmark,cosine_spearman,32,80.99,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STSBenchmark,cosine_spearman,64,82.45,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STSBenchmark,cosine_spearman,128,83.52000000000001,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STSBenchmark,cosine_spearman,256,83.97,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STSBenchmark,cosine_spearman,512,84.89,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STSBenchmark,cosine_spearman,1024,84.91,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,SICK-R,cosine_spearman,16,72.11999999999999,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,SICK-R,cosine_spearman,32,74.76,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,SICK-R,cosine_spearman,64,76.18,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,SICK-R,cosine_spearman,128,77.17,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,SICK-R,cosine_spearman,256,77.71000000000001,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,SICK-R,cosine_spearman,512,77.71000000000001,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,SICK-R,cosine_spearman,1024,77.9,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS12,cosine_spearman,16,71.2,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS12,cosine_spearman,32,74.71,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS12,cosine_spearman,64,75.37,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS12,cosine_spearman,128,75.32,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS12,cosine_spearman,256,75.64,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS12,cosine_spearman,512,76.37,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS12,cosine_spearman,1024,76.37,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS13,cosine_spearman,16,74.44,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS13,cosine_spearman,32,78.66,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS13,cosine_spearman,64,81.83,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS13,cosine_spearman,128,83.13000000000001,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS13,cosine_spearman,256,84.04,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS13,cosine_spearman,512,84.83000000000001,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS13,cosine_spearman,1024,85.11,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS14,cosine_spearman,16,71.39,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS14,cosine_spearman,32,75.16000000000001,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS14,cosine_spearman,64,77.39,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS14,cosine_spearman,128,78.31,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS14,cosine_spearman,256,78.91,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS14,cosine_spearman,512,79.54,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS14,cosine_spearman,1024,79.55,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS15,cosine_spearman,16,78.42,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS15,cosine_spearman,32,82.5,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS15,cosine_spearman,64,84.78999999999999,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS15,cosine_spearman,128,85.42999999999999,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS15,cosine_spearman,256,85.95,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS15,cosine_spearman,512,86.82,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,STS,STS15,cosine_spearman,1024,86.89,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,78.23,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,84.69,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,86.37,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,87.28,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,87.56,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,87.79,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,1024,87.83999999999999,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,ArguAna,ndcg_at_10,16,24.97,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,ArguAna,ndcg_at_10,32,38.54,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,ArguAna,ndcg_at_10,64,46.86,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,ArguAna,ndcg_at_10,128,50.660000000000004,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,ArguAna,ndcg_at_10,256,52.51,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,ArguAna,ndcg_at_10,512,54.58,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,ArguAna,ndcg_at_10,1024,55.06999999999999,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,16,18.68,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,32,32.97,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,64,40.67,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,128,41.43,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,256,44.9,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,512,43.54,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,1024,43.82,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,Banking77Classification,accuracy,16,59.93000000000001,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,Banking77Classification,accuracy,32,70.06,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,Banking77Classification,accuracy,64,75.12,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,Banking77Classification,accuracy,128,77.44,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,Banking77Classification,accuracy,256,78.66,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,Banking77Classification,accuracy,512,78.51,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,Banking77Classification,accuracy,1024,79.2,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,ToxicConversationsClassification,accuracy,16,59.5,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,ToxicConversationsClassification,accuracy,32,60.35,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,ToxicConversationsClassification,accuracy,64,62.13999999999999,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,ToxicConversationsClassification,accuracy,128,62.239999999999995,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,ToxicConversationsClassification,accuracy,256,62.480000000000004,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,ToxicConversationsClassification,accuracy,512,62.77,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,ToxicConversationsClassification,accuracy,1024,64.29,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,EmotionClassification,accuracy,16,28.58,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,EmotionClassification,accuracy,32,32.42,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,EmotionClassification,accuracy,64,38.42,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,EmotionClassification,accuracy,128,40.92,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,EmotionClassification,accuracy,256,43.91,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,EmotionClassification,accuracy,512,45.71,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,EmotionClassification,accuracy,1024,46.14,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,MassiveIntentClassification,accuracy,16,47.42,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,MassiveIntentClassification,accuracy,32,57.089999999999996,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,MassiveIntentClassification,accuracy,64,63.05,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,MassiveIntentClassification,accuracy,128,65.68,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,MassiveIntentClassification,accuracy,256,67.03,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,MassiveIntentClassification,accuracy,512,67.55,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,mrl,task,Classification,MassiveIntentClassification,accuracy,1024,68.46,,_run-2026-12-19_06-48-42-MRL.log:11328
+bgem3,ese,group,STS,STS,mean_x100,16,71.26,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,STS,STS,mean_x100,32,74.31,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,STS,STS,mean_x100,64,76.1,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,STS,STS,mean_x100,128,76.75,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,STS,STS,mean_x100,256,77.67,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,STS,STS,mean_x100,512,78.32,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,STS,STS,mean_x100,1024,78.46,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Retrieval,Retrieval,mean_x100,16,38.5,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Retrieval,Retrieval,mean_x100,32,50.14,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Retrieval,Retrieval,mean_x100,64,55.47,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Retrieval,Retrieval,mean_x100,128,57.06,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Retrieval,Retrieval,mean_x100,256,58.57,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Retrieval,Retrieval,mean_x100,512,58.09,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Retrieval,Retrieval,mean_x100,1024,59.32,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Classification,Classification,mean_x100,16,46.71,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Classification,Classification,mean_x100,32,52.67,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Classification,Classification,mean_x100,64,57.35,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Classification,Classification,mean_x100,128,59.09,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Classification,Classification,mean_x100,256,60.62,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Classification,Classification,mean_x100,512,61.12,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Classification,Classification,mean_x100,1024,61.97,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Overall,Overall,mean_x100,16,56.15,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Overall,Overall,mean_x100,32,62.07,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Overall,Overall,mean_x100,64,65.57,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Overall,Overall,mean_x100,128,66.77,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Overall,Overall,mean_x100,256,68.01,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Overall,Overall,mean_x100,512,68.36,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,group,Overall,Overall,mean_x100,1024,68.97,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STSBenchmark,cosine_spearman,16,72.87,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STSBenchmark,cosine_spearman,32,76.18,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STSBenchmark,cosine_spearman,64,77.9,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STSBenchmark,cosine_spearman,128,78.64999999999999,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STSBenchmark,cosine_spearman,256,79.61,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STSBenchmark,cosine_spearman,512,80.49,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STSBenchmark,cosine_spearman,1024,80.55,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,SICK-R,cosine_spearman,16,68.74,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,SICK-R,cosine_spearman,32,70.96000000000001,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,SICK-R,cosine_spearman,64,72.11999999999999,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,SICK-R,cosine_spearman,128,73.38,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,SICK-R,cosine_spearman,256,74.00999999999999,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,SICK-R,cosine_spearman,512,74.1,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,SICK-R,cosine_spearman,1024,74.11999999999999,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS12,cosine_spearman,16,67.52,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS12,cosine_spearman,32,70.3,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS12,cosine_spearman,64,71.34,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS12,cosine_spearman,128,71.82,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS12,cosine_spearman,256,72.72999999999999,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS12,cosine_spearman,512,73.33,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS12,cosine_spearman,1024,73.42,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS13,cosine_spearman,16,75.35,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS13,cosine_spearman,32,78.53999999999999,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS13,cosine_spearman,64,80.45,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS13,cosine_spearman,128,80.76,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS13,cosine_spearman,256,81.93,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS13,cosine_spearman,512,82.57,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS13,cosine_spearman,1024,83.00999999999999,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS14,cosine_spearman,16,68.93,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS14,cosine_spearman,32,72.2,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS14,cosine_spearman,64,74.14,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS14,cosine_spearman,128,74.66000000000001,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS14,cosine_spearman,256,75.59,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS14,cosine_spearman,512,76.21,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS14,cosine_spearman,1024,76.34,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS15,cosine_spearman,16,74.15,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS15,cosine_spearman,32,77.66999999999999,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS15,cosine_spearman,64,80.62,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS15,cosine_spearman,128,81.2,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS15,cosine_spearman,256,82.14,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS15,cosine_spearman,512,83.23,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,STS,STS15,cosine_spearman,1024,83.36,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,74.57000000000001,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,81.57,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,83.99,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,84.95,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,85.33,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,85.63,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,1024,85.63,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,ArguAna,ndcg_at_10,16,24.07,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,ArguAna,ndcg_at_10,32,36.35,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,ArguAna,ndcg_at_10,64,43.419999999999995,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,ArguAna,ndcg_at_10,128,45.78,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,ArguAna,ndcg_at_10,256,48.19,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,ArguAna,ndcg_at_10,512,48.949999999999996,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,ArguAna,ndcg_at_10,1024,50.580000000000005,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,TRECCOVID,ndcg_at_10,16,16.869999999999997,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,TRECCOVID,ndcg_at_10,32,32.49,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,TRECCOVID,ndcg_at_10,64,39.01,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,TRECCOVID,ndcg_at_10,128,40.45,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,TRECCOVID,ndcg_at_10,256,42.199999999999996,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,TRECCOVID,ndcg_at_10,512,39.7,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Retrieval,TRECCOVID,ndcg_at_10,1024,41.74,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,Banking77Classification,accuracy,16,54.52,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,Banking77Classification,accuracy,32,63.83,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,Banking77Classification,accuracy,64,68.74,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,Banking77Classification,accuracy,128,71.1,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,Banking77Classification,accuracy,256,72.15,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,Banking77Classification,accuracy,512,71.81,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,Banking77Classification,accuracy,1024,72.41,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,ToxicConversationsClassification,accuracy,16,57.74,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,ToxicConversationsClassification,accuracy,32,58.550000000000004,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,ToxicConversationsClassification,accuracy,64,61.519999999999996,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,ToxicConversationsClassification,accuracy,128,60.940000000000005,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,ToxicConversationsClassification,accuracy,256,62.25000000000001,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,ToxicConversationsClassification,accuracy,512,62.7,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,ToxicConversationsClassification,accuracy,1024,63.739999999999995,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,EmotionClassification,accuracy,16,30.19,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,EmotionClassification,accuracy,32,34.239999999999995,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,EmotionClassification,accuracy,64,39.48,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,EmotionClassification,accuracy,128,41.65,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,EmotionClassification,accuracy,256,44.28,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,EmotionClassification,accuracy,512,45.440000000000005,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,EmotionClassification,accuracy,1024,46.379999999999995,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,MassiveIntentClassification,accuracy,16,44.42,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,MassiveIntentClassification,accuracy,32,54.059999999999995,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,MassiveIntentClassification,accuracy,64,59.660000000000004,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,MassiveIntentClassification,accuracy,128,62.68,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,MassiveIntentClassification,accuracy,256,63.800000000000004,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,MassiveIntentClassification,accuracy,512,64.52,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,ese,task,Classification,MassiveIntentClassification,accuracy,1024,65.34,,_run-2026-12-19_06-48-42-MRL.log:12824
+bgem3,mipic,group,STS,STS,mean_x100,16,73.2,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,STS,STS,mean_x100,32,76.41,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,STS,STS,mean_x100,64,78.42,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,STS,STS,mean_x100,128,79.49,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,STS,STS,mean_x100,256,80.06,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,STS,STS,mean_x100,512,80.67,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,STS,STS,mean_x100,1024,80.83,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Retrieval,Retrieval,mean_x100,16,41.74,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Retrieval,Retrieval,mean_x100,32,52.74,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Retrieval,Retrieval,mean_x100,64,57.2,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Retrieval,Retrieval,mean_x100,128,58.84,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Retrieval,Retrieval,mean_x100,256,60.54,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Retrieval,Retrieval,mean_x100,512,60.64,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Retrieval,Retrieval,mean_x100,1024,61.15,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Classification,Classification,mean_x100,16,49.03,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Classification,Classification,mean_x100,32,55.16,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Classification,Classification,mean_x100,64,59.15,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Classification,Classification,mean_x100,128,60.96,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Classification,Classification,mean_x100,256,62.35,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Classification,Classification,mean_x100,512,63.03,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Classification,Classification,mean_x100,1024,63.87,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Overall,Overall,mean_x100,16,58.5,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Overall,Overall,mean_x100,32,64.41,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Overall,Overall,mean_x100,64,67.59,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Overall,Overall,mean_x100,128,69.02,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Overall,Overall,mean_x100,256,70.1,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Overall,Overall,mean_x100,512,70.62,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,group,Overall,Overall,mean_x100,1024,71.07,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STSBenchmark,cosine_spearman,16,76.67,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STSBenchmark,cosine_spearman,32,79.47,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STSBenchmark,cosine_spearman,64,81.19,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STSBenchmark,cosine_spearman,128,82.45,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STSBenchmark,cosine_spearman,256,83.16,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STSBenchmark,cosine_spearman,512,84.00999999999999,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STSBenchmark,cosine_spearman,1024,84.07,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,SICK-R,cosine_spearman,16,69.67,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,SICK-R,cosine_spearman,32,72.21,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,SICK-R,cosine_spearman,64,73.61,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,SICK-R,cosine_spearman,128,75.1,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,SICK-R,cosine_spearman,256,75.84,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,SICK-R,cosine_spearman,512,75.97,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,SICK-R,cosine_spearman,1024,76.18,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS12,cosine_spearman,16,69.27,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS12,cosine_spearman,32,72.92,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS12,cosine_spearman,64,74.03999999999999,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS12,cosine_spearman,128,74.51,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS12,cosine_spearman,256,74.71,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS12,cosine_spearman,512,75.28,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS12,cosine_spearman,1024,75.37,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS13,cosine_spearman,16,74.44,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS13,cosine_spearman,32,78.12,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS13,cosine_spearman,64,81.0,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS13,cosine_spearman,128,82.36,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS13,cosine_spearman,256,83.19,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS13,cosine_spearman,512,84.0,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS13,cosine_spearman,1024,84.36,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS14,cosine_spearman,16,71.25,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS14,cosine_spearman,32,74.35000000000001,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS14,cosine_spearman,64,76.58,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS14,cosine_spearman,128,77.59,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS14,cosine_spearman,256,78.14999999999999,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS14,cosine_spearman,512,78.60000000000001,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS14,cosine_spearman,1024,78.68,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS15,cosine_spearman,16,77.89,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS15,cosine_spearman,32,81.41000000000001,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS15,cosine_spearman,64,84.09,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS15,cosine_spearman,128,84.92,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS15,cosine_spearman,256,85.28999999999999,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS15,cosine_spearman,512,86.17,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,STS,STS15,cosine_spearman,1024,86.33,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,79.12,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,84.38,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,86.11999999999999,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,86.98,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,87.22,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,87.42999999999999,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,1024,87.55,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,ArguAna,ndcg_at_10,16,28.18,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,ArguAna,ndcg_at_10,32,39.660000000000004,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,ArguAna,ndcg_at_10,64,46.39,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,ArguAna,ndcg_at_10,128,49.5,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,ArguAna,ndcg_at_10,256,51.66,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,ArguAna,ndcg_at_10,512,53.71,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,ArguAna,ndcg_at_10,1024,54.15,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,16,17.919999999999998,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,32,34.17,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,64,39.1,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,128,40.04,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,256,42.72,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,512,40.78,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,1024,41.74,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,Banking77Classification,accuracy,16,62.019999999999996,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,Banking77Classification,accuracy,32,70.46,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,Banking77Classification,accuracy,64,74.5,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,Banking77Classification,accuracy,128,76.66,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,Banking77Classification,accuracy,256,77.92999999999999,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,Banking77Classification,accuracy,512,78.02,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,Banking77Classification,accuracy,1024,78.58000000000001,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,ToxicConversationsClassification,accuracy,16,56.220000000000006,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,ToxicConversationsClassification,accuracy,32,58.26,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,ToxicConversationsClassification,accuracy,64,60.209999999999994,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,ToxicConversationsClassification,accuracy,128,60.519999999999996,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,ToxicConversationsClassification,accuracy,256,61.040000000000006,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,ToxicConversationsClassification,accuracy,512,61.339999999999996,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,ToxicConversationsClassification,accuracy,1024,63.13999999999999,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,EmotionClassification,accuracy,16,30.990000000000002,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,EmotionClassification,accuracy,32,34.760000000000005,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,EmotionClassification,accuracy,64,39.81,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,EmotionClassification,accuracy,128,42.18,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,EmotionClassification,accuracy,256,44.11,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,EmotionClassification,accuracy,512,45.540000000000006,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,EmotionClassification,accuracy,1024,45.87,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,MassiveIntentClassification,accuracy,16,46.9,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,MassiveIntentClassification,accuracy,32,57.16,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,MassiveIntentClassification,accuracy,64,62.08,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,MassiveIntentClassification,accuracy,128,64.48,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,MassiveIntentClassification,accuracy,256,66.33,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,MassiveIntentClassification,accuracy,512,67.21000000000001,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,mipic,task,Classification,MassiveIntentClassification,accuracy,1024,67.89,,_run-2026-12-19_06-48-42-MRL.log:14317
+bgem3,spec_mrl,group,STS,STS,mean_x100,16,74.81,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,STS,STS,mean_x100,32,77.43,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,STS,STS,mean_x100,64,78.84,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,STS,STS,mean_x100,128,79.66,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,STS,STS,mean_x100,256,80.35,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,STS,STS,mean_x100,512,80.83,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,STS,STS,mean_x100,1024,81.58,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Retrieval,Retrieval,mean_x100,16,45.06,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Retrieval,Retrieval,mean_x100,32,55.65,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Retrieval,Retrieval,mean_x100,64,59.27,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Retrieval,Retrieval,mean_x100,128,60.43,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Retrieval,Retrieval,mean_x100,256,61.51,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Retrieval,Retrieval,mean_x100,512,62.53,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Retrieval,Retrieval,mean_x100,1024,62.65,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Classification,Classification,mean_x100,16,47.74,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Classification,Classification,mean_x100,32,54.51,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Classification,Classification,mean_x100,64,57.37,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Classification,Classification,mean_x100,128,59.26,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Classification,Classification,mean_x100,256,61.01,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Classification,Classification,mean_x100,512,62.91,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Classification,Classification,mean_x100,1024,63.53,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Overall,Overall,mean_x100,16,59.62,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Overall,Overall,mean_x100,32,65.35,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Overall,Overall,mean_x100,64,67.71,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Overall,Overall,mean_x100,128,68.95,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Overall,Overall,mean_x100,256,70.05,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Overall,Overall,mean_x100,512,71.09,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,group,Overall,Overall,mean_x100,1024,71.66,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STSBenchmark,cosine_spearman,16,77.62,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STSBenchmark,cosine_spearman,32,80.77,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STSBenchmark,cosine_spearman,64,82.27,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STSBenchmark,cosine_spearman,128,83.19,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STSBenchmark,cosine_spearman,256,83.98,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STSBenchmark,cosine_spearman,512,84.28999999999999,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STSBenchmark,cosine_spearman,1024,85.13,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,SICK-R,cosine_spearman,16,72.28,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,SICK-R,cosine_spearman,32,74.72999999999999,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,SICK-R,cosine_spearman,64,75.91,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,SICK-R,cosine_spearman,128,76.32,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,SICK-R,cosine_spearman,256,76.55999999999999,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,SICK-R,cosine_spearman,512,76.81,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,SICK-R,cosine_spearman,1024,76.92999999999999,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS12,cosine_spearman,16,70.96000000000001,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS12,cosine_spearman,32,72.57000000000001,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS12,cosine_spearman,64,73.69,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS12,cosine_spearman,128,74.29,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS12,cosine_spearman,256,74.85000000000001,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS12,cosine_spearman,512,75.3,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS12,cosine_spearman,1024,76.17,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS13,cosine_spearman,16,76.78,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS13,cosine_spearman,32,80.07,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS13,cosine_spearman,64,81.62,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS13,cosine_spearman,128,82.56,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS13,cosine_spearman,256,83.27,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS13,cosine_spearman,512,83.89999999999999,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS13,cosine_spearman,1024,85.11999999999999,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS14,cosine_spearman,16,71.39,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS14,cosine_spearman,32,74.09,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS14,cosine_spearman,64,75.85,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS14,cosine_spearman,128,76.96,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS14,cosine_spearman,256,77.83,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS14,cosine_spearman,512,78.36999999999999,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS14,cosine_spearman,1024,79.35,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS15,cosine_spearman,16,79.85,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS15,cosine_spearman,32,82.32000000000001,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS15,cosine_spearman,64,83.66,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS15,cosine_spearman,128,84.64,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS15,cosine_spearman,256,85.63,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS15,cosine_spearman,512,86.32,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,STS,STS15,cosine_spearman,1024,86.81,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,79.03999999999999,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,84.74000000000001,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,86.17,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,87.03,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,87.46000000000001,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,87.77000000000001,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,1024,87.85,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,16,31.680000000000003,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,32,42.55,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,64,47.21,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,128,49.95,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,256,51.6,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,512,53.1,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,1024,54.35,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,16,24.47,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,32,39.65,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,64,44.43,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,128,44.32,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,256,45.48,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,512,46.71,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,1024,45.739999999999995,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,Banking77Classification,accuracy,16,60.150000000000006,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,Banking77Classification,accuracy,32,71.07,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,Banking77Classification,accuracy,64,74.52,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,Banking77Classification,accuracy,128,76.6,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,Banking77Classification,accuracy,256,77.88000000000001,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,Banking77Classification,accuracy,512,79.11,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,Banking77Classification,accuracy,1024,78.64,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,16,53.56999999999999,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,32,54.52,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,64,55.910000000000004,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,128,56.87,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,256,57.98,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,512,60.34,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,1024,61.31999999999999,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,EmotionClassification,accuracy,16,28.77,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,EmotionClassification,accuracy,32,34.38,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,EmotionClassification,accuracy,64,37.4,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,EmotionClassification,accuracy,128,39.39,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,EmotionClassification,accuracy,256,41.63,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,EmotionClassification,accuracy,512,44.24,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,EmotionClassification,accuracy,1024,46.160000000000004,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,16,48.46,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,32,58.08,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,64,61.63999999999999,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,128,64.2,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,256,66.55,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,512,67.93,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,1024,68.0,,_run-2026-12-19_06-48-42-MRL.log:15819
+bgem3,flag_mrl,group,STS,STS,mean_x100,16,74.92,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,STS,STS,mean_x100,32,78.5,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,STS,STS,mean_x100,64,79.97,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,STS,STS,mean_x100,128,81.14,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,STS,STS,mean_x100,256,81.52,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,STS,STS,mean_x100,512,81.41,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,STS,STS,mean_x100,1024,81.33,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Retrieval,Retrieval,mean_x100,16,47.02,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Retrieval,Retrieval,mean_x100,32,58.93,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Retrieval,Retrieval,mean_x100,64,62.66,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Retrieval,Retrieval,mean_x100,128,65.2,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Retrieval,Retrieval,mean_x100,256,64.91,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Retrieval,Retrieval,mean_x100,512,63.87,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Retrieval,Retrieval,mean_x100,1024,63.21,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Classification,Classification,mean_x100,16,51.4,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Classification,Classification,mean_x100,32,57.86,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Classification,Classification,mean_x100,64,61.6,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Classification,Classification,mean_x100,128,63.89,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Classification,Classification,mean_x100,256,64.89,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Classification,Classification,mean_x100,512,65.15,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Classification,Classification,mean_x100,1024,65.2,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Overall,Overall,mean_x100,16,61.24,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Overall,Overall,mean_x100,32,67.63,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Overall,Overall,mean_x100,64,70.32,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Overall,Overall,mean_x100,128,72.16,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Overall,Overall,mean_x100,256,72.57,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Overall,Overall,mean_x100,512,72.36,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,group,Overall,Overall,mean_x100,1024,72.18,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STSBenchmark,cosine_spearman,16,77.47,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STSBenchmark,cosine_spearman,32,81.15,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STSBenchmark,cosine_spearman,64,82.84,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STSBenchmark,cosine_spearman,128,83.89999999999999,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STSBenchmark,cosine_spearman,256,84.28999999999999,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STSBenchmark,cosine_spearman,512,84.21,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STSBenchmark,cosine_spearman,1024,84.17,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,SICK-R,cosine_spearman,16,71.66,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,SICK-R,cosine_spearman,32,75.5,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,SICK-R,cosine_spearman,64,76.57000000000001,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,SICK-R,cosine_spearman,128,77.4,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,SICK-R,cosine_spearman,256,77.64999999999999,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,SICK-R,cosine_spearman,512,77.75,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,SICK-R,cosine_spearman,1024,77.75999999999999,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS12,cosine_spearman,16,70.32000000000001,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS12,cosine_spearman,32,73.5,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS12,cosine_spearman,64,74.92999999999999,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS12,cosine_spearman,128,75.62,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS12,cosine_spearman,256,75.92999999999999,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS12,cosine_spearman,512,75.78,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS12,cosine_spearman,1024,75.67,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS13,cosine_spearman,16,77.75999999999999,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS13,cosine_spearman,32,82.26,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS13,cosine_spearman,64,83.72,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS13,cosine_spearman,128,84.94,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS13,cosine_spearman,256,84.88,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS13,cosine_spearman,512,84.36,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS13,cosine_spearman,1024,84.17,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS14,cosine_spearman,16,72.53,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS14,cosine_spearman,32,76.48,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS14,cosine_spearman,64,77.8,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS14,cosine_spearman,128,79.17999999999999,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS14,cosine_spearman,256,79.73,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS14,cosine_spearman,512,79.56,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS14,cosine_spearman,1024,79.42,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS15,cosine_spearman,16,79.75,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS15,cosine_spearman,32,82.09,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS15,cosine_spearman,64,83.97,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS15,cosine_spearman,128,85.81,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS15,cosine_spearman,256,86.67,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS15,cosine_spearman,512,86.8,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,STS,STS15,cosine_spearman,1024,86.78,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,79.60000000000001,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,85.27,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,86.89,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,87.76,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,88.02,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,88.03999999999999,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,1024,88.1,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,16,31.380000000000003,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,32,43.25,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,64,48.52,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,128,51.28,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,256,51.61,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,512,51.72,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,1024,51.129999999999995,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,16,30.080000000000002,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,32,48.25,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,64,52.559999999999995,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,128,56.56,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,256,55.11000000000001,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,512,51.849999999999994,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,1024,50.39,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,Banking77Classification,accuracy,16,60.97,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,Banking77Classification,accuracy,32,72.11,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,Banking77Classification,accuracy,64,75.74,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,Banking77Classification,accuracy,128,78.34,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,Banking77Classification,accuracy,256,79.21000000000001,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,Banking77Classification,accuracy,512,79.44,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,Banking77Classification,accuracy,1024,79.49000000000001,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,16,59.28,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,32,58.81999999999999,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,64,61.309999999999995,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,128,63.46000000000001,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,256,64.31,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,512,64.56,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,1024,64.73,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,EmotionClassification,accuracy,16,36.97,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,EmotionClassification,accuracy,32,43.54,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,EmotionClassification,accuracy,64,46.56,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,EmotionClassification,accuracy,128,48.26,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,EmotionClassification,accuracy,256,49.16,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,EmotionClassification,accuracy,512,49.18,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,EmotionClassification,accuracy,1024,49.07,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,16,48.4,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,32,56.95,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,64,62.81,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,128,65.51,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,256,66.86999999999999,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,512,67.41,,_run-2026-12-20_03-41-24-MRL.log:4599
+bgem3,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,1024,67.51,,_run-2026-12-20_03-41-24-MRL.log:4599
+qwen3,mrl,group,STS,STS,mean_x100,16,68.93,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,STS,STS,mean_x100,32,70.56,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,STS,STS,mean_x100,64,72.66,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,STS,STS,mean_x100,128,73.89,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,STS,STS,mean_x100,256,74.88,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,STS,STS,mean_x100,512,75.87,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,STS,STS,mean_x100,1024,76.65,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Retrieval,Retrieval,mean_x100,16,44.87,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Retrieval,Retrieval,mean_x100,32,57.17,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Retrieval,Retrieval,mean_x100,64,61.67,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Retrieval,Retrieval,mean_x100,128,64.62,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Retrieval,Retrieval,mean_x100,256,67.23,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Retrieval,Retrieval,mean_x100,512,69.06,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Retrieval,Retrieval,mean_x100,1024,69.55,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Classification,Classification,mean_x100,16,45.15,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Classification,Classification,mean_x100,32,53.15,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Classification,Classification,mean_x100,64,57.01,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Classification,Classification,mean_x100,128,59.76,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Classification,Classification,mean_x100,256,60.98,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Classification,Classification,mean_x100,512,62.59,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Classification,Classification,mean_x100,1024,62.53,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Overall,Overall,mean_x100,16,56.06,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Overall,Overall,mean_x100,32,62.11,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Overall,Overall,mean_x100,64,65.31,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Overall,Overall,mean_x100,128,67.4,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Overall,Overall,mean_x100,256,68.84,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Overall,Overall,mean_x100,512,70.21,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,group,Overall,Overall,mean_x100,1024,70.67,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STSBenchmark,cosine_spearman,16,72.04,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STSBenchmark,cosine_spearman,32,74.31,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STSBenchmark,cosine_spearman,64,76.57000000000001,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STSBenchmark,cosine_spearman,128,77.60000000000001,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STSBenchmark,cosine_spearman,256,78.64,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STSBenchmark,cosine_spearman,512,79.5,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STSBenchmark,cosine_spearman,1024,80.36999999999999,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,SICK-R,cosine_spearman,16,64.66,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,SICK-R,cosine_spearman,32,68.35,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,SICK-R,cosine_spearman,64,69.52000000000001,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,SICK-R,cosine_spearman,128,70.56,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,SICK-R,cosine_spearman,256,70.43,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,SICK-R,cosine_spearman,512,70.82000000000001,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,SICK-R,cosine_spearman,1024,70.47,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS12,cosine_spearman,16,64.36,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS12,cosine_spearman,32,63.629999999999995,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS12,cosine_spearman,64,66.47999999999999,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS12,cosine_spearman,128,67.72,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS12,cosine_spearman,256,69.17,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS12,cosine_spearman,512,70.06,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS12,cosine_spearman,1024,71.56,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS13,cosine_spearman,16,72.85000000000001,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS13,cosine_spearman,32,74.47,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS13,cosine_spearman,64,76.7,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS13,cosine_spearman,128,77.75,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS13,cosine_spearman,256,78.96,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS13,cosine_spearman,512,80.33,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS13,cosine_spearman,1024,81.42,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS14,cosine_spearman,16,64.64999999999999,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS14,cosine_spearman,32,65.41,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS14,cosine_spearman,64,67.95,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS14,cosine_spearman,128,69.63000000000001,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS14,cosine_spearman,256,70.75,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS14,cosine_spearman,512,71.97,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS14,cosine_spearman,1024,72.89,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS15,cosine_spearman,16,75.0,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS15,cosine_spearman,32,77.16,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS15,cosine_spearman,64,78.75,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS15,cosine_spearman,128,80.10000000000001,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS15,cosine_spearman,256,81.34,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS15,cosine_spearman,512,82.52000000000001,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,STS,STS15,cosine_spearman,1024,83.17999999999999,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,73.92,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,83.28,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,85.39999999999999,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,86.48,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,86.94,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,87.35000000000001,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,1024,87.58,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,ArguAna,ndcg_at_10,16,30.73,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,ArguAna,ndcg_at_10,32,43.46,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,ArguAna,ndcg_at_10,64,49.03,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,ArguAna,ndcg_at_10,128,52.370000000000005,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,ArguAna,ndcg_at_10,256,54.54,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,ArguAna,ndcg_at_10,512,56.68,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,ArguAna,ndcg_at_10,1024,57.269999999999996,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,16,29.95,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,32,44.76,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,64,50.6,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,128,55.00000000000001,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,256,60.199999999999996,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,512,63.129999999999995,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Retrieval,TRECCOVID,ndcg_at_10,1024,63.800000000000004,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,Banking77Classification,accuracy,16,50.09,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,Banking77Classification,accuracy,32,62.35000000000001,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,Banking77Classification,accuracy,64,68.31,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,Banking77Classification,accuracy,128,72.39,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,Banking77Classification,accuracy,256,74.22999999999999,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,Banking77Classification,accuracy,512,75.28,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,Banking77Classification,accuracy,1024,75.24,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,ToxicConversationsClassification,accuracy,16,54.99000000000001,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,ToxicConversationsClassification,accuracy,32,57.720000000000006,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,ToxicConversationsClassification,accuracy,64,59.46,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,ToxicConversationsClassification,accuracy,128,59.5,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,ToxicConversationsClassification,accuracy,256,59.91,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,ToxicConversationsClassification,accuracy,512,61.14000000000001,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,ToxicConversationsClassification,accuracy,1024,60.550000000000004,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,EmotionClassification,accuracy,16,32.16,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,EmotionClassification,accuracy,32,37.93,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,EmotionClassification,accuracy,64,40.910000000000004,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,EmotionClassification,accuracy,128,44.03,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,EmotionClassification,accuracy,256,45.03,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,EmotionClassification,accuracy,512,47.8,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,EmotionClassification,accuracy,1024,48.78,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,MassiveIntentClassification,accuracy,16,43.37,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,MassiveIntentClassification,accuracy,32,54.61,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,MassiveIntentClassification,accuracy,64,59.39,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,MassiveIntentClassification,accuracy,128,63.11,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,MassiveIntentClassification,accuracy,256,64.75999999999999,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,MassiveIntentClassification,accuracy,512,66.14999999999999,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,mrl,task,Classification,MassiveIntentClassification,accuracy,1024,65.53999999999999,fp16 (old log; bf16 re-run pending),_run-2026-12-19_06-48-42-MRL.log:20342
+qwen3,ese,group,STS,STS,mean_x100,16,60.59,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,STS,STS,mean_x100,32,63.24,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,STS,STS,mean_x100,64,64.46,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,STS,STS,mean_x100,128,65.59,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,STS,STS,mean_x100,256,66.12,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,STS,STS,mean_x100,512,67.14,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,STS,STS,mean_x100,1024,67.92,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Retrieval,Retrieval,mean_x100,16,38.1,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Retrieval,Retrieval,mean_x100,32,46.89,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Retrieval,Retrieval,mean_x100,64,50.56,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Retrieval,Retrieval,mean_x100,128,52.17,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Retrieval,Retrieval,mean_x100,256,53.59,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Retrieval,Retrieval,mean_x100,512,54.87,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Retrieval,Retrieval,mean_x100,1024,54.22,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Classification,Classification,mean_x100,16,41.61,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Classification,Classification,mean_x100,32,48.65,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Classification,Classification,mean_x100,64,51.9,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Classification,Classification,mean_x100,128,54.39,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Classification,Classification,mean_x100,256,55.8,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Classification,Classification,mean_x100,512,57.12,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Classification,Classification,mean_x100,1024,56.9,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Overall,Overall,mean_x100,16,49.56,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Overall,Overall,mean_x100,32,54.98,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Overall,Overall,mean_x100,64,57.39,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Overall,Overall,mean_x100,128,59.04,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Overall,Overall,mean_x100,256,60.06,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Overall,Overall,mean_x100,512,61.23,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,group,Overall,Overall,mean_x100,1024,61.37,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STSBenchmark,cosine_spearman,16,64.61,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STSBenchmark,cosine_spearman,32,67.49000000000001,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STSBenchmark,cosine_spearman,64,68.97,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STSBenchmark,cosine_spearman,128,69.89999999999999,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STSBenchmark,cosine_spearman,256,70.52000000000001,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STSBenchmark,cosine_spearman,512,71.28,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STSBenchmark,cosine_spearman,1024,72.16,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,SICK-R,cosine_spearman,16,61.970000000000006,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,SICK-R,cosine_spearman,32,63.91,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,SICK-R,cosine_spearman,64,64.73,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,SICK-R,cosine_spearman,128,65.79,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,SICK-R,cosine_spearman,256,65.8,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,SICK-R,cosine_spearman,512,66.42,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,SICK-R,cosine_spearman,1024,66.52,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS12,cosine_spearman,16,55.87,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS12,cosine_spearman,32,56.769999999999996,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS12,cosine_spearman,64,57.879999999999995,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS12,cosine_spearman,128,58.830000000000005,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS12,cosine_spearman,256,58.830000000000005,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS12,cosine_spearman,512,59.870000000000005,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS12,cosine_spearman,1024,61.1,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS13,cosine_spearman,16,62.09,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS13,cosine_spearman,32,66.74,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS13,cosine_spearman,64,68.58,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS13,cosine_spearman,128,69.82000000000001,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS13,cosine_spearman,256,70.67999999999999,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS13,cosine_spearman,512,72.1,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS13,cosine_spearman,1024,73.21,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS14,cosine_spearman,16,53.73,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS14,cosine_spearman,32,56.74,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS14,cosine_spearman,64,58.5,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS14,cosine_spearman,128,59.86,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS14,cosine_spearman,256,60.809999999999995,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS14,cosine_spearman,512,62.07,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS14,cosine_spearman,1024,62.980000000000004,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS15,cosine_spearman,16,65.25,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS15,cosine_spearman,32,67.80000000000001,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS15,cosine_spearman,64,68.13,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS15,cosine_spearman,128,69.33,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS15,cosine_spearman,256,70.12,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS15,cosine_spearman,512,71.12,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,STS,STS15,cosine_spearman,1024,71.57,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,70.65,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,80.14,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,82.41000000000001,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,83.6,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,84.38,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,84.85000000000001,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,QuoraRetrieval,ndcg_at_10,1024,85.08,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,ArguAna,ndcg_at_10,16,22.03,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,ArguAna,ndcg_at_10,32,28.410000000000004,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,ArguAna,ndcg_at_10,64,31.080000000000002,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,ArguAna,ndcg_at_10,128,31.55,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,ArguAna,ndcg_at_10,256,32.05,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,ArguAna,ndcg_at_10,512,32.48,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,ArguAna,ndcg_at_10,1024,31.39,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,TRECCOVID,ndcg_at_10,16,21.63,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,TRECCOVID,ndcg_at_10,32,32.129999999999995,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,TRECCOVID,ndcg_at_10,64,38.18,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,TRECCOVID,ndcg_at_10,128,41.349999999999994,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,TRECCOVID,ndcg_at_10,256,44.35,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,TRECCOVID,ndcg_at_10,512,47.28,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Retrieval,TRECCOVID,ndcg_at_10,1024,46.2,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,Banking77Classification,accuracy,16,42.07,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,Banking77Classification,accuracy,32,55.47,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,Banking77Classification,accuracy,64,60.46,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,Banking77Classification,accuracy,128,64.52,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,Banking77Classification,accuracy,256,66.79,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,Banking77Classification,accuracy,512,68.77,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,Banking77Classification,accuracy,1024,68.60000000000001,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,ToxicConversationsClassification,accuracy,16,56.35,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,ToxicConversationsClassification,accuracy,32,57.440000000000005,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,ToxicConversationsClassification,accuracy,64,58.540000000000006,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,ToxicConversationsClassification,accuracy,128,59.4,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,ToxicConversationsClassification,accuracy,256,60.519999999999996,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,ToxicConversationsClassification,accuracy,512,60.41,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,ToxicConversationsClassification,accuracy,1024,59.45,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,EmotionClassification,accuracy,16,30.25,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,EmotionClassification,accuracy,32,34.23,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,EmotionClassification,accuracy,64,36.480000000000004,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,EmotionClassification,accuracy,128,38.36,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,EmotionClassification,accuracy,256,39.09,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,EmotionClassification,accuracy,512,40.67,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,EmotionClassification,accuracy,1024,41.04,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,MassiveIntentClassification,accuracy,16,37.76,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,MassiveIntentClassification,accuracy,32,47.47,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,MassiveIntentClassification,accuracy,64,52.14,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,MassiveIntentClassification,accuracy,128,55.26,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,MassiveIntentClassification,accuracy,256,56.82000000000001,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,MassiveIntentClassification,accuracy,512,58.64,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,ese,task,Classification,MassiveIntentClassification,accuracy,1024,58.5,,_run-2026-12-20_03-41-24-MRL.log:3769
+qwen3,mipic,group,STS,STS,mean_x100,16,68.33,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,STS,STS,mean_x100,32,70.46,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,STS,STS,mean_x100,64,72.08,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,STS,STS,mean_x100,128,73.34,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,STS,STS,mean_x100,256,74.07,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,STS,STS,mean_x100,512,74.87,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,STS,STS,mean_x100,1024,75.43,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Retrieval,Retrieval,mean_x100,16,43.49,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Retrieval,Retrieval,mean_x100,32,53.78,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Retrieval,Retrieval,mean_x100,64,57.88,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Retrieval,Retrieval,mean_x100,128,60.97,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Retrieval,Retrieval,mean_x100,256,62.13,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Retrieval,Retrieval,mean_x100,512,64.56,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Retrieval,Retrieval,mean_x100,1024,65.11,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Classification,Classification,mean_x100,16,45.77,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Classification,Classification,mean_x100,32,52.92,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Classification,Classification,mean_x100,64,56.41,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Classification,Classification,mean_x100,128,58.88,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Classification,Classification,mean_x100,256,60.41,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Classification,Classification,mean_x100,512,61.93,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Classification,Classification,mean_x100,1024,61.98,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Overall,Overall,mean_x100,16,55.66,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Overall,Overall,mean_x100,32,61.21,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Overall,Overall,mean_x100,64,63.99,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Overall,Overall,mean_x100,128,66.04,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Overall,Overall,mean_x100,256,67.11,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Overall,Overall,mean_x100,512,68.51,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,group,Overall,Overall,mean_x100,1024,68.91,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STSBenchmark,cosine_spearman,16,71.5,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STSBenchmark,cosine_spearman,32,73.61999999999999,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STSBenchmark,cosine_spearman,64,75.24,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STSBenchmark,cosine_spearman,128,76.68,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STSBenchmark,cosine_spearman,256,77.32,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STSBenchmark,cosine_spearman,512,78.11,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STSBenchmark,cosine_spearman,1024,78.60000000000001,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,SICK-R,cosine_spearman,16,64.31,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,SICK-R,cosine_spearman,32,67.47999999999999,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,SICK-R,cosine_spearman,64,68.33,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,SICK-R,cosine_spearman,128,68.97,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,SICK-R,cosine_spearman,256,68.71000000000001,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,SICK-R,cosine_spearman,512,68.95,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,SICK-R,cosine_spearman,1024,68.73,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS12,cosine_spearman,16,64.9,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS12,cosine_spearman,32,65.77,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS12,cosine_spearman,64,66.86999999999999,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS12,cosine_spearman,128,68.2,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS12,cosine_spearman,256,69.46,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS12,cosine_spearman,512,70.09,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS12,cosine_spearman,1024,71.16,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS13,cosine_spearman,16,72.11999999999999,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS13,cosine_spearman,32,74.35000000000001,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS13,cosine_spearman,64,76.64,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS13,cosine_spearman,128,77.75,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS13,cosine_spearman,256,78.57,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS13,cosine_spearman,512,79.86999999999999,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS13,cosine_spearman,1024,80.51,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS14,cosine_spearman,16,63.57000000000001,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS14,cosine_spearman,32,64.92999999999999,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS14,cosine_spearman,64,67.12,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS14,cosine_spearman,128,68.75,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS14,cosine_spearman,256,69.66,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS14,cosine_spearman,512,70.74000000000001,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS14,cosine_spearman,1024,71.46000000000001,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS15,cosine_spearman,16,73.57000000000001,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS15,cosine_spearman,32,76.59,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS15,cosine_spearman,64,78.31,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS15,cosine_spearman,128,79.69000000000001,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS15,cosine_spearman,256,80.72,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS15,cosine_spearman,512,81.43,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,STS,STS15,cosine_spearman,1024,82.09,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,75.59,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,83.23,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,84.97,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,86.06,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,86.50999999999999,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,87.09,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,QuoraRetrieval,ndcg_at_10,1024,87.21,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,ArguAna,ndcg_at_10,16,30.84,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,ArguAna,ndcg_at_10,32,41.23,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,ArguAna,ndcg_at_10,64,45.98,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,ArguAna,ndcg_at_10,128,48.89,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,ArguAna,ndcg_at_10,256,50.13999999999999,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,ArguAna,ndcg_at_10,512,52.400000000000006,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,ArguAna,ndcg_at_10,1024,52.87,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,16,24.060000000000002,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,32,36.89,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,64,42.699999999999996,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,128,47.97,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,256,49.730000000000004,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,512,54.190000000000005,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Retrieval,TRECCOVID,ndcg_at_10,1024,55.25,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,Banking77Classification,accuracy,16,50.470000000000006,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,Banking77Classification,accuracy,32,62.480000000000004,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,Banking77Classification,accuracy,64,67.53,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,Banking77Classification,accuracy,128,70.96000000000001,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,Banking77Classification,accuracy,256,73.0,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,Banking77Classification,accuracy,512,74.83999999999999,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,Banking77Classification,accuracy,1024,75.22,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,ToxicConversationsClassification,accuracy,16,57.599999999999994,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,ToxicConversationsClassification,accuracy,32,58.42,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,ToxicConversationsClassification,accuracy,64,60.17,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,ToxicConversationsClassification,accuracy,128,60.3,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,ToxicConversationsClassification,accuracy,256,60.9,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,ToxicConversationsClassification,accuracy,512,61.47,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,ToxicConversationsClassification,accuracy,1024,61.17,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,EmotionClassification,accuracy,16,32.26,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,EmotionClassification,accuracy,32,38.32,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,EmotionClassification,accuracy,64,40.56,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,EmotionClassification,accuracy,128,42.99,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,EmotionClassification,accuracy,256,44.95,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,EmotionClassification,accuracy,512,46.93,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,EmotionClassification,accuracy,1024,47.61,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,MassiveIntentClassification,accuracy,16,42.77,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,MassiveIntentClassification,accuracy,32,52.44,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,MassiveIntentClassification,accuracy,64,57.4,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,MassiveIntentClassification,accuracy,128,61.260000000000005,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,MassiveIntentClassification,accuracy,256,62.81,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,MassiveIntentClassification,accuracy,512,64.47,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,mipic,task,Classification,MassiveIntentClassification,accuracy,1024,63.91,,_run-2026-12-20_03-41-24-MRL.log:10598
+qwen3,spec_mrl,group,STS,STS,mean_x100,16,68.27,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,STS,STS,mean_x100,32,70.9,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,STS,STS,mean_x100,64,71.93,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,STS,STS,mean_x100,128,72.46,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,STS,STS,mean_x100,256,72.86,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,STS,STS,mean_x100,512,73.37,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,STS,STS,mean_x100,1024,74.28,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Retrieval,Retrieval,mean_x100,16,46.52,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Retrieval,Retrieval,mean_x100,32,55.71,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Retrieval,Retrieval,mean_x100,64,60.48,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Retrieval,Retrieval,mean_x100,128,62.86,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Retrieval,Retrieval,mean_x100,256,65.42,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Retrieval,Retrieval,mean_x100,512,67.58,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Retrieval,Retrieval,mean_x100,1024,67.75,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Classification,Classification,mean_x100,16,46.5,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Classification,Classification,mean_x100,32,52.1,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Classification,Classification,mean_x100,64,55.06,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Classification,Classification,mean_x100,128,56.91,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Classification,Classification,mean_x100,256,58.74,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Classification,Classification,mean_x100,512,60.11,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Classification,Classification,mean_x100,1024,61.14,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Overall,Overall,mean_x100,16,56.55,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Overall,Overall,mean_x100,32,61.61,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Overall,Overall,mean_x100,64,64.1,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Overall,Overall,mean_x100,128,65.46,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Overall,Overall,mean_x100,256,66.8,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Overall,Overall,mean_x100,512,67.96,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,group,Overall,Overall,mean_x100,1024,68.73,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STSBenchmark,cosine_spearman,16,73.18,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STSBenchmark,cosine_spearman,32,75.38,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STSBenchmark,cosine_spearman,64,76.48,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STSBenchmark,cosine_spearman,128,76.96,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STSBenchmark,cosine_spearman,256,77.57,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STSBenchmark,cosine_spearman,512,77.96,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STSBenchmark,cosine_spearman,1024,78.44,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,SICK-R,cosine_spearman,16,63.88,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,SICK-R,cosine_spearman,32,66.88,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,SICK-R,cosine_spearman,64,67.49000000000001,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,SICK-R,cosine_spearman,128,67.80000000000001,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,SICK-R,cosine_spearman,256,68.10000000000001,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,SICK-R,cosine_spearman,512,68.34,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,SICK-R,cosine_spearman,1024,68.5,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS12,cosine_spearman,16,59.919999999999995,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS12,cosine_spearman,32,63.449999999999996,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS12,cosine_spearman,64,64.83,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS12,cosine_spearman,128,65.53,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS12,cosine_spearman,256,65.74,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS12,cosine_spearman,512,66.17,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS12,cosine_spearman,1024,67.33,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS13,cosine_spearman,16,73.17,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS13,cosine_spearman,32,75.44,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS13,cosine_spearman,64,76.34,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS13,cosine_spearman,128,76.72,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS13,cosine_spearman,256,77.28,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS13,cosine_spearman,512,77.75999999999999,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS13,cosine_spearman,1024,79.25,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS14,cosine_spearman,16,64.58,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS14,cosine_spearman,32,67.22,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS14,cosine_spearman,64,68.39,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS14,cosine_spearman,128,69.06,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS14,cosine_spearman,256,69.55,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS14,cosine_spearman,512,70.26,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS14,cosine_spearman,1024,71.37,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS15,cosine_spearman,16,74.91,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS15,cosine_spearman,32,77.03,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS15,cosine_spearman,64,78.06,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS15,cosine_spearman,128,78.7,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS15,cosine_spearman,256,78.89,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS15,cosine_spearman,512,79.75,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,STS,STS15,cosine_spearman,1024,80.77,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,78.22,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,83.83,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,85.28999999999999,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,86.06,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,86.75,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,87.2,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,1024,87.4,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,16,33.67,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,32,42.8,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,64,46.26,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,128,48.65,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,256,50.67,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,512,52.35999999999999,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,ArguAna,ndcg_at_10,1024,53.5,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,16,27.67,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,32,40.510000000000005,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,64,49.9,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,128,53.87,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,256,58.85,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,512,63.18,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,1024,62.36000000000001,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,Banking77Classification,accuracy,16,54.56999999999999,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,Banking77Classification,accuracy,32,63.470000000000006,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,Banking77Classification,accuracy,64,67.58,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,Banking77Classification,accuracy,128,70.1,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,Banking77Classification,accuracy,256,72.38,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,Banking77Classification,accuracy,512,74.03999999999999,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,Banking77Classification,accuracy,1024,74.57000000000001,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,16,56.620000000000005,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,32,57.550000000000004,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,64,58.14,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,128,58.709999999999994,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,256,59.64,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,512,59.63,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,ToxicConversationsClassification,accuracy,1024,60.480000000000004,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,EmotionClassification,accuracy,16,33.57,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,EmotionClassification,accuracy,32,36.559999999999995,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,EmotionClassification,accuracy,64,38.71,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,EmotionClassification,accuracy,128,40.52,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,EmotionClassification,accuracy,256,42.1,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,EmotionClassification,accuracy,512,43.91,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,EmotionClassification,accuracy,1024,45.85,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,16,41.25,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,32,50.849999999999994,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,64,55.81,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,128,58.29,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,256,60.85,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,512,62.849999999999994,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,spec_mrl,task,Classification,MassiveIntentClassification,accuracy,1024,63.690000000000005,,_run-2026-12-20_03-41-24-MRL.log:12072
+qwen3,flag_mrl,group,STS,STS,mean_x100,16,69.92,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,STS,STS,mean_x100,32,73.58,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,STS,STS,mean_x100,64,75.34,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,STS,STS,mean_x100,128,76.06,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,STS,STS,mean_x100,256,76.4,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,STS,STS,mean_x100,512,76.45,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,STS,STS,mean_x100,1024,76.3,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Retrieval,Retrieval,mean_x100,16,46.29,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Retrieval,Retrieval,mean_x100,32,59.33,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Retrieval,Retrieval,mean_x100,64,65.23,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Retrieval,Retrieval,mean_x100,128,66.95,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Retrieval,Retrieval,mean_x100,256,67.8,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Retrieval,Retrieval,mean_x100,512,67.68,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Retrieval,Retrieval,mean_x100,1024,67.54,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Classification,Classification,mean_x100,16,46.05,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Classification,Classification,mean_x100,32,53.97,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Classification,Classification,mean_x100,64,58.5,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Classification,Classification,mean_x100,128,60.22,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Classification,Classification,mean_x100,256,61.26,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Classification,Classification,mean_x100,512,61.53,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Classification,Classification,mean_x100,1024,61.58,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Overall,Overall,mean_x100,16,57.12,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Overall,Overall,mean_x100,32,64.26,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Overall,Overall,mean_x100,64,67.83,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Overall,Overall,mean_x100,128,69.08,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Overall,Overall,mean_x100,256,69.76,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Overall,Overall,mean_x100,512,69.84,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,group,Overall,Overall,mean_x100,1024,69.75,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STSBenchmark,cosine_spearman,16,73.37,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STSBenchmark,cosine_spearman,32,76.68,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STSBenchmark,cosine_spearman,64,78.14999999999999,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STSBenchmark,cosine_spearman,128,78.82000000000001,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STSBenchmark,cosine_spearman,256,79.3,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STSBenchmark,cosine_spearman,512,79.67999999999999,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STSBenchmark,cosine_spearman,1024,79.67999999999999,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,SICK-R,cosine_spearman,16,66.97999999999999,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,SICK-R,cosine_spearman,32,69.35,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,SICK-R,cosine_spearman,64,70.85000000000001,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,SICK-R,cosine_spearman,128,71.41999999999999,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,SICK-R,cosine_spearman,256,71.1,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,SICK-R,cosine_spearman,512,70.71,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,SICK-R,cosine_spearman,1024,70.36,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS12,cosine_spearman,16,64.62,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS12,cosine_spearman,32,68.13,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS12,cosine_spearman,64,69.33,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS12,cosine_spearman,128,70.05,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS12,cosine_spearman,256,70.42,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS12,cosine_spearman,512,70.27,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS12,cosine_spearman,1024,69.98,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS13,cosine_spearman,16,73.96000000000001,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS13,cosine_spearman,32,78.75,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS13,cosine_spearman,64,80.11,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS13,cosine_spearman,128,80.81,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS13,cosine_spearman,256,81.21000000000001,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS13,cosine_spearman,512,81.23,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS13,cosine_spearman,1024,81.06,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS14,cosine_spearman,16,66.24,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS14,cosine_spearman,32,70.54,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS14,cosine_spearman,64,72.58,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS14,cosine_spearman,128,73.39,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS14,cosine_spearman,256,73.77,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS14,cosine_spearman,512,73.86,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS14,cosine_spearman,1024,73.75,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS15,cosine_spearman,16,74.33999999999999,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS15,cosine_spearman,32,78.05,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS15,cosine_spearman,64,81.03,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS15,cosine_spearman,128,81.84,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS15,cosine_spearman,256,82.63000000000001,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS15,cosine_spearman,512,82.93,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,STS,STS15,cosine_spearman,1024,82.96,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,16,78.92,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,32,84.39,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,64,85.87,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,128,86.58,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,256,86.76,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,512,86.8,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,QuoraRetrieval,ndcg_at_10,1024,86.83,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,16,32.39,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,32,44.71,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,64,50.44,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,128,52.66,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,256,53.959999999999994,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,512,54.06999999999999,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,ArguAna,ndcg_at_10,1024,54.14,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,16,27.57,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,32,48.88,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,64,59.37,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,128,61.6,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,256,62.69,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,512,62.17,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Retrieval,TRECCOVID,ndcg_at_10,1024,61.63999999999999,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,Banking77Classification,accuracy,16,53.72,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,Banking77Classification,accuracy,32,63.88,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,Banking77Classification,accuracy,64,69.81,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,Banking77Classification,accuracy,128,72.25,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,Banking77Classification,accuracy,256,73.42,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,Banking77Classification,accuracy,512,73.98,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,Banking77Classification,accuracy,1024,74.19,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,16,59.37,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,32,61.050000000000004,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,64,62.19,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,128,62.36000000000001,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,256,63.18,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,512,63.11,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,ToxicConversationsClassification,accuracy,1024,63.239999999999995,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,EmotionClassification,accuracy,16,30.44,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,EmotionClassification,accuracy,32,40.57,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,EmotionClassification,accuracy,64,44.07,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,EmotionClassification,accuracy,128,46.160000000000004,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,EmotionClassification,accuracy,256,47.14,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,EmotionClassification,accuracy,512,47.370000000000005,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,EmotionClassification,accuracy,1024,47.23,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,16,40.68,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,32,50.38,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,64,57.92,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,128,60.099999999999994,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,256,61.29,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,512,61.68,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020
+qwen3,flag_mrl,task,Classification,MassiveIntentClassification,accuracy,1024,61.67,λ=3.0 (old log; re-run at λ=1.0 pending),_run-2026-12-20_03-41-24-MRL.log:15020

@@ -16,7 +16,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 from transformers import AutoModel, AutoTokenizer
-from utils.pooling import mean_pooling
+from utils.pooling import last_token_pooling, mean_pooling
 
 from utils.model_paths import resolve_local_model
 from utils.mteb_tasks import DEFAULT_EVAL_TASKS, EVAL_TASK_GROUPS
@@ -88,8 +88,8 @@ class MatryoshkaEncoder:
         self._proj_blocks = []
         self._proj_cache = None
         evaluation_dims(self._full_dim, [dim])
-        if pooling not in {"cls", "mean"}:
-            raise ValueError("pooling must be cls or mean.")
+        if pooling not in {"cls", "mean", "last_token"}:
+            raise ValueError("pooling must be cls, mean, or last_token.")
         self.mteb_model_meta = None  # Assigned by evaluate_model; keeps the adapter importable without MTEB.
 
     def set_dim(self, dim):
@@ -122,6 +122,8 @@ class MatryoshkaEncoder:
             hidden = hidden.float()
             if self.pooling == "cls":
                 embeddings = hidden[:, 0]
+            elif self.pooling == "last_token":
+                embeddings = last_token_pooling(hidden, features["attention_mask"])
             else:
                 embeddings = mean_pooling(hidden, features["attention_mask"])
             if hasattr(self.model, "project_sentence_embeddings"):
@@ -634,7 +636,7 @@ def main(method="mrl", argv=None):
     parser.add_argument("--matryoshka_dims", nargs="+", type=int, default=None)
     parser.add_argument("--device", default=None)
     parser.add_argument("--output_dir", default=None)
-    parser.add_argument("--pooling", choices=["cls", "mean"], default=None)
+    parser.add_argument("--pooling", choices=["cls", "mean", "last_token"], default=None)
     parser.add_argument("--seed", type=int, default=42)
     add_eval_args(parser)
     args = parser.parse_args(argv)
