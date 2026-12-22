@@ -32,13 +32,7 @@ def add_rivad_args(parser: argparse.ArgumentParser):
         "--on-policy-pool-size",
         type=int,
         default=128,
-        help="Trajectories generated per rank per bulk refill",
-    )
-    group.add_argument(
-        "--on-policy-pool-max-uses",
-        type=int,
-        default=2,
-        help="Max times each pooled trajectory can be sampled (1 = single-use bulk rollout)",
+        help="Single-use trajectories generated per rank per bulk refill",
     )
     group.add_argument(
         "--on-policy-pool-max-age",
@@ -51,6 +45,49 @@ def add_rivad_args(parser: argparse.ArgumentParser):
         action=argparse.BooleanOptionalAction,
         default=True,
         help="Flush rollout pool at each eval_interval when reference_model refreshes",
+    )
+    group.add_argument(
+        "--on-policy-start-epoch",
+        type=int,
+        default=0,
+        help="0-indexed epoch before which on_policy routing and dev generation are disabled",
+    )
+
+    # Epoch-start verified buffer settings (used by methods/rivad/finetune_v2.py)
+    group.add_argument(
+        "--epoch-buffer-ratio",
+        type=float,
+        default=0.25,
+        help="Fraction of base train dataset prompts generated at the start of each epoch >= --epoch-buffer-start-epoch in finetune_v2.py",
+    )
+    group.add_argument(
+        "--epoch-buffer-start-epoch",
+        type=int,
+        default=1,
+        help="0-indexed epoch at which epoch-start buffer generation begins in finetune_v2.py (default: 1 = Epoch 2)",
+    )
+    group.add_argument(
+        "--epoch-buffer-verify-timeout",
+        type=int,
+        default=2,
+        help="Per-sample timeout in seconds for math_verify verification in finetune_v2.py",
+    )
+    group.add_argument(
+        "--epoch-buffer-max-samples",
+        type=int,
+        default=0,
+        help="Optional cap on verified buffer samples merged per epoch (0 = no cap)",
+    )
+    group.add_argument(
+        "--epoch-buffer-keep-unverified",
+        action="store_true",
+        help="Skip verification filter and merge all epoch-generated trajectories (for ablation)",
+    )
+    group.add_argument(
+        "--epoch-buffer-lm-loss",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Include verified epoch-buffer samples in LM loss when kd_ratio < 1",
     )
 
     # Step segmentation and top-k forward KL distillation

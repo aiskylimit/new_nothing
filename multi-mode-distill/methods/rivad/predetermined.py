@@ -58,7 +58,7 @@ class PredeterminedScheduler(AdaptiveScheduler):
         c = self.config
         updates = sum(self.counts.values()) // c.update_interval
         self_ratio = min(c.self_init + updates * c.self_increment, c.self_max)
-        on_ratio = min(c.on_init + updates * c.on_increment, c.on_max)
+        on_ratio = min(c.on_init + updates * c.on_increment, c.on_max) if self.on_policy_active else 0.0
         return {
             "off_policy": max(0.0, 1.0 - self_ratio - on_ratio),
             "self_distill": self_ratio,

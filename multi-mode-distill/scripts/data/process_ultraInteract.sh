@@ -9,7 +9,7 @@ export TF_CPP_MIN_LOG_LEVEL=3
 
 ASSET_ROOT="${ASSET_ROOT:-/mnt/local/aiskylimit_new_nothing/multi-mode-distill}"
 MODEL_TYPE="${MODEL_TYPE:-qwen}"
-DATA_SUBSET="${DATA_SUBSET:-both}"
+DATA_SUBSET="${DATA_SUBSET:-math_boxed}"
 PROCESSED_DATA_ROOT="${PROCESSED_DATA_ROOT:-$ASSET_ROOT/processed_data/ultraInteract}"
 
 declare -A DEFAULT_CKPTS=(
@@ -20,9 +20,52 @@ declare -A DEFAULT_RAWS=(
     [qwen]="$ASSET_ROOT/data/raw/Qwen/Qwen2.5-14B-Instruct/generated_train.jsonl"
     [gemma]="$ASSET_ROOT/data/raw/google/gemma-2-9b-it/generated_train.jsonl"
 )
+declare -A DEFAULT_TEACHERS=(
+    [qwen]="$ASSET_ROOT/models/Qwen2.5_14B-Instruct"
+    [gemma]="$ASSET_ROOT/models/google_gemma-2-9b-it"
+)
 
 CKPT="${CKPT:-${DEFAULT_CKPTS[$MODEL_TYPE]:?Set CKPT for MODEL_TYPE=$MODEL_TYPE}}"
 RAW_DATA="${RAW_DATA:-${DEFAULT_RAWS[$MODEL_TYPE]:?Set RAW_DATA for MODEL_TYPE=$MODEL_TYPE}}"
+TEACHER_CKPT="${TEACHER_CKPT:-${DEFAULT_TEACHERS[$MODEL_TYPE]:-}}"
+ENSURE_MATH_BOXED="${ENSURE_MATH_BOXED:-1}"
+if [[ "$DATA_SUBSET" == math_boxed ]]; then
+    DEFAULT_BOXED_JSONL="$PROCESSED_DATA_ROOT/ultrainteract-math-boxed/generated_train_math_boxed.jsonl"
+else
+    DEFAULT_BOXED_JSONL="$PROCESSED_DATA_ROOT/ultrainteract-math/generated_train_math_boxed.jsonl"
+fi
+BOXED_OUTPUT_JSONL="${BOXED_OUTPUT_JSONL:-$DEFAULT_BOXED_JSONL}"
+BOXED_TP_SIZE="${BOXED_TP_SIZE:-1}"
+BOXED_GPU_MEMORY_UTILIZATION="${BOXED_GPU_MEMORY_UTILIZATION:-0.85}"
+BOXED_MAX_MODEL_LEN="${BOXED_MAX_MODEL_LEN:-4096}"
+BOXED_MAX_NEW_TOKENS="${BOXED_MAX_NEW_TOKENS:-64}"
+BOXED_ON_FAIL="${BOXED_ON_FAIL:-keep}"
+FORCE_BOXED="${FORCE_BOXED:-0}"
+
+NEED_BOXED_PREP=0
+if [[ "$ENSURE_MATH_BOXED" == 1 || "$DATA_SUBSET" == math_boxed ]]; then
+    if [[ ! -f "$BOXED_OUTPUT_JSONL" || "$FORCE_BOXED" == 1 ]]; then
+        NEED_BOXED_PREP=1
+    fi
+fi
+
+BOXED_CMD=()
+if [[ "$NEED_BOXED_PREP" == 1 ]]; then
+    BOXED_CMD=(
+        python tools/ensure_math_boxed.py
+        --input-jsonl "$RAW_DATA"
+        --output-jsonl "$BOXED_OUTPUT_JSONL"
+        --teacher-model-path "$TEACHER_CKPT"
+        --tp-size "$BOXED_TP_SIZE"
+        --gpu-memory-utilization "$BOXED_GPU_MEMORY_UTILIZATION"
+        --max-model-len "$BOXED_MAX_MODEL_LEN"
+        --max-new-tokens "$BOXED_MAX_NEW_TOKENS"
+        --on-fail "$BOXED_ON_FAIL"
+    )
+    if [[ "$FORCE_BOXED" == 1 ]]; then
+        BOXED_CMD+=(--force)
+    fi
+fi
 
 CMD=(
     python tools/process_data_ultraInteract.py
@@ -37,8 +80,29 @@ CMD=(
     --max-prompt-length "${MAX_PROMPT_LENGTH:-512}"
     --dev-num "${DEV_NUM:-512}"
     --seed "${PREPROCESS_SEED:-10}"
-    "$@"
 )
+if [[ "$ENSURE_MATH_BOXED" == 1 || "$DATA_SUBSET" == math_boxed ]]; then
+    CMD+=(
+        --ensure-math-boxed
+        --teacher-model-path "$TEACHER_CKPT"
+        --boxed-output-jsonl "$BOXED_OUTPUT_JSONL"
+        --boxed-tp-size "$BOXED_TP_SIZE"
+        --boxed-gpu-memory-utilization "$BOXED_GPU_MEMORY_UTILIZATION"
+        --boxed-max-model-len "$BOXED_MAX_MODEL_LEN"
+        --boxed-max-new-tokens "$BOXED_MAX_NEW_TOKENS"
+        --boxed-on-fail "$BOXED_ON_FAIL"
+    )
+fi
+CMD+=("$@")
 
-[[ "${DRY_RUN:-0}" == 1 ]] && { printf 'Command: '; printf '%q ' "${CMD[@]}"; printf '\n'; exit 0; }
+if [[ "${DRY_RUN:-0}" == 1 ]]; then
+    if [[ "$NEED_BOXED_PREP" == 1 ]]; then
+        printf 'Command: '; printf '%q ' "${BOXED_CMD[@]}"; printf '\n'
+    fi
+    printf 'Command: '; printf '%q ' "${CMD[@]}"; printf '\n'
+    exit 0
+fi
+if [[ "$NEED_BOXED_PREP" == 1 ]]; then
+    "${BOXED_CMD[@]}"
+fi
 "${CMD[@]}"

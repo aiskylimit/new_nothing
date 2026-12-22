@@ -301,18 +301,43 @@ def evaluate_adaptive_losses(args, tokenizer, model, teacher_model, reference_mo
 def _run_adaptive_routing_eval(args, tokenizer, model, teacher_model, reference_model,
                                dev_dataset, device, scheduler, tracker, global_step,
                                student_generator=None):
-    adaptive_losses = evaluate_adaptive_losses(
-        args, tokenizer, model, teacher_model, reference_model,
-        dev_dataset, device, scheduler.enabled_modes,
-        include_off=(tracker is not None or getattr(scheduler, "requires_off_loss", False)),
-        student_generator=student_generator)
     before_probabilities = scheduler.mode_probabilities.copy()
+    if getattr(scheduler, "scheduler_type", None) == "teacher_anchored":
+        # Stage 1: cheap off_policy dev eval without touching vLLM.
+        off_losses = evaluate_adaptive_losses(
+            args, tokenizer, model, teacher_model, reference_model,
+            dev_dataset, device, enabled_modes=("off_policy",),
+            include_off=True, student_generator=None)
+        off_loss = off_losses["off_policy"]
+        off_regime = scheduler.peek_off_regime(off_loss)
+        # Stage 2: lazily evaluate active non-off modes only when saturated.
+        stage2_modes = tuple(
+            mode for mode in scheduler.active_modes if mode in ("self_distill", "on_policy")
+        )
+        if off_regime == "saturated" and stage2_modes:
+            stage2_losses = evaluate_adaptive_losses(
+                args, tokenizer, model, teacher_model, reference_model,
+                dev_dataset, device, enabled_modes=stage2_modes,
+                include_off=False, student_generator=student_generator)
+            adaptive_losses = {"off_policy": off_loss, **stage2_losses}
+            evaluated_modes = ("off_policy",) + stage2_modes
+        else:
+            adaptive_losses = {"off_policy": off_loss}
+            evaluated_modes = ("off_policy",)
+    else:
+        evaluated_modes = tuple(scheduler.active_modes)
+        adaptive_losses = evaluate_adaptive_losses(
+            args, tokenizer, model, teacher_model, reference_model,
+            dev_dataset, device, evaluated_modes,
+            include_off=(tracker is not None or getattr(scheduler, "requires_off_loss", False)),
+            student_generator=student_generator)
     scheduler_log = scheduler.on_evaluation(
         self_loss=adaptive_losses.get("self_distill"),
         on_loss=adaptive_losses.get("on_policy"),
         off_loss=adaptive_losses.get("off_policy"))
     scheduler_log["global_step"] = global_step
     scheduler_log["scheduler/eval_off_loss"] = adaptive_losses.get("off_policy")
+    scheduler_log["scheduler/evaluated_modes"] = list(evaluated_modes)
     scheduler_log["probabilities_before_update"] = before_probabilities
     log_str = "scheduler | " + json.dumps(scheduler_log, sort_keys=True, allow_nan=False)
     print_rank(log_str)
@@ -364,7 +389,6 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             model_type=args.model_type,
             max_length=args.max_length,
             pool_size=args.on_policy_pool_size,
-            max_uses=args.on_policy_pool_max_uses,
             max_age=args.on_policy_pool_max_age,
             seed=args.seed,
         )
@@ -400,6 +424,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
 
     try:
         if adaptive:
+            scheduler.set_on_policy_active(0 >= getattr(args, "on_policy_start_epoch", 0))
             dev_started = time.perf_counter()
             _run_adaptive_routing_eval(
                 args, tokenizer, model, teacher_model, reference_model,
@@ -409,6 +434,8 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 tracker.seconds["dev_evaluation"] += time.perf_counter() - dev_started
 
         for epoch in range(args.epochs):
+            if scheduler is not None:
+                scheduler.set_on_policy_active(epoch >= getattr(args, "on_policy_start_epoch", 0))
             sampler.set_epoch(epoch)
             model.train()
             for model_batch, no_model_batch, gen_data, t_model_batch, t_no_model_batch in train_dataloader:
@@ -766,88 +793,91 @@ def main():
     if getattr(args, "use_vllm", False):
         os.environ.setdefault("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
     initialize(args)
-    
-    if dist.get_rank() == 0:
-        print_args(args)
-        with open(os.path.join(args.save, "args.json"), "w") as f:
-            json.dump(vars(args), f)
-    
-    device = torch.cuda.current_device()
-    cur_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-    save_rank("\n\n" + "="*30 + f" EXP at {cur_time} " + "="*30, os.path.join(args.save, "log.txt"))
-    
-    with open(args.deepspeed_config, "r") as f:
-        ds_config = json.load(f)
-
-    ds_config["gradient_accumulation_steps"] = args.gradient_accumulation_steps
-    ds_config["train_micro_batch_size_per_gpu"] = args.batch_size
-    ds_config["gradient_clipping"] = args.clip_grad
-    ds_config["steps_per_print"] = 10000000
-    
-    if not args.do_train:
-        ds_config["zero_optimization"]["stage"] = 0
-    
-    args.bf16 = ds_config.get("bf16", {}).get("enabled", False)
-    args.fp32 = not ds_config.get("fp16", {}).get("enabled", False) and not args.bf16
-    if ds_config.get("zero_optimization", {}).get("stage", 0) > 2:
-        raise ValueError("finetune_v2 checkpoint saving supports ZeRO stages 0, 1, 2")
-    args.deepspeed_config = None
-    
-    # get the tokenizer
-    tokenizer = get_tokenizer(args)
-    teacher_tokenizer = None
-    if args.do_train and args.teacher_model_path:
-        teacher_tokenizer = AutoTokenizer.from_pretrained(args.teacher_model_path)
-        require_shared_vocabulary(tokenizer, teacher_tokenizer)
-
-    dataset = prepare_dataset(
-        args,
-        tokenizer,
-        teacher_tokenizer,
-    )
-    
-    dp_world_size = dist.get_world_size()
-    
-    if args.do_train:
-        micro_batches = len(dataset["train"]) // (args.batch_size * dp_world_size)
-        args.train_iters_per_epoch = micro_batches // args.gradient_accumulation_steps
-        if args.train_iters_per_epoch < 1:
-            raise ValueError("Training data must contain at least one full optimizer step")
-        if args.total_iters is None:
-            if args.epochs is None or args.epochs < 1:
-                raise ValueError("Provide positive --epochs or --total-iters")
-            args.total_iters = args.train_iters_per_epoch * args.epochs
-        if args.total_iters < 1:
-            raise ValueError("--total-iters must be positive")
-        required_epochs = math.ceil(args.total_iters * args.gradient_accumulation_steps / micro_batches)
-        args.epochs = max(args.epochs or 0, required_epochs)
-        print_rank("total_iters", args.total_iters)
-        # Persist resolved total steps, not the pre-dataset value (often None).
+    try:
         if dist.get_rank() == 0:
-            write_json(os.path.join(args.save, "args.json"), vars(args))
-
-        if args.save_interval == -1:
-            args.save_interval = args.train_iters_per_epoch
+            print_args(args)
+            with open(os.path.join(args.save, "args.json"), "w") as f:
+                json.dump(vars(args), f)
         
-        if args.eval_interval == -1:
-            args.eval_interval = args.train_iters_per_epoch
-    
-    model, optimizer, lr_scheduler = setup_model_and_optimizer(args, ds_config, device, set_optim=args.do_train)
+        device = torch.cuda.current_device()
+        cur_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+        save_rank("\n\n" + "="*30 + f" EXP at {cur_time} " + "="*30, os.path.join(args.save, "log.txt"))
+        
+        with open(args.deepspeed_config, "r") as f:
+            ds_config = json.load(f)
 
-    if not args.do_train:
-        if args.do_eval:
-            evaluate(args, tokenizer, model, dataset["test"], "test", 0, device)
-        return
-    
-    if args.teacher_model_type is None:
-        args.teacher_model_type = args.model_type
-    
-    if args.teacher_model_path is not None:
-        teacher_model = get_teacher_model(args, device)
-    else:
-        teacher_model = None
-    
-    model = finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, teacher_model=teacher_model)
+        ds_config["gradient_accumulation_steps"] = args.gradient_accumulation_steps
+        ds_config["train_micro_batch_size_per_gpu"] = args.batch_size
+        ds_config["gradient_clipping"] = args.clip_grad
+        ds_config["steps_per_print"] = 10000000
+        
+        if not args.do_train:
+            ds_config["zero_optimization"]["stage"] = 0
+        
+        args.bf16 = ds_config.get("bf16", {}).get("enabled", False)
+        args.fp32 = not ds_config.get("fp16", {}).get("enabled", False) and not args.bf16
+        if ds_config.get("zero_optimization", {}).get("stage", 0) > 2:
+            raise ValueError("finetune_v2 checkpoint saving supports ZeRO stages 0, 1, 2")
+        args.deepspeed_config = None
+        
+        # get the tokenizer
+        tokenizer = get_tokenizer(args)
+        teacher_tokenizer = None
+        if args.do_train and args.teacher_model_path:
+            teacher_tokenizer = AutoTokenizer.from_pretrained(args.teacher_model_path)
+            require_shared_vocabulary(tokenizer, teacher_tokenizer)
+
+        dataset = prepare_dataset(
+            args,
+            tokenizer,
+            teacher_tokenizer,
+        )
+        
+        dp_world_size = dist.get_world_size()
+        
+        if args.do_train:
+            micro_batches = len(dataset["train"]) // (args.batch_size * dp_world_size)
+            args.train_iters_per_epoch = micro_batches // args.gradient_accumulation_steps
+            if args.train_iters_per_epoch < 1:
+                raise ValueError("Training data must contain at least one full optimizer step")
+            if args.total_iters is None:
+                if args.epochs is None or args.epochs < 1:
+                    raise ValueError("Provide positive --epochs or --total-iters")
+                args.total_iters = args.train_iters_per_epoch * args.epochs
+            if args.total_iters < 1:
+                raise ValueError("--total-iters must be positive")
+            required_epochs = math.ceil(args.total_iters * args.gradient_accumulation_steps / micro_batches)
+            args.epochs = max(args.epochs or 0, required_epochs)
+            print_rank("total_iters", args.total_iters)
+            # Persist resolved total steps, not the pre-dataset value (often None).
+            if dist.get_rank() == 0:
+                write_json(os.path.join(args.save, "args.json"), vars(args))
+
+            if args.save_interval == -1:
+                args.save_interval = args.train_iters_per_epoch
+            
+            if args.eval_interval == -1:
+                args.eval_interval = args.train_iters_per_epoch
+        
+        model, optimizer, lr_scheduler = setup_model_and_optimizer(args, ds_config, device, set_optim=args.do_train)
+
+        if not args.do_train:
+            if args.do_eval:
+                evaluate(args, tokenizer, model, dataset["test"], "test", 0, device)
+            return
+        
+        if args.teacher_model_type is None:
+            args.teacher_model_type = args.model_type
+        
+        if args.teacher_model_path is not None:
+            teacher_model = get_teacher_model(args, device)
+        else:
+            teacher_model = None
+        
+        model = finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, teacher_model=teacher_model)
+    finally:
+        if dist.is_available() and dist.is_initialized():
+            dist.destroy_process_group()
    
         
     

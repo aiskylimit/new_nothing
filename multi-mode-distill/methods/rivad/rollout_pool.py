@@ -24,14 +24,11 @@ class OnPolicyRolloutPool:
         model_type,
         max_length,
         pool_size=128,
-        max_uses=2,
         max_age=50,
         seed=42,
     ):
         if pool_size < 1:
             raise ValueError(f"pool_size must be >= 1, got {pool_size}")
-        if max_uses < 1:
-            raise ValueError(f"max_uses must be >= 1, got {max_uses}")
         if max_age < 0:
             raise ValueError(f"max_age must be >= 0, got {max_age}")
         if len(dataset) < 1:
@@ -44,7 +41,6 @@ class OnPolicyRolloutPool:
         self.model_type = model_type
         self.max_length = max_length
         self.pool_size = int(pool_size)
-        self.max_uses = int(max_uses)
         self.max_age = int(max_age)
 
         self._rng = random.Random(int(seed) + 10007 + self.rank)
@@ -55,10 +51,8 @@ class OnPolicyRolloutPool:
         self._prompt_order = []
         self._cursor = 0
 
-        # Each entry is [prompt_ids, response_ids, uses_left] on CPU.
+        # Single-use (prompt_ids, response_ids) entries stored unpadded on CPU.
         self._entries = []
-        # Shuffled indices into self._entries for the current pass.
-        self._pending = []
         self.refill_step = None
 
         self.total_refills = 0
@@ -70,7 +64,6 @@ class OnPolicyRolloutPool:
 
     def flush(self):
         self._entries.clear()
-        self._pending.clear()
         self.refill_step = None
 
     def is_stale(self, global_step):
@@ -109,9 +102,8 @@ class OnPolicyRolloutPool:
         pairs = generator.run_sample_prompts(model, prompt_id_lists, device)
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-        self._entries = [[p, r, self.max_uses] for p, r in pairs]
-        self._pending = list(range(len(self._entries)))
-        self._rng.shuffle(self._pending)
+        self._entries = list(pairs)
+        self._rng.shuffle(self._entries)
         self.refill_step = global_step
         self.total_refills += 1
         self.total_generated += len(pairs)
@@ -123,35 +115,12 @@ class OnPolicyRolloutPool:
                 f"Rollout pool has {len(self._entries)} entries, fewer than batch_size={batch_size}"
             )
 
-        picked = self._pending[:batch_size]
-        self._pending = self._pending[batch_size:]
-        if len(picked) < batch_size:
-            picked_set = set(picked)
-            refill_pending = [
-                i
-                for i in range(len(self._entries))
-                if i not in picked_set and self._entries[i][2] > 0
-            ]
-            self._rng.shuffle(refill_pending)
-            need = batch_size - len(picked)
-            picked.extend(refill_pending[:need])
-            self._pending = refill_pending[need:]
-
-        prompts = [self._entries[i][0] for i in picked]
-        responses = [self._entries[i][1] for i in picked]
-        for i in picked:
-            self._entries[i][2] -= 1
-
-        new_entries = []
-        old_to_new = {}
-        for old_idx, entry in enumerate(self._entries):
-            if entry[2] > 0:
-                old_to_new[old_idx] = len(new_entries)
-                new_entries.append(entry)
-        self._entries = new_entries
-        self._pending = [old_to_new[i] for i in self._pending if i in old_to_new]
+        picked = self._entries[-batch_size:]
+        del self._entries[-batch_size:]
         self.total_popped += batch_size
 
+        prompts = [p for p, _ in picked]
+        responses = [r for _, r in picked]
         return pack_trajectories(
             prompts, responses, self.pad_id, self.model_type, self.max_length, device
         )

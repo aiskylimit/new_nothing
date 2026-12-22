@@ -20,7 +20,7 @@ TEACHER_CKPT_NAME="qwen2.5-14B-Instruct"
 CKPT="${CKPT:-$ASSET_ROOT/models/Qwen/Qwen2.5-0.5B-Instruct}"
 TEACHER_CKPT="${TEACHER_CKPT:-$ASSET_ROOT/models/Qwen2.5_14B-Instruct}"
 PROCESSED_DATA_ROOT="${PROCESSED_DATA_ROOT:-$ASSET_ROOT/processed_data/ultraInteract}"
-DATA_SUBSET="${DATA_SUBSET:-math}"
+DATA_SUBSET="${DATA_SUBSET:-math_boxed}"
 RESOLVED_DATA_DIR="$(PYTHONPATH="$BASE_PATH${PYTHONPATH:+:$PYTHONPATH}" python3 -c \
     'import sys; from tools.process_data_ultraInteract import resolve_processed_data_dir; print(resolve_processed_data_dir(*sys.argv[1:]))' \
     "$PROCESSED_DATA_ROOT" "$CKPT" "$BASE_PATH" "$DATA_SUBSET")"
@@ -67,8 +67,15 @@ VLLM_GPU_MEMORY_UTILIZATION="${VLLM_GPU_MEMORY_UTILIZATION:-0.20}"
 VLLM_ENABLE_SLEEP_MODE="${VLLM_ENABLE_SLEEP_MODE:-0}"
 ON_POLICY_REPLAY="${ON_POLICY_REPLAY:-0}"
 ON_POLICY_POOL_SIZE="${ON_POLICY_POOL_SIZE:-128}"
-ON_POLICY_POOL_MAX_USES="${ON_POLICY_POOL_MAX_USES:-2}"
 ON_POLICY_POOL_MAX_AGE="${ON_POLICY_POOL_MAX_AGE:-50}"
+ON_POLICY_START_EPOCH="${ON_POLICY_START_EPOCH:-0}"
+RIVAD_ENTRYPOINT="${RIVAD_ENTRYPOINT:-finetune.py}"
+EPOCH_BUFFER_RATIO="${EPOCH_BUFFER_RATIO:-0.25}"
+EPOCH_BUFFER_START_EPOCH="${EPOCH_BUFFER_START_EPOCH:-1}"
+EPOCH_BUFFER_MAX_SAMPLES="${EPOCH_BUFFER_MAX_SAMPLES:-0}"
+GEN_TEMPERATURE="${GEN_TEMPERATURE:-${TEMPERATURE:-0.7}}"
+GEN_TOP_P="${GEN_TOP_P:-${TOP_P:-0.95}}"
+GEN_TOP_K="${GEN_TOP_K:-${TOP_K:-0}}"
 
 ADAPTIVE_MODE_SUFFIX=""
 if [[ "$ADAPTIVE_MODE_SET" != all ]]; then
@@ -127,7 +134,7 @@ OPTS+=(
     --do-train --do-valid
     --save-interval "${SAVE_INTERVAL:--1}" --eval-interval "$EVAL_INTERVAL" --log-interval 10 --mid-log-num 0
     --save "$SAVE_PATH" --seed "$SEED" --seed-data "$SEED" --seed-lm "$SEED"
-    --top-k 0 --top-p 1.0 --temperature 1.0 --repetition-penalty 1.0 --num-beams 1
+    --top-k "$GEN_TOP_K" --top-p "$GEN_TOP_P" --temperature "$GEN_TEMPERATURE" --repetition-penalty 1.0 --num-beams 1
     --deepspeed --deepspeed_config "$DS_CONFIG"
 )
 if [[ "$USE_VLLM" == 1 ]]; then
@@ -140,9 +147,20 @@ if [[ "$ON_POLICY_REPLAY" == 1 ]]; then
     OPTS+=(
         --on-policy-replay
         --on-policy-pool-size "$ON_POLICY_POOL_SIZE"
-        --on-policy-pool-max-uses "$ON_POLICY_POOL_MAX_USES"
         --on-policy-pool-max-age "$ON_POLICY_POOL_MAX_AGE"
     )
+fi
+if [[ "$ON_POLICY_START_EPOCH" -gt 0 ]]; then
+    OPTS+=(--on-policy-start-epoch "$ON_POLICY_START_EPOCH")
+fi
+if [[ "$RIVAD_ENTRYPOINT" == "finetune_v2.py" ]]; then
+    OPTS+=(
+        --epoch-buffer-ratio "$EPOCH_BUFFER_RATIO"
+        --epoch-buffer-start-epoch "$EPOCH_BUFFER_START_EPOCH"
+    )
+    if [[ "$EPOCH_BUFFER_MAX_SAMPLES" -gt 0 ]]; then
+        OPTS+=(--epoch-buffer-max-samples "$EPOCH_BUFFER_MAX_SAMPLES")
+    fi
 fi
 if [[ "$SELF_DISTILL_MASK_KEPT_STEPS" == 1 ]]; then
     OPTS+=(--self-distill-mask-kept-steps)
@@ -174,12 +192,14 @@ export TOKENIZERS_PARALLELISM=false
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
 export WANDB_DISABLED=True
 export TF_CPP_MIN_LOG_LEVEL=3
-export PYTORCH_ALLOC_CONF="${PYTORCH_ALLOC_CONF:-expandable_segments:True}"
+if [[ "$VLLM_ENABLE_SLEEP_MODE" != 1 ]]; then
+    export PYTORCH_ALLOC_CONF="${PYTORCH_ALLOC_CONF:-expandable_segments:True}"
+fi
 export VLLM_ENABLE_V1_MULTIPROCESSING="${VLLM_ENABLE_V1_MULTIPROCESSING:-0}"
 export PYTHONPATH="$BASE_PATH${PYTHONPATH:+:$PYTHONPATH}"
 export CODE_BASE=HF
 
-CMD=(torchrun "${DISTRIBUTED_ARGS[@]}" "$BASE_PATH/methods/rivad/finetune.py" "${OPTS[@]}" "$@")
+CMD=(torchrun "${DISTRIBUTED_ARGS[@]}" "$BASE_PATH/methods/rivad/$RIVAD_ENTRYPOINT" "${OPTS[@]}" "$@")
 printf 'CUDA_VISIBLE_DEVICES=%s\nCommand: ' "$CUDA_VISIBLE_DEVICES"
 printf '%q ' "${CMD[@]}"
 printf '\n'

@@ -83,6 +83,7 @@ class AdaptiveScheduler:
             raise ValueError(
                 "on_self adaptive routing requires a positive initial SELF or ON weight")
         self.scheduler_type = scheduler_type
+        self._on_policy_active = True
         self.rng = random.Random(seed)
         self.rho_self = self.config.rho_self_init
         self.rho_on = self.config.rho_on_init
@@ -91,6 +92,20 @@ class AdaptiveScheduler:
         self.prev_off_loss = None
         self.best_off_loss = None
         self.counts = dict.fromkeys(self.MODES, 0)
+
+    @property
+    def on_policy_active(self):
+        return self._on_policy_active and "on_policy" in self.enabled_modes
+
+    def set_on_policy_active(self, active: bool):
+        self._on_policy_active = bool(active)
+
+    @property
+    def active_modes(self):
+        return tuple(
+            mode for mode in self.enabled_modes
+            if mode != "on_policy" or self._on_policy_active
+        )
 
     @property
     def requires_off_loss(self):
@@ -102,7 +117,19 @@ class AdaptiveScheduler:
 
     @property
     def mode_probabilities(self):
-        """Return normalized probabilities, with disabled modes fixed at zero."""
+        """Return normalized probabilities, with disabled/gated modes fixed at zero."""
+        if not self.on_policy_active and "on_policy" in self.enabled_modes:
+            if self.mode_set == "on_self":
+                return {
+                    "off_policy": 0.0,
+                    "self_distill": 1.0,
+                    "on_policy": 0.0,
+                }
+            return {
+                "off_policy": 1.0 - self.rho_self,
+                "self_distill": self.rho_self,
+                "on_policy": 0.0,
+            }
         if self.mode_set == "on_self":
             total = self.rho_self + self.rho_on
             return {
@@ -153,15 +180,26 @@ class AdaptiveScheduler:
             raise ValueError(f"Unknown distillation mode: {mode}")
         self.counts[mode] += 1
 
+    def peek_off_regime(self, off_loss):
+        """Classify the teacher-anchored off_policy regime without mutating state."""
+        if off_loss is None:
+            raise ValueError("Missing adaptive evaluation loss for off_policy")
+        if not math.isfinite(off_loss):
+            raise FloatingPointError("Non-finite adaptive evaluation loss for off_policy")
+        if self.prev_off_loss is None:
+            return "init"
+        c = self.config
+        off_improvement = (self.prev_off_loss - off_loss) / (abs(self.prev_off_loss) + c.eps)
+        off_drift = (off_loss - self.best_off_loss) / (abs(self.best_off_loss) + c.eps)
+        if off_improvement >= c.improvement_threshold:
+            return "absorbing"
+        if off_improvement < -c.improvement_threshold or off_drift > c.improvement_threshold:
+            return "drift_pullback"
+        return "saturated"
+
     def on_evaluation(self, self_loss=None, on_loss=None, off_loss=None):
         losses = {"self_distill": self_loss, "on_policy": on_loss}
-        monitored_modes = set(self.enabled_modes) & losses.keys()
-        for mode in monitored_modes:
-            loss = losses[mode]
-            if loss is None:
-                raise ValueError(f"Missing adaptive evaluation loss for {mode}")
-            if not math.isfinite(loss):
-                raise FloatingPointError("Non-finite adaptive evaluation loss")
+        active_monitored = set(self.active_modes) & losses.keys()
         self_improvement = on_improvement = None
         off_improvement = off_drift = None
         off_regime = "legacy"
@@ -169,55 +207,63 @@ class AdaptiveScheduler:
         c = self.config
 
         if self.scheduler_type == "teacher_anchored":
-            if off_loss is None:
-                raise ValueError("Missing adaptive evaluation loss for off_policy")
-            if not math.isfinite(off_loss):
-                raise FloatingPointError("Non-finite adaptive evaluation loss for off_policy")
-            if "self_distill" in monitored_modes:
+            off_regime = self.peek_off_regime(off_loss)
+            for mode in active_monitored:
+                loss = losses[mode]
+                if loss is None:
+                    if off_regime == "saturated":
+                        raise ValueError(f"Missing adaptive evaluation loss for {mode}")
+                    continue
+                if not math.isfinite(loss):
+                    raise FloatingPointError("Non-finite adaptive evaluation loss")
+
+            if "self_distill" in active_monitored and self_loss is not None:
                 if self.prev_self_loss is not None:
                     self_improvement = (self.prev_self_loss - self_loss) / (abs(self.prev_self_loss) + c.eps)
                 self.prev_self_loss = self_loss
-            if "on_policy" in monitored_modes:
+            if "on_policy" in active_monitored and on_loss is not None:
                 if self.prev_on_loss is not None:
                     on_improvement = (self.prev_on_loss - on_loss) / (abs(self.prev_on_loss) + c.eps)
                 self.prev_on_loss = on_loss
-            if self.prev_off_loss is None:
+
+            if off_regime == "init":
                 self.prev_off_loss = off_loss
                 self.best_off_loss = off_loss
-                off_regime = "init"
             else:
                 off_improvement = (self.prev_off_loss - off_loss) / (abs(self.prev_off_loss) + c.eps)
                 off_drift = (off_loss - self.best_off_loss) / (abs(self.best_off_loss) + c.eps)
                 self.prev_off_loss = off_loss
                 self.best_off_loss = min(self.best_off_loss, off_loss)
-                if off_improvement >= c.improvement_threshold:
-                    off_regime = "absorbing"
-                elif off_improvement < -c.improvement_threshold or off_drift > c.improvement_threshold:
-                    off_regime = "drift_pullback"
-                    if "self_distill" in monitored_modes:
+                if off_regime == "drift_pullback":
+                    if "self_distill" in active_monitored:
                         new_rho = max(self.rho_self - c.rho_self_increment, c.rho_self_init)
                         self_updated = new_rho != self.rho_self
                         self.rho_self = new_rho
-                    if "on_policy" in monitored_modes:
+                    if "on_policy" in active_monitored:
                         new_rho = max(self.rho_on - c.rho_on_increment, c.rho_on_init)
                         on_updated = new_rho != self.rho_on
                         self.rho_on = new_rho
-                else:
-                    off_regime = "saturated"
-                    if ("self_distill" in monitored_modes
-                            and self_improvement is not None
-                            and self_improvement < c.improvement_threshold):
+                elif off_regime == "saturated":
+                    if ("self_distill" in active_monitored
+                            and (self_improvement is None
+                                 or self_improvement < c.improvement_threshold)):
                         new_rho = min(self.rho_self + c.rho_self_increment, c.rho_self_max)
                         self_updated = new_rho > self.rho_self
                         self.rho_self = new_rho
-                    if ("on_policy" in monitored_modes
-                            and on_improvement is not None
-                            and on_improvement < c.improvement_threshold):
+                    if ("on_policy" in active_monitored
+                            and (on_improvement is None
+                                 or on_improvement < c.improvement_threshold)):
                         new_rho = min(self.rho_on + c.rho_on_increment, c.rho_on_max)
                         on_updated = new_rho > self.rho_on
                         self.rho_on = new_rho
         else:
-            if "self_distill" in monitored_modes:
+            for mode in active_monitored:
+                loss = losses[mode]
+                if loss is None:
+                    raise ValueError(f"Missing adaptive evaluation loss for {mode}")
+                if not math.isfinite(loss):
+                    raise FloatingPointError("Non-finite adaptive evaluation loss")
+            if "self_distill" in active_monitored:
                 if self.prev_self_loss is None:
                     self.prev_self_loss = self_loss
                 else:
@@ -227,7 +273,7 @@ class AdaptiveScheduler:
                         self_updated = new_rho > self.rho_self
                         self.rho_self = new_rho
                     self.prev_self_loss = self_loss
-            if "on_policy" in monitored_modes:
+            if "on_policy" in active_monitored:
                 if self.prev_on_loss is None:
                     self.prev_on_loss = on_loss
                 else:
@@ -243,6 +289,7 @@ class AdaptiveScheduler:
             "scheduler/off_regime": off_regime,
             "scheduler/mode_set": self.mode_set,
             "scheduler/enabled_modes": list(self.enabled_modes),
+            "scheduler/on_policy_active": self.on_policy_active,
             "scheduler/rho_off": probabilities["off_policy"],
             "scheduler/rho_self": probabilities["self_distill"],
             "scheduler/rho_on": probabilities["on_policy"],
