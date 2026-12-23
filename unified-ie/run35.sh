@@ -1,24 +1,26 @@
 #! /bin/bash
-# Why Ours loses its n2000 lead on the full data, and a first tuning round there. run34 (full data, 5 epochs):
-#    bio  Ours 68.69 vs CSD-all 69.42 (n2000: 68.64 vs 68.03)
-#    vn   Ours 56.72 vs DistiLLM-all 56.47, CSD-all 55.85 (n2000: 55.31 vs 53.43)
-# Ours ends with higher precision and lower recall than the baselines on most tasks (DDI recall 67.7 vs 70.1,
-# BKEE trigger 51.6 vs 53.7, VLSP2020 52.4 vs 53.1): it under-generates. Each job below drops or softens one part:
-#  bio (~3 h a job), Ours = csd + trust_bern + span 1.0, lr 2e-4
-#    bio_full_csd             plain CSD with today's code (CSD-all ran on 2026-12-06 code: a drift check; it writes
-#                             to CSD-all's run dir again)
-#    bio_full_csd_span1       + span loss, no gate
-#    bio_full_csd_trust_span1 soft gate instead of Bernoulli
-#  vn (~4 h a job), Ours = csd + trust_hard + span 2.0, lr 5e-4 (the -all baselines: lr 2e-4)
-#    vn_full_csd_lr5e-4               plain CSD at Ours' lr (how much is the lr alone)
-#    vn_full_csd_span2_lr5e-4         + span loss, no gate
-#    vn_full_csd_trust_span2_lr5e-4   soft gate instead of hard
-#    vn_full_csd_trusth_span2_lr3e-4  Ours at lr 3e-4
+# Full-data tuning of Ours for bio and vn, laid out so the same runs also say why Ours loses ground there.
+# run34 (full data, 5 epochs): bio Ours 68.69 vs CSD-all 69.42 (n2000: 68.64 vs 68.03); vn Ours 56.72 vs
+# DistiLLM-all 56.47 (n2000: 55.31 vs 53.43). Ours ends with higher precision and lower recall than the
+# baselines on most tasks (DDI recall 67.7 vs 70.1, BKEE trigger 51.6 vs 53.7): it under-generates. Suspect: the
+# gate moves the tokens the student is already sure of (often "close the list") from KD to CE, dropping the
+# teacher's mass on "one more item". Every job is full Ours (csd + span loss + a gate); the gates go from hard to
+# soft, so if recall and F1 rise as the gate softens, the gate is the cause and the softest good one is the pick.
+# Gate weight: hard 1[pT>=pS] < Bernoulli / soft w = min(pT/pS, 1) < w^0.5 (TRUST_POW=0.5, keeps more KD).
+#  bio (~3 h a job), span 1.0, lr 2e-4 (run34 Ours: Bernoulli, 68.69)
+#    bio_full_ours_trust               soft gate
+#    bio_full_ours_trust_tpow0.5       soft gate, w^0.5
+#    bio_full_ours_trustb_tpow0.5      Bernoulli gate, w^0.5
+#  vn (~4 h a job), span 2.0 (run34 Ours: hard gate, lr 5e-4, 56.72)
+#    vn_full_ours_trustb_lr5e-4        Bernoulli gate
+#    vn_full_ours_trust_lr5e-4         soft gate
+#    vn_full_ours_trust_tpow0.5_lr5e-4 soft gate, w^0.5
+#    vn_full_ours_trust_lr3e-4         soft gate at lr 3e-4 (the -all baselines use 2e-4; lr 5e-4 came from n2000)
 # Everything else as run34 and the -all baselines of run18: full train data, LoRA r8, constant KD 0.9, 5 epochs,
 # H200 teachers. = 7 jobs, ~25 GPU hours, each job on the GPU with the least estimated hours so far, ~10 h on
 # GPUs 1, 2, 3 (GPU 0 runs run34; GPUS="..." picks others). No wait for other runs.
 # A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is skipped; FORCE=1 runs it again.
-# results: grep -h 'RESULT test.*tasks' log2/*_full_*.log
+# results: grep -h 'RESULT test.*tasks' log2/*_full_ours_*.log
 # SMOKE=1 bash run35.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
 # into results_smoke/ and log2/smoke_*.log on port +1 (never skipped).
 cd "$(dirname "$0")"
@@ -105,15 +107,15 @@ add () {  # add <hours> <log name> <env and command>
 }
 # no EPOCHS: the script's default 5, as the -all baselines
 BASE="STUDENT_LORA=8 KD_SCHEDULE=constant KD_RATIO=0.9 KD_TYPE=csd"
-BIO="${DENV[bio]} ${BAM} all"
-VN="${DENV[vn]} ${BAM} all"
-add 4 vn_full_csd_lr5e-4 "${BASE} STUDENT_LR=0.0005 ${VN}"
-add 4 vn_full_csd_span2_lr5e-4 "${BASE} STUDENT_LR=0.0005 W_SPAN=2.0 ${VN}"
-add 4 vn_full_csd_trust_span2_lr5e-4 "${BASE} STUDENT_LR=0.0005 W_SPAN=2.0 KD_TOKEN_WEIGHT=trust ${VN}"
-add 4 vn_full_csd_trusth_span2_lr3e-4 "${BASE} STUDENT_LR=0.0003 W_SPAN=2.0 KD_TOKEN_WEIGHT=trust_hard ${VN}"
-add 3 bio_full_csd "${BASE} STUDENT_LR=0.0002 ${BIO}"
-add 3 bio_full_csd_span1 "${BASE} STUDENT_LR=0.0002 W_SPAN=1.0 ${BIO}"
-add 3 bio_full_csd_trust_span1 "${BASE} STUDENT_LR=0.0002 W_SPAN=1.0 KD_TOKEN_WEIGHT=trust ${BIO}"
+BIO="${BASE} STUDENT_LR=0.0002 W_SPAN=1.0 ${DENV[bio]} ${BAM} all"
+VN="${BASE} W_SPAN=2.0 ${DENV[vn]} ${BAM} all"
+add 4 vn_full_ours_trustb_lr5e-4 "STUDENT_LR=0.0005 KD_TOKEN_WEIGHT=trust_bern ${VN}"
+add 4 vn_full_ours_trust_lr5e-4 "STUDENT_LR=0.0005 KD_TOKEN_WEIGHT=trust ${VN}"
+add 4 vn_full_ours_trust_tpow0.5_lr5e-4 "STUDENT_LR=0.0005 KD_TOKEN_WEIGHT=trust TRUST_POW=0.5 ${VN}"
+add 4 vn_full_ours_trust_lr3e-4 "STUDENT_LR=0.0003 KD_TOKEN_WEIGHT=trust ${VN}"
+add 3 bio_full_ours_trust "KD_TOKEN_WEIGHT=trust ${BIO}"
+add 3 bio_full_ours_trust_tpow0.5 "KD_TOKEN_WEIGHT=trust TRUST_POW=0.5 ${BIO}"
+add 3 bio_full_ours_trustb_tpow0.5 "KD_TOKEN_WEIGHT=trust_bern TRUST_POW=0.5 ${BIO}"
 
 QUEUE_LOGS=() QUEUE_PIDS=()
 for gpu in "${GPU_LIST[@]}"; do
