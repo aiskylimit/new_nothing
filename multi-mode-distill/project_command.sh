@@ -71,14 +71,21 @@ run_method() {
         bash "$BASE_PATH/scripts/eval/eval.sh" "$eval_task"
 }
 
-# 1/2: AMiD baseline on math_boxed
-AMID_SAVE_PATH="${AMID_SAVE_PATH:-$BASE_PATH/results/amid/qwen2.5-0.5B-Instruct/${DATA_SUBSET}_seed${SEED}}"
-run_method "1/2 AMiD" \
-    "$BASE_PATH/scripts/amid/qwen/train_qwen2.5_14b_to_0.5b.sh" \
-    "$AMID_SAVE_PATH" "$EVAL_TASK" "$@"
+# RIVAD block-level + CSD settings.
+export BLOCK_SIZE="${BLOCK_SIZE:-128}"
+export IMPROVEMENT_THRESHOLD="${IMPROVEMENT_THRESHOLD:-0.05}"
+export MAX_CONSECUTIVE_BLOCKS="${MAX_CONSECUTIVE_BLOCKS:-2}"
+export SELF_DISTILL_CONTEXT_DROP_RATIO="${SELF_DISTILL_CONTEXT_DROP_RATIO:-0.4}"
+export DISTILL_LOSS_TYPE="${DISTILL_LOSS_TYPE:-csd}"
+export CSD_MODE="${CSD_MODE:-TS}"
+export USE_VLLM="${USE_VLLM:-1}"
+export VLLM_GPU_MEMORY_UTILIZATION="${VLLM_GPU_MEMORY_UTILIZATION:-0.20}"
+export ON_POLICY_MAX_GEN_ROUNDS="${ON_POLICY_MAX_GEN_ROUNDS:-10}"
+export ON_POLICY_MIN_VERIFIED_RATIO="${ON_POLICY_MIN_VERIFIED_RATIO:-0.10}"
+export FIXED_MODE="${FIXED_MODE:-}"
 
-# 2/2: CSD baseline on math_boxed
-CSD_SAVE_PATH="${CSD_SAVE_PATH:-$BASE_PATH/results/csd/qwen2.5-0.5B-Instruct/${DATA_SUBSET}_seed${SEED}}"
-run_method "2/2 CSD" \
-    "$BASE_PATH/scripts/csd/qwen/train_qwen2.5_14b_to_0.5b.sh" \
-    "$CSD_SAVE_PATH" "$EVAL_TASK" "$@"
+# 1/1: RIVAD (block-level) with CSD loss on math_boxed
+RIVAD_SAVE_PATH="${RIVAD_SAVE_PATH:-$BASE_PATH/results/rivad/qwen2.5-0.5B-Instruct/block${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_${CSD_MODE}_${DATA_SUBSET}_seed${SEED}}"
+run_method "1/1 RIVAD-CSD" \
+    "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_0.5b.sh" \
+    "$RIVAD_SAVE_PATH" "$EVAL_TASK" "$@"

@@ -11,7 +11,8 @@ export PROCESSED_DATA_ROOT="${PROCESSED_DATA_ROOT:-$ASSET_ROOT/processed_data/ul
 export DATA_SUBSET="${DATA_SUBSET:-math}"
 export CUDA_DEVICES="${CUDA_DEVICES:-0,1,2,3}"
 export SEED="${SEED:-42}"
-export SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/rivad/gemma-2-2b-it/adaptive_seed${SEED}}"
+export BLOCK_SIZE="${BLOCK_SIZE:-128}"
+export SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/rivad/gemma-2-2b-it/block${BLOCK_SIZE}_seed${SEED}}"
 
 RAW_DATA="${RAW_DATA:-$ASSET_ROOT/data/raw/google/gemma-2-9b-it/generated_train.jsonl}"
 export PYTHONPATH="$BASE_PATH${PYTHONPATH:+:$PYTHONPATH}"
@@ -20,8 +21,10 @@ export TOKENIZERS_PARALLELISM=false
 
 [[ "${DRY_RUN:-0}" == 1 ]] || source "${VENV_PATH:-/mnt/local/uvenvs/multi-mode-distill}/bin/activate"
 
-export DATA_DIR="${DATA_DIR:-$(python3 -c 'import sys; from tools.process_data_ultraInteract import resolve_processed_data_dir; print(resolve_processed_data_dir(*sys.argv[1:]))' \
-    "$PROCESSED_DATA_ROOT" "$CKPT" "$BASE_PATH" "$DATA_SUBSET")}"
+if [[ -z "${DATA_DIR:-}" ]]; then
+    export DATA_DIR="$(python3 -c 'import sys; from tools.process_data_ultraInteract import resolve_processed_data_dir; print(resolve_processed_data_dir(*sys.argv[1:]))' \
+        "$PROCESSED_DATA_ROOT" "$CKPT" "$BASE_PATH" "$DATA_SUBSET")"
+fi
 
 MODEL_TYPE=gemma DATA_SUBSET=both RAW_DATA="$RAW_DATA" bash "$BASE_PATH/scripts/data/process_ultraInteract.sh"
 
@@ -30,13 +33,11 @@ trap 'rm -f -- "$CHECKPOINT_FILE"' EXIT
 TIMING_FILE="$SAVE_PATH/timing.log"
 TOTAL_START=$SECONDS
 
-printf '\n[train] RIVAD (Gemma), subset=%s, seed=%s, output=%s\n' "$DATA_SUBSET" "$SEED" "$SAVE_PATH"
+printf '\n[train] RIVAD (Gemma), subset=%s, block_size=%s, seed=%s, output=%s\n' "$DATA_SUBSET" "$BLOCK_SIZE" "$SEED" "$SAVE_PATH"
 TRAIN_START=$SECONDS
-KD_RATIO="${KD_RATIO:-0.5}" EVAL_INTERVAL="${EVAL_INTERVAL:-100}" \
-    FINAL_CHECKPOINT_FILE="$CHECKPOINT_FILE" \
+FINAL_CHECKPOINT_FILE="$CHECKPOINT_FILE" \
     bash "$BASE_PATH/scripts/rivad/gemma/train_gemma2_9b_to_2b.sh" \
-    --save-interval 0 --save-fractions 0.25 0.5 0.75 1.0 \
-    --track-experiment --experiment-log-interval 100 "$@"
+    --save-interval 0 --save-fractions 0.25 0.5 0.75 1.0 "$@"
 
 [[ "${DRY_RUN:-0}" == 1 ]] && exit 0
 printf '[train] Finished in %ss\n' "$((SECONDS - TRAIN_START))" | tee "$TIMING_FILE"

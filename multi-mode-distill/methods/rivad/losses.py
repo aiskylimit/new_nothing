@@ -187,3 +187,23 @@ def get_adaptive_discrepancy(args, teacher_logits, labels, student_logits, mode=
     if total is None:
         return student_logits.reshape(-1)[:0].sum().float()
     return total / count
+
+
+def align_response_logits(student_logits, student_labels, teacher_logits, teacher_labels):
+    """[B,Ls,V], [B,Ls], [B,Lt,V], [B,Lt] -> [N,V], [N,V], [N].
+
+    Labels already contain next-token targets. Compare prediction positions by
+    response index, including EOS. Reject mismatches rather than silently crop.
+    """
+    if student_logits.ndim != 3 or teacher_logits.ndim != 3:
+        raise ValueError("Expected student/teacher logits [B, L, V]")
+    if student_logits.shape[:2] != student_labels.shape or teacher_logits.shape[:2] != teacher_labels.shape:
+        raise ValueError("Logit sequence dimensions must match labels")
+    if student_logits.shape[0] != teacher_logits.shape[0]:
+        raise ValueError("Batch size must match")
+    sm, tm = student_labels != -100, teacher_labels != -100
+    if not torch.equal(sm.sum(-1), tm.sum(-1)):
+        raise ValueError("Student/teacher response lengths differ")
+    if not torch.equal(student_labels[sm], teacher_labels[tm]):
+        raise ValueError("Student/teacher response token IDs differ")
+    return student_logits[sm], teacher_logits[tm], student_labels[sm]
