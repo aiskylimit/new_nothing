@@ -8,6 +8,7 @@ import deepspeed
 from common.arguments import build_base_parser, finalize_base_args
 from common.checkpoints import checkpoint_milestones
 from methods.csd.loss import CSD_MODES
+from methods.distillm.loss import DISTILLM_LOSS_TYPES
 from .losses import DISTILL_LOSS_TYPES
 
 MODES = ("off_policy", "self_distill", "on_policy")
@@ -81,6 +82,13 @@ def add_rivad_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     group.add_argument("--amid-ab-alpha", type=float, default=0.2)
     group.add_argument("--amid-ab-beta", type=float, default=0.7)
     group.add_argument("--csd-mode", type=str, default="TS", choices=list(CSD_MODES))
+    group.add_argument(
+        "--distillm-loss-type",
+        type=str,
+        default="srkl",
+        choices=list(DISTILLM_LOSS_TYPES),
+    )
+    group.add_argument("--skew-alpha", type=float, default=0.1)
     group.add_argument("--jsd-lam", type=float, default=0.5)
 
     # Self-distillation privileged context (final step always kept; no kept-step masking)
@@ -162,6 +170,18 @@ def validate_rivad_args(args):
             raise ValueError("--amid-alpha must be finite and <= 1.0")
     if "csd" in active_losses and args.csd_mode not in CSD_MODES:
         raise ValueError(f"Unsupported --csd-mode {args.csd_mode!r}; choose from {CSD_MODES}")
+    if active_losses & {"distillm", "sfkl", "srkl"}:
+        if not math.isfinite(args.skew_alpha) or not (0.0 <= args.skew_alpha < 1.0):
+            raise ValueError("--skew-alpha must be finite and in [0, 1)")
+    if "distillm" in active_losses:
+        if args.distillm_loss_type not in DISTILLM_LOSS_TYPES:
+            raise ValueError(
+                f"Unsupported --distillm-loss-type {args.distillm_loss_type!r}; choose from {DISTILLM_LOSS_TYPES}"
+            )
+        if args.distillm_loss_type == "jsd" and (
+            not math.isfinite(args.jsd_lam) or not (0.0 < args.jsd_lam < 1.0)
+        ):
+            raise ValueError("--jsd-lam must be finite and strictly in (0, 1)")
     if "jsd" in active_losses and (not math.isfinite(args.jsd_lam) or not (0.0 < args.jsd_lam < 1.0)):
         raise ValueError("--jsd-lam must be finite and strictly in (0, 1)")
 

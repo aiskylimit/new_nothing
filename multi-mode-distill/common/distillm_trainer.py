@@ -1,6 +1,6 @@
 """Shared DistiLLM-style baseline trainer (faithful to AMiD-nnm/base_finetune.py).
 
-Used independently by `methods/amid` and `methods/csd`, while reusing
+Used independently by `methods/amid`, `methods/csd`, and `methods/distillm`, while reusing
 `data_utils.lm_datasets.LMTrainDataset` and the checkpoint layout expected by
 `scripts/eval/eval.sh`.
 """
