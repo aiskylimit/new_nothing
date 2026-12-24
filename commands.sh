@@ -1,5 +1,5 @@
 #1 +120
-#multi-amid
+#multi-distillm
 #v2
 
 
@@ -29,7 +29,8 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 
 cd ./multi-mode-distill
-bash project_command_amid.sh
+# bash project_command_amid.sh
+bash project_command_distillm.sh
 # bash ./project_command.sh
 
 # cd ./adfp-v2
