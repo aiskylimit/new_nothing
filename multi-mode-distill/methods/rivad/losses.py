@@ -7,8 +7,13 @@ from common.losses import reverse_kl
 from common.modeling import align_vocab_logits
 from methods.amid.loss import amid_loss
 from methods.csd.loss import _resolve_weights as _resolve_csd_weights, csd_loss
+from methods.distillm.loss import (
+    distillm_loss,
+    skewed_forward_kl_loss,
+    skewed_reverse_kl_loss,
+)
 
-DISTILL_LOSS_TYPES = ("topk_fkl", "amid", "csd", "fkl", "rkl", "jsd")
+DISTILL_LOSS_TYPES = ("topk_fkl", "amid", "csd", "distillm", "sfkl", "srkl", "fkl", "rkl", "jsd")
 
 
 def _teacher_topk_logits(args, teacher_logits, student_logits):
@@ -144,6 +149,16 @@ def get_distil_loss(args, teacher_logits, no_model_batch, logits, mode=None, epo
         return amid_loss(logits, teacher_logits, no_model_batch, args)
     if loss_type == "csd":
         return csd_loss(logits, teacher_logits, no_model_batch, args=args, epoch=epoch)
+    if loss_type == "distillm":
+        return distillm_loss(logits, teacher_logits, no_model_batch, args=args)
+    if loss_type == "sfkl":
+        return skewed_forward_kl_loss(
+            logits, teacher_logits, no_model_batch, skew_alpha=float(getattr(args, "skew_alpha", 0.1))
+        )
+    if loss_type == "srkl":
+        return skewed_reverse_kl_loss(
+            logits, teacher_logits, no_model_batch, skew_alpha=float(getattr(args, "skew_alpha", 0.1))
+        )
     if loss_type == "fkl":
         return _full_forward_kl(logits, teacher_logits, no_model_batch)
     if loss_type == "rkl":

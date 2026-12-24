@@ -129,6 +129,18 @@ fi
 if [[ "$DISTILL_LOSS_TYPE" == jsd || "$SELF_DISTILL_LOSS_TYPE" == jsd ]]; then
     OPTS+=(--jsd-lam "${JSD_LAM:-0.5}")
 fi
+if [[ "$DISTILL_LOSS_TYPE" == distillm || "$SELF_DISTILL_LOSS_TYPE" == distillm ]]; then
+    OPTS+=(
+        --distillm-loss-type "${DISTILLM_LOSS_TYPE:-srkl}"
+        --skew-alpha "${SKEW_ALPHA:-0.1}"
+    )
+    if [[ "${DISTILLM_LOSS_TYPE:-srkl}" == jsd ]]; then
+        OPTS+=(--jsd-lam "${JSD_LAM:-0.1}")
+    fi
+elif [[ "$DISTILL_LOSS_TYPE" == sfkl || "$DISTILL_LOSS_TYPE" == srkl \
+    || "$SELF_DISTILL_LOSS_TYPE" == sfkl || "$SELF_DISTILL_LOSS_TYPE" == srkl ]]; then
+    OPTS+=(--skew-alpha "${SKEW_ALPHA:-0.1}")
+fi
 
 export NCCL_DEBUG="${NCCL_DEBUG:-WARN}"
 export TOKENIZERS_PARALLELISM=false
