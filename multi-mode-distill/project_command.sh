@@ -7,7 +7,8 @@ cd "$BASE_PATH"
 [[ "${DRY_RUN:-0}" == 1 ]] || source "${VENV_PATH:-/mnt/local/uvenvs/multi-mode-distill}/bin/activate"
 
 export ASSET_ROOT="${ASSET_ROOT:-/mnt/local/aiskylimit_new_nothing/multi-mode-distill}"
-export CKPT="${CKPT:-$ASSET_ROOT/models/Qwen/Qwen2.5-0.5B-Instruct}"
+export CKPT_NAME="${CKPT_NAME:-qwen2.5-1.5B-Instruct}"
+export CKPT="${CKPT:-$ASSET_ROOT/models/Qwen2.5_1.5B-Instruct}"
 export TEACHER_CKPT="${TEACHER_CKPT:-$ASSET_ROOT/models/Qwen2.5_14B-Instruct}"
 export PROCESSED_DATA_ROOT="${PROCESSED_DATA_ROOT:-$ASSET_ROOT/processed_data/ultraInteract}"
 export DATA_SUBSET="${DATA_SUBSET:-math_boxed}"
@@ -41,9 +42,15 @@ export TOKENIZERS_PARALLELISM=false
 export DATA_DIR="${DATA_DIR:-$(python3 -c 'import sys; from tools.process_data_ultraInteract import resolve_processed_data_dir; print(resolve_processed_data_dir(*sys.argv[1:]))' \
     "$PROCESSED_DATA_ROOT" "$CKPT" "$BASE_PATH" "$DATA_SUBSET")}"
 
-# Step 0: Process data (skipped by default; set SKIP_PROCESS_DATA=0 to run).
-if [[ "${SKIP_PROCESS_DATA:-1}" != 1 ]]; then
-    printf '\n=== [0/2] Process data (subset=%s -> %s) ===\n' "$DATA_SUBSET" "$DATA_DIR"
+# Step 0: Process data automatically if missing (reuses generated_train_math_boxed.jsonl; set SKIP_PROCESS_DATA=1 to skip, 0 to force).
+NEED_PROCESS_DATA=0
+if [[ -n "${SKIP_PROCESS_DATA:-}" ]]; then
+    [[ "$SKIP_PROCESS_DATA" != 1 ]] && NEED_PROCESS_DATA=1
+elif [[ ! -f "$DATA_DIR/train.jsonl" || ! -f "$DATA_DIR/valid.jsonl" ]]; then
+    NEED_PROCESS_DATA=1
+fi
+if [[ "$NEED_PROCESS_DATA" == 1 ]]; then
+    printf '\n=== [0/3] Process data (subset=%s -> %s) ===\n' "$DATA_SUBSET" "$DATA_DIR"
     MODEL_TYPE=qwen DATA_SUBSET="$DATA_SUBSET" bash "$BASE_PATH/scripts/data/process_ultraInteract.sh"
 fi
 
@@ -84,8 +91,21 @@ export ON_POLICY_MAX_GEN_ROUNDS="${ON_POLICY_MAX_GEN_ROUNDS:-10}"
 export ON_POLICY_MIN_VERIFIED_RATIO="${ON_POLICY_MIN_VERIFIED_RATIO:-0.10}"
 export FIXED_MODE="${FIXED_MODE:-}"
 
-# 1/1: RIVAD (block-level) with CSD loss on math_boxed
-RIVAD_SAVE_PATH="${RIVAD_SAVE_PATH:-$BASE_PATH/results/rivad/qwen2.5-0.5B-Instruct/block${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_${CSD_MODE}_${DATA_SUBSET}_seed${SEED}}"
-run_method "1/1 RIVAD-CSD" \
-    "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_0.5b.sh" \
+# 1/3: CSD baseline on math_boxed
+CSD_SAVE_PATH="${CSD_SAVE_PATH:-$BASE_PATH/results/csd/${CKPT_NAME}/${DATA_SUBSET}_seed${SEED}}"
+run_method "1/3 CSD" \
+    "$BASE_PATH/scripts/csd/qwen/train_qwen2.5_14b_to_1.5b.sh" \
+    "$CSD_SAVE_PATH" "$EVAL_TASK" "$@"
+
+# 2/3: RIVAD (block-level) with CSD loss on math_boxed
+RIVAD_SAVE_PATH="${RIVAD_SAVE_PATH:-$BASE_PATH/results/rivad/${CKPT_NAME}/block${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_${CSD_MODE}_${DATA_SUBSET}_seed${SEED}}"
+run_method "2/3 RIVAD-CSD" \
+    "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_1.5b.sh" \
     "$RIVAD_SAVE_PATH" "$EVAL_TASK" "$@"
+
+# 3/3: Base student evaluation (no LoRA)
+printf '\n=== [3/3 Base Student] Eval (%s) ===\n' "$EVAL_TASK"
+BASE_SAVE_PATH="${BASE_SAVE_PATH:-$BASE_PATH/results/base/${CKPT_NAME}}"
+NO_LORA=1 MODEL_PATH="$CKPT" SAVE_PATH="$BASE_SAVE_PATH" \
+    EVAL_OUTPUT_DIR="$BASE_SAVE_PATH/evaluation" \
+    bash "$BASE_PATH/scripts/eval/eval.sh" "$EVAL_TASK"
