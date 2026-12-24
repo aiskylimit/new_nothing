@@ -1,5 +1,5 @@
-#2 -0-5 +a
-#multi-distillm
+#1 +10
+#log
 #v2
 
 
@@ -28,10 +28,10 @@ export NCCL_DEBUG=WARN
 # cd ./cred
 # bash ./project_commands.sh
 
-cd ./multi-mode-distill
-# bash project_command_amid.sh
-bash project_command_distillm.sh
-# bash ./project_command.sh
+# cd ./multi-mode-distill
+# # bash project_command_amid.sh
+# bash project_command_distillm.sh
+# # bash ./project_command.sh
 
 # cd ./adfp-v2
 # python collect_eval_results.py
@@ -40,9 +40,9 @@ bash project_command_distillm.sh
 # cd ./VLM_Embed_Gvendi
 # bash ./project_commands.sh
 
-# cd ./unified-ie
+cd ./unified-ie
 # bash ./project_commands.sh
-# GPU=0 bash dump_teachers.sh
+bash ./clean_old_log2.sh
 
 # cd ./adfp
 # python collect_eval_results.py
