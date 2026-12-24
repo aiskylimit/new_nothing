@@ -1,5 +1,5 @@
 #1 +120
-#multi-log
+#multi-amid
 #v2
 
 
@@ -10,8 +10,6 @@
 #2 -f-/mnt/local/aiskylimit_new_nothing/adfp-v2/logs/keo_k64_tau0.10/ +a
 
 # sleep 20
-kill -9 894010 894011
-sleep 110
 # kill -9 $(nvidia-smi -i 0,1,2,3 --query-compute-apps=pid --format=csv,noheader)
 nvidia-smi
 
@@ -30,7 +28,8 @@ export NCCL_DEBUG=WARN
 # cd ./cred
 # bash ./project_commands.sh
 
-# cd ./multi-mode-distill
+cd ./multi-mode-distill
+bash project_command_amid.sh
 # bash ./project_command.sh
 
 # cd ./adfp-v2
