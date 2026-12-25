@@ -1,2 +1,2 @@
 # bash train_teachers.sh
-bash run36.sh
+bash run38.sh
