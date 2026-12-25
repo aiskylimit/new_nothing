@@ -26,10 +26,9 @@ from data_utils.lm_datasets import LMTrainDataset
 from methods.rivad.arguments import MODES, get_rivad_args
 from methods.rivad.losses import align_response_logits, get_distil_loss
 from methods.rivad.on_policy import (
-    MathAnswerVerifier,
-    OnPolicyBlockDataset,
     PromptCursor,
-    generate_on_policy_block_dataset,
+    StudentGenBlockDataset,
+    generate_student_block_dataset,
 )
 from methods.rivad.scheduler import BlockScheduler, run_block_decision, teacher_batch_for_response
 from methods.rivad.self_distill import (
@@ -148,8 +147,6 @@ def _make_ref_saver(reference_model, reference_eval_step_fn):
 
 def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, teacher_model=None):
     del optimizer
-    print_rank(f"Start Fine-tuning (RIVAD block-level, block_size={args.block_size})")
-
     if args.model_parallel:
         raise NotImplementedError
 
@@ -162,27 +159,27 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
 
     use_on_policy = is_adaptive or args.fixed_mode == "on_policy"
     use_self_distill = is_adaptive or args.fixed_mode == "self_distill"
+    use_generator = use_on_policy or use_self_distill
 
     scheduler = (
-        BlockScheduler(
-            improvement_threshold=args.improvement_threshold,
-            max_consecutive_blocks=args.max_consecutive_blocks,
-            eps=args.scheduler_eps,
-        )
+        BlockScheduler(ratio_threshold=args.ratio_threshold, eps=args.scheduler_eps)
         if is_adaptive
         else None
     )
-    student_generator = SampleGenerator(args, tokenizer) if use_on_policy else None
-    verifier = (
-        MathAnswerVerifier(
-            tokenizer=tokenizer,
-            max_new_tokens=args.max_length - args.max_prompt_length,
-            timeout=args.on_policy_verify_timeout,
-        )
-        if use_on_policy
-        else None
+    warmup_steps = (
+        min(args.total_iters, max(0, int(round(args.off_policy_warmup_ratio * args.total_iters))))
+        if is_adaptive
+        else 0
     )
-    prompt_cursor = PromptCursor(len(dataset["train"]), seed=args.seed) if use_on_policy else None
+
+    print_rank(
+        f"Start Fine-tuning (RIVAD block-level, total_iters={args.total_iters}, "
+        f"warmup_steps={warmup_steps} ({args.off_policy_warmup_ratio:.2%}), "
+        f"block_size={args.block_size}, ratio_threshold={args.ratio_threshold})"
+    )
+
+    student_generator = SampleGenerator(args, tokenizer) if use_generator else None
+    prompt_cursor = PromptCursor(len(dataset["train"]), seed=args.seed) if use_generator else None
 
     if teacher_model is not None:
         teacher_model.requires_grad_(False)
@@ -215,36 +212,227 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         )
 
     wall_start = time.perf_counter()
-    seconds = {"optimization": 0.0, "eval": 0.0, "on_policy_gen": 0.0, "checkpoint": 0.0}
+    seconds = {"optimization": 0.0, "eval": 0.0, "student_gen": 0.0, "checkpoint": 0.0}
     mode_step_counts = dict.fromkeys(MODES, 0)
     block_counts = dict.fromkeys(MODES, 0)
-    prev_pass_rate = None
 
     completed_steps = 0
-    micro_step = 0
     block_idx = 0
 
     log_loss_sum = torch.zeros(2, dtype=torch.float64, device=device)  # [loss, context_tokens]
     log_micro_count = 0
     log_time = 0.0
 
+    def _run_block(block_mode: str, block_steps: int, decision_log: dict):
+        nonlocal completed_steps, block_idx, reference_eval_step, log_micro_count, log_time
+
+        # Refresh frozen reference teacher at current checkpoint right before self_distill.
+        if block_mode == "self_distill" and reference_model is not None and completed_steps > 0:
+            refresh_reference_model(reference_model, model.module)
+            reference_eval_step = completed_steps
+
+        # Generate unverified student trajectories for on_policy or self_distill training.
+        block_iter = None
+        gen_stats = None
+        if block_mode in ("on_policy", "self_distill"):
+            gen_started = time.perf_counter()
+            block_ds, gen_stats = generate_student_block_dataset(
+                args=args,
+                model=model,
+                student_generator=student_generator,
+                tokenizer=tokenizer,
+                base_dataset=dataset["train"],
+                device=device,
+                mode=block_mode,
+                block_idx=block_idx,
+                block_steps=block_steps,
+                prompt_cursor=prompt_cursor,
+                dp_rank=dp_rank,
+                dp_world_size=dp_world_size,
+            )
+            seconds["student_gen"] += time.perf_counter() - gen_started
+
+            msg = (
+                f"student_gen_block | mode: {block_mode} | block: {block_idx} | step: {completed_steps}"
+                f" | generated: {gen_stats['generated']}"
+                f" | truncated: {gen_stats['truncated']} ({100.0 * gen_stats['truncation_rate']:.1f}%)"
+                f" | avg_resp_tok: {gen_stats['avg_response_tokens']:.1f}"
+            )
+            print_rank(msg)
+            save_rank(msg, os.path.join(args.save, "log.txt"))
+
+            block_loader = DataLoader(
+                block_ds,
+                batch_size=args.batch_size,
+                shuffle=False,
+                drop_last=False,
+                num_workers=0,
+                collate_fn=block_ds.collate,
+            )
+            block_iter = iter(block_loader)
+
+        block_counts[block_mode] += 1
+        source_model = reference_model if block_mode == "self_distill" else teacher_model
+        block_micro_target = block_steps * args.gradient_accumulation_steps
+        block_loss_sum = torch.zeros(2, dtype=torch.float64, device=device)
+        block_started = time.perf_counter()
+
+        model.train()
+        for _ in range(block_micro_target):
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            micro_start = time.time()
+
+            if block_mode in ("on_policy", "self_distill"):
+                model_batch, no_model_batch = next(block_iter)
+                StudentGenBlockDataset.move_to_device(model_batch, no_model_batch, device)
+            else:
+                model_batch, no_model_batch, gen_data, t_model_batch, t_no_model_batch = (
+                    canonical_stream.next_batch()
+                )
+                del t_model_batch, t_no_model_batch
+                dataset["train"].move_to_device(model_batch, no_model_batch, gen_data, device)
+
+            if block_mode == "self_distill":
+                model_batch, no_model_batch, t_model_batch, t_no_model_batch = (
+                    prepare_self_distill_batches(
+                        args, tokenizer, model_batch, no_model_batch, context_rng
+                    )
+                )
+            else:
+                t_model_batch = teacher_batch_for_response(args, model_batch)
+                t_no_model_batch = no_model_batch
+
+            outputs = model(**model_batch, use_cache=False, return_dict=True)
+            with torch.no_grad():
+                teacher_outputs = source_model(**t_model_batch, use_cache=False, return_dict=True)
+
+            student_logits, teacher_logits, response_labels = align_response_logits(
+                outputs.logits,
+                no_model_batch["label"],
+                teacher_outputs.logits,
+                t_no_model_batch["label"],
+            )
+            loss = get_distil_loss(
+                args,
+                teacher_logits,
+                {"label": response_labels},
+                student_logits,
+                mode=block_mode,
+                epoch=canonical_stream.epoch,
+            )
+
+            finite = torch.isfinite(loss).long()
+            dist.all_reduce(finite, op=dist.ReduceOp.MIN)
+            if not bool(finite):
+                raise FloatingPointError(
+                    f"Non-finite loss in mode {block_mode} at step {completed_steps + 1}"
+                )
+
+            model.backward(loss)
+            boundary = model.is_gradient_accumulation_boundary()
+            model.step()
+
+            context_tokens = (
+                no_model_batch.get("self_distill_context_tokens")
+                if block_mode == "self_distill"
+                else None
+            )
+            context_sum = (
+                context_tokens.sum() if context_tokens is not None else loss.new_zeros(())
+            )
+            reduced = torch.stack((loss.detach().double(), context_sum.detach().double()))
+            dist.all_reduce(reduced, op=dist.ReduceOp.SUM)
+            reduced[0] /= dp_world_size
+
+            log_loss_sum += reduced
+            block_loss_sum += reduced
+            log_micro_count += 1
+
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            elapsed = time.time() - micro_start
+            log_time += elapsed
+            seconds["optimization"] += elapsed
+
+            if boundary:
+                completed_steps += 1
+                global_step = completed_steps
+                mode_step_counts[block_mode] += 1
+                if student_generator is not None:
+                    student_generator.mark_weights_dirty()
+                if scheduler is not None:
+                    scheduler.record_step(block_mode)
+
+                if global_step % args.log_interval == 0 or global_step == args.total_iters:
+                    avg_loss = (log_loss_sum[0] / max(1, log_micro_count)).item()
+                    avg_ctx = (log_loss_sum[1] / max(1, log_micro_count)).item()
+                    log_str = (
+                        f"train | epoch {canonical_stream.epoch:3d} | block {block_idx:3d}"
+                        f" | global iter: {global_step:6d}/{args.total_iters:6d}"
+                        f" | mode: {block_mode} | loss: {avg_loss:.6f}"
+                        f" | lr: {lr_scheduler.get_last_lr()[0]:.4e}"
+                        f" | ctx_tok: {avg_ctx:.1f} | step time: {log_time:.2f}s"
+                    )
+                    print_rank("*" * 100)
+                    print_rank(log_str)
+                    print_rank("*" * 100)
+                    save_rank(log_str, os.path.join(args.save, "log.txt"))
+                    log_loss_sum.zero_()
+                    log_micro_count = 0
+                    log_time = 0.0
+
+                if args.save and (
+                    (args.save_interval and global_step % args.save_interval == 0)
+                    or global_step in milestone_steps
+                    or global_step == args.total_iters
+                ):
+                    ckpt_started = time.perf_counter()
+                    save_checkpoint(args, tokenizer, model, global_step, extra_save_fn=save_ref_fn)
+                    seconds["checkpoint"] += time.perf_counter() - ckpt_started
+
+        block_summary = {
+            "block_idx": int(block_idx),
+            "mode": block_mode,
+            "reason": decision_log.get("reason"),
+            "block_steps": int(block_steps),
+            "end_global_step": int(completed_steps),
+            "epoch": int(canonical_stream.epoch),
+            "mean_loss": (block_loss_sum[0] / max(1, block_micro_target)).item(),
+            "mean_context_tokens": (block_loss_sum[1] / max(1, block_micro_target)).item(),
+            "seconds": time.perf_counter() - block_started,
+            "student_gen_stats": gen_stats,
+        }
+        if args.save and dp_rank == 0:
+            append_json(os.path.join(args.save, "block_history.jsonl"), block_summary)
+        block_idx += 1
+
     try:
+        # Phase 1: Initial off_policy warmup for k% of total_iters.
+        if warmup_steps > 0:
+            scheduler.record_warmup_block()
+            _run_block(
+                block_mode="off_policy",
+                block_steps=warmup_steps,
+                decision_log={"selected_mode": "off_policy", "reason": "off_policy_warmup"},
+            )
+
+        # Phase 2: Post-warmup block loop (eval every block_size steps).
         while completed_steps < args.total_iters:
             block_steps = min(args.block_size, args.total_iters - completed_steps)
 
-            # 1. Standard dev/test NLL evaluation at block boundaries after step 0.
-            if completed_steps > 0:
+            if is_adaptive:
                 eval_started = time.perf_counter()
-                if "dev" in dataset:
-                    evaluate_dev_loss(
-                        args,
-                        model,
-                        dataset["dev"],
-                        "dev",
-                        canonical_stream.epoch,
-                        device,
-                        global_step=completed_steps,
-                    )
+                block_mode, decision_log = run_block_decision(
+                    args,
+                    tokenizer,
+                    model,
+                    dataset["dev"],
+                    device,
+                    scheduler,
+                    global_step=completed_steps,
+                    block_idx=block_idx,
+                )
                 if args.do_eval and "test" in dataset:
                     evaluate_dev_loss(
                         args,
@@ -256,229 +444,40 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                         global_step=completed_steps,
                     )
                 seconds["eval"] += time.perf_counter() - eval_started
-
-            # 2. Freeze reference teacher at current checkpoint BEFORE Stage 2 self-distill eval.
-            if reference_model is not None and completed_steps > 0:
-                refresh_reference_model(reference_model, model.module)
-                reference_eval_step = completed_steps
-
-            # 3. Decide mode for the entire upcoming block.
-            if is_adaptive:
-                eval_started = time.perf_counter()
-                block_mode, decision_log = run_block_decision(
-                    args,
-                    tokenizer,
-                    model,
-                    teacher_model,
-                    reference_model,
-                    dataset["dev"],
-                    device,
-                    scheduler,
-                    global_step=completed_steps,
-                    block_idx=block_idx,
-                    student_generator=student_generator,
-                )
-                seconds["eval"] += time.perf_counter() - eval_started
             else:
+                if completed_steps > 0:
+                    eval_started = time.perf_counter()
+                    if "dev" in dataset:
+                        evaluate_dev_loss(
+                            args,
+                            model,
+                            dataset["dev"],
+                            "dev",
+                            canonical_stream.epoch,
+                            device,
+                            global_step=completed_steps,
+                        )
+                    if args.do_eval and "test" in dataset:
+                        evaluate_dev_loss(
+                            args,
+                            model,
+                            dataset["test"],
+                            "test",
+                            canonical_stream.epoch,
+                            device,
+                            global_step=completed_steps,
+                        )
+                    seconds["eval"] += time.perf_counter() - eval_started
                 block_mode = args.fixed_mode
                 decision_log = {"selected_mode": block_mode, "reason": "fixed_mode"}
 
-            # 4. Prepare verified on-policy dataset only when this block uses on_policy.
-            block_iter = None
-            op_stats = None
-            fallback_occurred = False
-            if block_mode == "on_policy":
-                gen_started = time.perf_counter()
-                block_ds, op_stats = generate_on_policy_block_dataset(
-                    args=args,
-                    model=model,
-                    student_generator=student_generator,
-                    tokenizer=tokenizer,
-                    base_dataset=dataset["train"],
-                    device=device,
-                    block_idx=block_idx,
-                    block_steps=block_steps,
-                    verifier=verifier,
-                    prompt_cursor=prompt_cursor,
-                    dp_rank=dp_rank,
-                    dp_world_size=dp_world_size,
-                    prev_pass_rate=prev_pass_rate,
-                )
-                seconds["on_policy_gen"] += time.perf_counter() - gen_started
-                if op_stats["generated"] > 0:
-                    prev_pass_rate = op_stats["pass_rate"]
-
-                msg = (
-                    f"on_policy_block | block: {block_idx} | step: {completed_steps}"
-                    f" | rounds: {op_stats['rounds']} | needed: {op_stats['needed']}"
-                    f" | generated: {op_stats['generated']}"
-                    f" | verified: {op_stats['verified']} ({100.0 * op_stats['pass_rate']:.1f}%)"
-                    f" | unique: {op_stats['unique_verified']}"
-                    f" | repeated: {op_stats['repeated']}"
-                    f" | fallback: {op_stats['fallback_to_off_policy']}"
-                    f" | backend: {op_stats['backend']}"
-                )
-                print_rank(msg)
-                save_rank(msg, os.path.join(args.save, "log.txt"))
-
-                if block_ds is None:
-                    fallback_occurred = True
-                    warn_msg = (
-                        f"WARNING: Block {block_idx} fell back from on_policy to off_policy "
-                        f"(unique_verified={op_stats['unique_verified']} < required ratio)"
-                    )
-                    print_rank(warn_msg)
-                    save_rank(warn_msg, os.path.join(args.save, "log.txt"))
-                    if scheduler is not None:
-                        scheduler.record_fallback("on_policy", "off_policy")
-                    block_mode = "off_policy"
-                else:
-                    block_loader = DataLoader(
-                        block_ds,
-                        batch_size=args.batch_size,
-                        shuffle=False,
-                        drop_last=False,
-                        num_workers=0,
-                        collate_fn=block_ds.collate,
-                    )
-                    block_iter = iter(block_loader)
-
-            block_counts[block_mode] += 1
-            source_model = reference_model if block_mode == "self_distill" else teacher_model
-            block_micro_target = block_steps * args.gradient_accumulation_steps
-            block_loss_sum = torch.zeros(2, dtype=torch.float64, device=device)
-            block_started = time.perf_counter()
-
-            # 5. Train for exactly `block_steps` optimizer steps in `block_mode`.
-            model.train()
-            for _ in range(block_micro_target):
-                if torch.cuda.is_available():
-                    torch.cuda.synchronize()
-                micro_start = time.time()
-
-                if block_mode == "on_policy":
-                    model_batch, no_model_batch = next(block_iter)
-                    OnPolicyBlockDataset.move_to_device(model_batch, no_model_batch, device)
-                else:
-                    model_batch, no_model_batch, gen_data, t_model_batch, t_no_model_batch = (
-                        canonical_stream.next_batch()
-                    )
-                    del t_model_batch, t_no_model_batch
-                    dataset["train"].move_to_device(model_batch, no_model_batch, gen_data, device)
-
-                if block_mode == "self_distill":
-                    model_batch, no_model_batch, t_model_batch, t_no_model_batch = (
-                        prepare_self_distill_batches(args, tokenizer, model_batch, no_model_batch, context_rng)
-                    )
-                else:
-                    t_model_batch = teacher_batch_for_response(args, model_batch)
-                    t_no_model_batch = no_model_batch
-
-                outputs = model(**model_batch, use_cache=False, return_dict=True)
-                with torch.no_grad():
-                    teacher_outputs = source_model(**t_model_batch, use_cache=False, return_dict=True)
-
-                student_logits, teacher_logits, response_labels = align_response_logits(
-                    outputs.logits,
-                    no_model_batch["label"],
-                    teacher_outputs.logits,
-                    t_no_model_batch["label"],
-                )
-                loss = get_distil_loss(
-                    args,
-                    teacher_logits,
-                    {"label": response_labels},
-                    student_logits,
-                    mode=block_mode,
-                    epoch=canonical_stream.epoch,
-                )
-
-                finite = torch.isfinite(loss).long()
-                dist.all_reduce(finite, op=dist.ReduceOp.MIN)
-                if not bool(finite):
-                    raise FloatingPointError(f"Non-finite loss in mode {block_mode} at step {completed_steps + 1}")
-
-                model.backward(loss)
-                boundary = model.is_gradient_accumulation_boundary()
-                model.step()
-                micro_step += 1
-
-                context_tokens = (
-                    no_model_batch.get("self_distill_context_tokens")
-                    if block_mode == "self_distill"
-                    else None
-                )
-                context_sum = context_tokens.sum() if context_tokens is not None else loss.new_zeros(())
-                reduced = torch.stack((loss.detach().double(), context_sum.detach().double()))
-                dist.all_reduce(reduced, op=dist.ReduceOp.SUM)
-                reduced[0] /= dp_world_size
-
-                log_loss_sum += reduced
-                block_loss_sum += reduced
-                log_micro_count += 1
-
-                if torch.cuda.is_available():
-                    torch.cuda.synchronize()
-                elapsed = time.time() - micro_start
-                log_time += elapsed
-                seconds["optimization"] += elapsed
-
-                if boundary:
-                    completed_steps += 1
-                    global_step = completed_steps
-                    mode_step_counts[block_mode] += 1
-                    if student_generator is not None:
-                        student_generator.mark_weights_dirty()
-                    if scheduler is not None:
-                        scheduler.record_step(block_mode)
-
-                    if global_step % args.log_interval == 0 or global_step == args.total_iters:
-                        avg_loss = (log_loss_sum[0] / max(1, log_micro_count)).item()
-                        avg_ctx = (log_loss_sum[1] / max(1, log_micro_count)).item()
-                        log_str = (
-                            f"train | epoch {canonical_stream.epoch:3d} | block {block_idx:3d}"
-                            f" | global iter: {global_step:6d}/{args.total_iters:6d}"
-                            f" | mode: {block_mode} | loss: {avg_loss:.6f}"
-                            f" | lr: {lr_scheduler.get_last_lr()[0]:.4e}"
-                            f" | ctx_tok: {avg_ctx:.1f} | step time: {log_time:.2f}s"
-                        )
-                        print_rank("*" * 100)
-                        print_rank(log_str)
-                        print_rank("*" * 100)
-                        save_rank(log_str, os.path.join(args.save, "log.txt"))
-                        log_loss_sum.zero_()
-                        log_micro_count = 0
-                        log_time = 0.0
-
-                    if args.save and (
-                        (args.save_interval and global_step % args.save_interval == 0)
-                        or global_step in milestone_steps
-                        or global_step == args.total_iters
-                    ):
-                        ckpt_started = time.perf_counter()
-                        save_checkpoint(args, tokenizer, model, global_step, extra_save_fn=save_ref_fn)
-                        seconds["checkpoint"] += time.perf_counter() - ckpt_started
-
-            # 6. Record block summary.
-            block_summary = {
-                "block_idx": int(block_idx),
-                "mode": block_mode,
-                "reason": decision_log.get("reason"),
-                "fallback_from_on_policy": fallback_occurred,
-                "block_steps": int(block_steps),
-                "end_global_step": int(completed_steps),
-                "epoch": int(canonical_stream.epoch),
-                "mean_loss": (block_loss_sum[0] / max(1, block_micro_target)).item(),
-                "mean_context_tokens": (block_loss_sum[1] / max(1, block_micro_target)).item(),
-                "seconds": time.perf_counter() - block_started,
-                "on_policy_stats": op_stats,
-            }
-            if args.save and dp_rank == 0:
-                append_json(os.path.join(args.save, "block_history.jsonl"), block_summary)
-            block_idx += 1
+            _run_block(block_mode=block_mode, block_steps=block_steps, decision_log=decision_log)
 
         summary = {
             "total_steps": int(completed_steps),
+            "warmup_steps": int(warmup_steps),
+            "off_policy_warmup_ratio": float(args.off_policy_warmup_ratio),
+            "ratio_threshold": float(args.ratio_threshold),
             "block_size": int(args.block_size),
             "fixed_mode": args.fixed_mode,
             "distill_loss_type": args.distill_loss_type,

@@ -11,7 +11,9 @@ export PROCESSED_DATA_ROOT="${PROCESSED_DATA_ROOT:-$ASSET_ROOT/processed_data/ul
 export DATA_SUBSET="${DATA_SUBSET:-math_boxed}"
 export CUDA_DEVICES="${CUDA_DEVICES:-0,1,2,3}"
 export SEED="${SEED:-42}"
-export BLOCK_SIZE="${BLOCK_SIZE:-128}"
+export BLOCK_SIZE="${BLOCK_SIZE:-100}"
+export OFF_POLICY_WARMUP_RATIO="${OFF_POLICY_WARMUP_RATIO:-0.3}"
+export RATIO_THRESHOLD="${RATIO_THRESHOLD:-1.0}"
 export SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/rivad/qwen2.5-0.5B-Instruct/block${BLOCK_SIZE}_seed${SEED}}"
 
 RAW_DATA="${RAW_DATA:-$ASSET_ROOT/data/raw/Qwen/Qwen2.5-14B-Instruct/generated_train.jsonl}"

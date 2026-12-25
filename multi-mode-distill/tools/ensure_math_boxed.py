@@ -328,14 +328,25 @@ def prepare_math_boxed_records(
                 max_model_len=int(max_model_len),
                 enable_prefix_caching=False,
             )
-            stop_token_ids = (
-                [int(tokenizer.eos_token_id)] if tokenizer.eos_token_id is not None else None
-            )
+            stop_token_ids: list[int] = []
+            eos = getattr(tokenizer, "eos_token_id", None)
+            if isinstance(eos, int):
+                stop_token_ids.append(int(eos))
+            elif isinstance(eos, (list, tuple)):
+                for tok_id in eos:
+                    if isinstance(tok_id, int) and int(tok_id) not in stop_token_ids:
+                        stop_token_ids.append(int(tok_id))
+            vocab = tokenizer.get_vocab() if hasattr(tokenizer, "get_vocab") else {}
+            if "<end_of_turn>" in vocab:
+                eot_id = tokenizer.convert_tokens_to_ids("<end_of_turn>")
+                unk_id = getattr(tokenizer, "unk_token_id", None)
+                if isinstance(eot_id, int) and eot_id != unk_id and int(eot_id) not in stop_token_ids:
+                    stop_token_ids.append(int(eot_id))
             sampling_params = SamplingParams(
                 temperature=0.0,
                 max_tokens=int(max_new_tokens),
                 stop=["\n"],
-                stop_token_ids=stop_token_ids,
+                stop_token_ids=stop_token_ids or None,
                 skip_special_tokens=False,
             )
             try:

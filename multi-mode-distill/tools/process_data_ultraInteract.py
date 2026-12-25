@@ -7,10 +7,14 @@ import random
 from pathlib import Path
 from data_utils.records import get_raw_prompt, get_response
 from tools.ensure_math_boxed import extract_last_boxed, prepare_math_boxed_records
+from tools.verify_teacher_ultrainteract import prepare_verified_math_records
 
 random.seed(42)
 
-MATH_PROMPT_MARKER = "Solve the following math problem step-by-step.\n"
+MATH_PROMPT_MARKER = (
+    "Solve the following math problem step-by-step.\n"
+    "Simplify your answer as much as possible."
+)
 DATA_SUBSET_CHOICES = ("math", "math_boxed", "original")
 PROCESS_SUBSET_CHOICES = ("both", "math", "math_boxed", "original")
 SUBSET_DIR_NAMES = {
@@ -174,7 +178,7 @@ def write_processed_subset(raw_data, out_dir, args, make_builder, torch, np):
         bin_file = os.path.join(out_dir, f"{split}_{0}.bin")
         idx_file = os.path.join(out_dir, f"{split}_{0}.idx")
 
-        if args.model_type != "qwen":
+        if args.model_type not in ("qwen", "qwen3", "gemma", "gemma2", "gemma3"):
             binary_builder = make_builder(bin_file, impl="mmap", dtype=np.uint16)
         else:
             binary_builder = make_builder(bin_file, impl="mmap", dtype=np.uint32)
@@ -268,6 +272,39 @@ def _parse_args():
         action="store_true",
         help="Rebuild --boxed-output-jsonl even if it already exists",
     )
+    verify_group = parser.add_argument_group(
+        "sft_verify", "Reverse-lookup \\boxed{} verification against openbmb/UltraInteract_sft"
+    )
+    verify_group.add_argument(
+        "--verify-with-sft",
+        action="store_true",
+        help="Verify math_boxed rows against openbmb/UltraInteract_sft (task=Math_CoT) \\boxed{} answers",
+    )
+    verify_group.add_argument(
+        "--sft-source",
+        type=str,
+        default=None,
+        help="Local mirror path (.jsonl/.json/.parquet/.arrow/dir) or HF dataset ID for UltraInteract_sft",
+    )
+    verify_group.add_argument(
+        "--verified-output-jsonl",
+        type=str,
+        default=None,
+        help="Path to save/reuse the verified math_boxed JSONL file",
+    )
+    verify_group.add_argument(
+        "--verify-multi-gold-policy",
+        type=str,
+        choices=["consensus", "any"],
+        default="consensus",
+    )
+    verify_group.add_argument("--verify-workers", type=int, default=8)
+    verify_group.add_argument("--verify-timeout", type=int, default=3)
+    verify_group.add_argument(
+        "--force-verify",
+        action="store_true",
+        help="Rebuild --verified-output-jsonl even if it already exists",
+    )
     args, unknown = parser.parse_known_args()
     assert all("--" not in x for x in unknown), unknown
     return finalize_base_args(args)
@@ -319,6 +356,25 @@ def main():
             )
             if not subset_data:
                 raise ValueError("No math rows remain after ensure_math_boxed filtering")
+            if args.verify_with_sft:
+                sft_source = args.sft_source or "openbmb/UltraInteract_sft"
+                default_verified = (
+                    f"{boxed_jsonl[:-6]}_verified.jsonl"
+                    if boxed_jsonl.endswith(".jsonl")
+                    else f"{boxed_jsonl}_verified.jsonl"
+                )
+                verified_jsonl = args.verified_output_jsonl or default_verified
+                subset_data, _ = prepare_verified_math_records(
+                    subset_data,
+                    verified_jsonl,
+                    sft_source,
+                    multi_gold_policy=args.verify_multi_gold_policy,
+                    num_workers=args.verify_workers,
+                    timeout=args.verify_timeout,
+                    force=args.force_verify or args.force_boxed or args.force_process,
+                )
+                if not subset_data:
+                    raise ValueError("No math rows remain after SFT \\boxed{} verification")
         out_dir = resolve_processed_data_dir(
             args.processed_data_dir,
             args.model_path,

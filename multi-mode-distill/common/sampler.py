@@ -45,6 +45,25 @@ def _valid_vllm_lora_rank(rank):
     return target
 
 
+def _collect_stop_token_ids(tokenizer):
+    """Collect EOS token IDs and Gemma's `<end_of_turn>` token ID when present."""
+    stop_ids = []
+    eos = getattr(tokenizer, "eos_token_id", None)
+    if isinstance(eos, int):
+        stop_ids.append(int(eos))
+    elif isinstance(eos, (list, tuple)):
+        for tok_id in eos:
+            if isinstance(tok_id, int) and int(tok_id) not in stop_ids:
+                stop_ids.append(int(tok_id))
+    vocab = tokenizer.get_vocab() if hasattr(tokenizer, "get_vocab") else {}
+    if "<end_of_turn>" in vocab:
+        eot_id = tokenizer.convert_tokens_to_ids("<end_of_turn>")
+        unk_id = getattr(tokenizer, "unk_token_id", None)
+        if isinstance(eot_id, int) and eot_id != unk_id and int(eot_id) not in stop_ids:
+            stop_ids.append(int(eot_id))
+    return stop_ids or None
+
+
 def _resolve_vllm_dtype(args):
     if getattr(args, "bf16", False):
         return "bfloat16"
@@ -98,6 +117,13 @@ class SampleGenerator:
         self._closed = False
 
     def _build_hf_generation_config(self, effective_do_sample):
+        stop_token_ids = _collect_stop_token_ids(self.tokenizer)
+        if stop_token_ids is None:
+            eos_token_id = None
+        elif len(stop_token_ids) == 1:
+            eos_token_id = stop_token_ids[0]
+        else:
+            eos_token_id = stop_token_ids
         return GenerationConfig(
             do_sample=effective_do_sample,
             top_p=(
@@ -108,7 +134,7 @@ class SampleGenerator:
             top_k=self.args.top_k if effective_do_sample else 50,
             temperature=self.args.temperature if effective_do_sample else 1.0,
             repetition_penalty=self.args.repetition_penalty or 1.0,
-            eos_token_id=self.tokenizer.eos_token_id,
+            eos_token_id=eos_token_id,
             pad_token_id=self.pad_id,
             return_dict_in_generate=True,
             output_scores=False,
@@ -118,11 +144,7 @@ class SampleGenerator:
         from vllm import SamplingParams
 
         rep_pen = float(getattr(self.args, "repetition_penalty", None) or 1.0)
-        stop_token_ids = (
-            [int(self.tokenizer.eos_token_id)]
-            if self.tokenizer.eos_token_id is not None
-            else None
-        )
+        stop_token_ids = _collect_stop_token_ids(self.tokenizer)
         if not effective_do_sample:
             temperature = 0.0
             top_p = 1.0
