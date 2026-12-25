@@ -6,9 +6,10 @@
 #   llama_bio_sel_random_shuf_e10_sft_lr3e-4         SFT
 #   llama_bio_sel_random_shuf_e10_srkl_lr3e-4        DistiLLM
 #   llama_bio_sel_random_shuf_e10_csd_lr3e-4         CSD
+#   llama_bio_sel_random_shuf_e10_amid_lr3e-4        AMiD
 #   llama_bio_sel_random_shuf_e10_eventkd_csd_trust_lr3e-4   Ours: CSD + span loss 1.0 + soft gate
 # Span layers 14 16 / 29 32 (16 and 32 layers in all): the relative depth of Qwen's 25 28 / 33 36.
-# The KD students wait until the three teachers are done; SFT does not. 7 jobs, ~18 GPU hours, ~6 h on GPUs 0-3
+# The KD students wait until the three teachers are done; SFT does not. 8 jobs, ~22 GPU hours, ~6.5 h on GPUs 0-3
 # (GPUS="..." picks others). Each GPU first waits for its run37 queue to end.
 # Needs models/Meta-Llama-3-8B-Instruct and models/Llama-3.2-1B-Instruct (download.txt, gated on HF).
 # A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is skipped; FORCE=1 runs it again.
@@ -93,6 +94,7 @@ add 150 ${SEL}_sft_lr3e-4 "${STUDENT} bash scripts/domains/sft_student_0.6B.sh s
 add 230 ${SEL}_eventkd_csd_trust_lr3e-4 "${KD} KD_TYPE=csd W_SPAN=1.0 KD_TOKEN_WEIGHT=trust ${BAM}"
 add 220 ${SEL}_csd_lr3e-4 "${KD} KD_TYPE=csd W_SPAN=0 ${BAM}"
 add 220 ${SEL}_srkl_lr3e-4 "${KD} KD_TYPE=srkl W_SPAN=0 ${BAM}"
+add 230 ${SEL}_amid_lr3e-4 "${KD} KD_TYPE=amid W_SPAN=0 ${BAM}"
 
 # a finished or failed teacher leaves its .end file (a skipped one too); the KD students start when all three are
 # there and stop with a message if a teacher log has no finished run, instead of using a half-trained teacher
