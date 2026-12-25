@@ -21,8 +21,20 @@ def add_rivad_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     group.add_argument(
         "--block-size",
         type=int,
-        default=128,
-        help="Optimizer steps per block (eval + mode decision every block_size steps)",
+        default=100,
+        help="Optimizer steps per block (offline CE eval + mode decision every block_size steps)",
+    )
+    group.add_argument(
+        "--off-policy-warmup-ratio",
+        type=float,
+        default=0.3,
+        help="Fraction of total optimizer steps spent in initial off_policy warmup",
+    )
+    group.add_argument(
+        "--ratio-threshold",
+        type=float,
+        default=1.0,
+        help="Eval CE loss ratio threshold tau (r = L_cur / L_prev > tau) for mode selection",
     )
     group.add_argument(
         "--fixed-mode",
@@ -34,13 +46,13 @@ def add_rivad_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
         "--improvement-threshold",
         type=float,
         default=0.05,
-        help="Relative improvement / drift threshold tau for the block scheduler",
+        help="Deprecated/unused legacy scheduler threshold kept for CLI compatibility",
     )
     group.add_argument(
         "--max-consecutive-blocks",
         type=int,
         default=2,
-        help="Max consecutive blocks of the same non-off mode before switching",
+        help="Deprecated/unused legacy scheduler limit kept for CLI compatibility",
     )
     group.add_argument("--scheduler-eps", type=float, default=1e-8)
 
@@ -106,11 +118,31 @@ def add_rivad_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
         default="\n\nAdditional context:\n{context}\n\n",
     )
 
-    # On-policy block generation
-    group.add_argument("--on-policy-verify-timeout", type=int, default=2)
-    group.add_argument("--on-policy-max-gen-rounds", type=int, default=10)
-    group.add_argument("--on-policy-round-max-prompts", type=int, default=0)
-    group.add_argument("--on-policy-min-verified-ratio", type=float, default=0.10)
+    # Legacy on-policy verification flags (deprecated/unused; generation is unverified)
+    group.add_argument(
+        "--on-policy-verify-timeout",
+        type=int,
+        default=2,
+        help="Deprecated/unused legacy flag kept for CLI compatibility",
+    )
+    group.add_argument(
+        "--on-policy-max-gen-rounds",
+        type=int,
+        default=10,
+        help="Deprecated/unused legacy flag kept for CLI compatibility",
+    )
+    group.add_argument(
+        "--on-policy-round-max-prompts",
+        type=int,
+        default=0,
+        help="Deprecated/unused legacy flag kept for CLI compatibility",
+    )
+    group.add_argument(
+        "--on-policy-min-verified-ratio",
+        type=float,
+        default=0.10,
+        help="Deprecated/unused legacy flag kept for CLI compatibility",
+    )
 
     return parser
 
@@ -127,6 +159,12 @@ def validate_rivad_args(args):
 
     if args.block_size < 1:
         raise ValueError("--block-size must be >= 1")
+    if not math.isfinite(args.off_policy_warmup_ratio) or not (
+        0.0 <= args.off_policy_warmup_ratio <= 1.0
+    ):
+        raise ValueError("--off-policy-warmup-ratio must be finite and in [0, 1]")
+    if not math.isfinite(args.ratio_threshold) or args.ratio_threshold <= 0.0:
+        raise ValueError("--ratio-threshold must be finite and > 0")
     if not math.isfinite(args.improvement_threshold) or args.improvement_threshold < 0:
         raise ValueError("--improvement-threshold must be finite and >= 0")
     if args.max_consecutive_blocks < 1:

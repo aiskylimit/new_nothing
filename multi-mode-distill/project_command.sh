@@ -12,6 +12,7 @@ export CKPT="${CKPT:-$ASSET_ROOT/models/Qwen2.5_1.5B-Instruct}"
 export TEACHER_CKPT="${TEACHER_CKPT:-$ASSET_ROOT/models/Qwen2.5_14B-Instruct}"
 export PROCESSED_DATA_ROOT="${PROCESSED_DATA_ROOT:-$ASSET_ROOT/processed_data/ultraInteract}"
 export DATA_SUBSET="${DATA_SUBSET:-math_boxed}"
+export VERIFY_WITH_SFT="${VERIFY_WITH_SFT:-0}"
 export CUDA_DEVICES="${CUDA_DEVICES:-4,5}"
 export SEED="${SEED:-42}"
 
@@ -50,8 +51,9 @@ elif [[ ! -f "$DATA_DIR/train.jsonl" || ! -f "$DATA_DIR/valid.jsonl" ]]; then
     NEED_PROCESS_DATA=1
 fi
 if [[ "$NEED_PROCESS_DATA" == 1 ]]; then
-    printf '\n=== [0/3] Process data (subset=%s -> %s) ===\n' "$DATA_SUBSET" "$DATA_DIR"
-    MODEL_TYPE=qwen DATA_SUBSET="$DATA_SUBSET" bash "$BASE_PATH/scripts/data/process_ultraInteract.sh"
+    printf '\n=== [0/2] Process data (subset=%s, verify_with_sft=%s -> %s) ===\n' "$DATA_SUBSET" "$VERIFY_WITH_SFT" "$DATA_DIR"
+    MODEL_TYPE=qwen DATA_SUBSET="$DATA_SUBSET" VERIFY_WITH_SFT="$VERIFY_WITH_SFT" \
+        bash "$BASE_PATH/scripts/data/process_ultraInteract.sh"
 fi
 
 CHECKPOINT_FILE="$(mktemp)"
@@ -78,34 +80,30 @@ run_method() {
         bash "$BASE_PATH/scripts/eval/eval.sh" "$eval_task"
 }
 
-# RIVAD block-level + CSD settings.
-export BLOCK_SIZE="${BLOCK_SIZE:-128}"
-export IMPROVEMENT_THRESHOLD="${IMPROVEMENT_THRESHOLD:-0.05}"
-export MAX_CONSECUTIVE_BLOCKS="${MAX_CONSECUTIVE_BLOCKS:-2}"
+# RIVAD block-level + AMiD / CSD settings.
+export BLOCK_SIZE="${BLOCK_SIZE:-100}"
+export OFF_POLICY_WARMUP_RATIO="${OFF_POLICY_WARMUP_RATIO:-0.3}"
+export RATIO_THRESHOLD="${RATIO_THRESHOLD:-1.0}"
 export SELF_DISTILL_CONTEXT_DROP_RATIO="${SELF_DISTILL_CONTEXT_DROP_RATIO:-0.4}"
-export DISTILL_LOSS_TYPE="${DISTILL_LOSS_TYPE:-csd}"
+export AMID_DIV_NAME="${AMID_DIV_NAME:-ab}"
+export AMID_DIV_ORDER="${AMID_DIV_ORDER:-pr}"
+export AMID_ALPHA="${AMID_ALPHA:--5.0}"
+export AMID_LAM="${AMID_LAM:-0.1}"
+export AMID_AB_ALPHA="${AMID_AB_ALPHA:-0.2}"
+export AMID_AB_BETA="${AMID_AB_BETA:-0.7}"
 export CSD_MODE="${CSD_MODE:-TS}"
 export USE_VLLM="${USE_VLLM:-1}"
 export VLLM_GPU_MEMORY_UTILIZATION="${VLLM_GPU_MEMORY_UTILIZATION:-0.20}"
-export ON_POLICY_MAX_GEN_ROUNDS="${ON_POLICY_MAX_GEN_ROUNDS:-10}"
-export ON_POLICY_MIN_VERIFIED_RATIO="${ON_POLICY_MIN_VERIFIED_RATIO:-0.10}"
 export FIXED_MODE="${FIXED_MODE:-}"
 
-# 1/3: CSD baseline on math_boxed
-CSD_SAVE_PATH="${CSD_SAVE_PATH:-$BASE_PATH/results/csd/${CKPT_NAME}/${DATA_SUBSET}_seed${SEED}}"
-run_method "1/3 CSD" \
-    "$BASE_PATH/scripts/csd/qwen/train_qwen2.5_14b_to_1.5b.sh" \
-    "$CSD_SAVE_PATH" "$EVAL_TASK" "$@"
-
-# 2/3: RIVAD (block-level) with CSD loss on math_boxed
-RIVAD_SAVE_PATH="${RIVAD_SAVE_PATH:-$BASE_PATH/results/rivad/${CKPT_NAME}/block${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_${CSD_MODE}_${DATA_SUBSET}_seed${SEED}}"
-run_method "2/3 RIVAD-CSD" \
+# 1/2: RIVAD (block-level) with AMiD loss on math_boxed
+RIVAD_AMID_SAVE_PATH="${RIVAD_AMID_SAVE_PATH:-$BASE_PATH/results/rivad/${CKPT_NAME}/block${BLOCK_SIZE}_amid_${AMID_DIV_NAME}_${AMID_DIV_ORDER}_${DATA_SUBSET}_seed${SEED}}"
+DISTILL_LOSS_TYPE=amid run_method "1/2 RIVAD-AMiD" \
     "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_1.5b.sh" \
-    "$RIVAD_SAVE_PATH" "$EVAL_TASK" "$@"
+    "$RIVAD_AMID_SAVE_PATH" "$EVAL_TASK" "$@"
 
-# 3/3: Base student evaluation (no LoRA)
-printf '\n=== [3/3 Base Student] Eval (%s) ===\n' "$EVAL_TASK"
-BASE_SAVE_PATH="${BASE_SAVE_PATH:-$BASE_PATH/results/base/${CKPT_NAME}}"
-NO_LORA=1 MODEL_PATH="$CKPT" SAVE_PATH="$BASE_SAVE_PATH" \
-    EVAL_OUTPUT_DIR="$BASE_SAVE_PATH/evaluation" \
-    bash "$BASE_PATH/scripts/eval/eval.sh" "$EVAL_TASK"
+# 2/2: RIVAD (block-level) with CSD loss on math_boxed
+RIVAD_CSD_SAVE_PATH="${RIVAD_CSD_SAVE_PATH:-$BASE_PATH/results/rivad/${CKPT_NAME}/block${BLOCK_SIZE}_csd_${CSD_MODE}_${DATA_SUBSET}_seed${SEED}}"
+DISTILL_LOSS_TYPE=csd run_method "2/2 RIVAD-CSD" \
+    "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_1.5b.sh" \
+    "$RIVAD_CSD_SAVE_PATH" "$EVAL_TASK" "$@"

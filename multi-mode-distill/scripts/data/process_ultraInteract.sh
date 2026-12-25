@@ -15,24 +15,36 @@ PROCESSED_DATA_ROOT="${PROCESSED_DATA_ROOT:-$ASSET_ROOT/processed_data/ultraInte
 declare -A DEFAULT_CKPTS=(
     [qwen]="$ASSET_ROOT/models/Qwen/Qwen2.5-0.5B-Instruct"
     [gemma]="$ASSET_ROOT/models/google_gemma-2-2b-it"
+    [gemma2]="$ASSET_ROOT/models/google_gemma-2-2b-it"
+    [gemma3]="$ASSET_ROOT/models/google_gemma-3-1b-it"
 )
 declare -A DEFAULT_RAWS=(
     [qwen]="$ASSET_ROOT/data/raw/Qwen/Qwen2.5-14B-Instruct/generated_train.jsonl"
     [gemma]="$ASSET_ROOT/data/raw/google/gemma-2-9b-it/generated_train.jsonl"
+    [gemma2]="$ASSET_ROOT/data/raw/google/gemma-2-9b-it/generated_train.jsonl"
+    [gemma3]="$ASSET_ROOT/data/raw/google/gemma-3-4b-it/generated_train.jsonl"
 )
 declare -A DEFAULT_TEACHERS=(
     [qwen]="$ASSET_ROOT/models/Qwen2.5_14B-Instruct"
     [gemma]="$ASSET_ROOT/models/google_gemma-2-9b-it"
+    [gemma2]="$ASSET_ROOT/models/google_gemma-2-9b-it"
+    [gemma3]="$ASSET_ROOT/models/google_gemma-3-4b-it"
 )
 
 CKPT="${CKPT:-${DEFAULT_CKPTS[$MODEL_TYPE]:?Set CKPT for MODEL_TYPE=$MODEL_TYPE}}"
 RAW_DATA="${RAW_DATA:-${DEFAULT_RAWS[$MODEL_TYPE]:?Set RAW_DATA for MODEL_TYPE=$MODEL_TYPE}}"
 TEACHER_CKPT="${TEACHER_CKPT:-${DEFAULT_TEACHERS[$MODEL_TYPE]:-}}"
 ENSURE_MATH_BOXED="${ENSURE_MATH_BOXED:-1}"
-if [[ "$DATA_SUBSET" == math_boxed ]]; then
-    DEFAULT_BOXED_JSONL="$PROCESSED_DATA_ROOT/ultrainteract-math-boxed/generated_train_math_boxed.jsonl"
+if [[ "$MODEL_TYPE" == qwen ]]; then
+    BOXED_BASENAME="generated_train_math_boxed.jsonl"
 else
-    DEFAULT_BOXED_JSONL="$PROCESSED_DATA_ROOT/ultrainteract-math/generated_train_math_boxed.jsonl"
+    TEACHER_TAG="$(basename -- "${TEACHER_CKPT:-$MODEL_TYPE}")"
+    BOXED_BASENAME="generated_train_math_boxed_${TEACHER_TAG}.jsonl"
+fi
+if [[ "$DATA_SUBSET" == math_boxed ]]; then
+    DEFAULT_BOXED_JSONL="$PROCESSED_DATA_ROOT/ultrainteract-math-boxed/$BOXED_BASENAME"
+else
+    DEFAULT_BOXED_JSONL="$PROCESSED_DATA_ROOT/ultrainteract-math/$BOXED_BASENAME"
 fi
 BOXED_OUTPUT_JSONL="${BOXED_OUTPUT_JSONL:-$DEFAULT_BOXED_JSONL}"
 BOXED_TP_SIZE="${BOXED_TP_SIZE:-1}"
@@ -41,11 +53,25 @@ BOXED_MAX_MODEL_LEN="${BOXED_MAX_MODEL_LEN:-4096}"
 BOXED_MAX_NEW_TOKENS="${BOXED_MAX_NEW_TOKENS:-64}"
 BOXED_ON_FAIL="${BOXED_ON_FAIL:-keep}"
 FORCE_BOXED="${FORCE_BOXED:-0}"
+VERIFY_WITH_SFT="${VERIFY_WITH_SFT:-1}"
+SFT_DATA="${SFT_DATA:-$ASSET_ROOT/data/raw/openbmb_UltraInteract_sft}"
+VERIFIED_OUTPUT_JSONL="${VERIFIED_OUTPUT_JSONL:-${BOXED_OUTPUT_JSONL%.jsonl}_verified.jsonl}"
+VERIFY_MULTI_GOLD_POLICY="${VERIFY_MULTI_GOLD_POLICY:-consensus}"
+VERIFY_WORKERS="${VERIFY_WORKERS:-8}"
+VERIFY_TIMEOUT="${VERIFY_TIMEOUT:-3}"
+FORCE_VERIFY="${FORCE_VERIFY:-0}"
 
 NEED_BOXED_PREP=0
 if [[ "$ENSURE_MATH_BOXED" == 1 || "$DATA_SUBSET" == math_boxed ]]; then
     if [[ ! -f "$BOXED_OUTPUT_JSONL" || "$FORCE_BOXED" == 1 ]]; then
         NEED_BOXED_PREP=1
+    fi
+fi
+
+NEED_VERIFY_PREP=0
+if [[ "$VERIFY_WITH_SFT" == 1 && ( "$ENSURE_MATH_BOXED" == 1 || "$DATA_SUBSET" == math_boxed ) ]]; then
+    if [[ ! -f "$VERIFIED_OUTPUT_JSONL" || "$FORCE_VERIFY" == 1 || "$FORCE_BOXED" == 1 ]]; then
+        NEED_VERIFY_PREP=1
     fi
 fi
 
@@ -64,6 +90,22 @@ if [[ "$NEED_BOXED_PREP" == 1 ]]; then
     )
     if [[ "$FORCE_BOXED" == 1 ]]; then
         BOXED_CMD+=(--force)
+    fi
+fi
+
+VERIFY_CMD=()
+if [[ "$NEED_VERIFY_PREP" == 1 ]]; then
+    VERIFY_CMD=(
+        python tools/verify_teacher_ultrainteract.py
+        --input-jsonl "$BOXED_OUTPUT_JSONL"
+        --output-jsonl "$VERIFIED_OUTPUT_JSONL"
+        --sft-source "$SFT_DATA"
+        --multi-gold-policy "$VERIFY_MULTI_GOLD_POLICY"
+        --num-workers "$VERIFY_WORKERS"
+        --timeout "$VERIFY_TIMEOUT"
+    )
+    if [[ "$FORCE_VERIFY" == 1 || "$FORCE_BOXED" == 1 ]]; then
+        VERIFY_CMD+=(--force)
     fi
 fi
 
@@ -92,6 +134,16 @@ if [[ "$ENSURE_MATH_BOXED" == 1 || "$DATA_SUBSET" == math_boxed ]]; then
         --boxed-max-new-tokens "$BOXED_MAX_NEW_TOKENS"
         --boxed-on-fail "$BOXED_ON_FAIL"
     )
+    if [[ "$VERIFY_WITH_SFT" == 1 ]]; then
+        CMD+=(
+            --verify-with-sft
+            --sft-source "$SFT_DATA"
+            --verified-output-jsonl "$VERIFIED_OUTPUT_JSONL"
+            --verify-multi-gold-policy "$VERIFY_MULTI_GOLD_POLICY"
+            --verify-workers "$VERIFY_WORKERS"
+            --verify-timeout "$VERIFY_TIMEOUT"
+        )
+    fi
 fi
 CMD+=("$@")
 
@@ -99,10 +151,16 @@ if [[ "${DRY_RUN:-0}" == 1 ]]; then
     if [[ "$NEED_BOXED_PREP" == 1 ]]; then
         printf 'Command: '; printf '%q ' "${BOXED_CMD[@]}"; printf '\n'
     fi
+    if [[ "$NEED_VERIFY_PREP" == 1 ]]; then
+        printf 'Command: '; printf '%q ' "${VERIFY_CMD[@]}"; printf '\n'
+    fi
     printf 'Command: '; printf '%q ' "${CMD[@]}"; printf '\n'
     exit 0
 fi
 if [[ "$NEED_BOXED_PREP" == 1 ]]; then
     "${BOXED_CMD[@]}"
+fi
+if [[ "$NEED_VERIFY_PREP" == 1 ]]; then
+    "${VERIFY_CMD[@]}"
 fi
 "${CMD[@]}"
