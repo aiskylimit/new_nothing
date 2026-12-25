@@ -13,6 +13,8 @@
 # MIX=bc5cdr=50-30-20,phee=30-30-40,ddi=20-40-40: with BUCKETS, the parts hold those percents of each dataset's
 # rows, dealt at random every epoch (no easy-to-hard order), adds _mix<MIX>.
 # EPOCHS=5: training epochs; another value adds _e<EPOCHS>.
+# FAMILY=llama: Llama-3.2-1B-Instruct instead, data in processed_data/<domain>/all/llama (tools/qwen_to_llama.py),
+# saved under results/llama3/<domain>/sft_1B_all.
 # Data: processed_data/<domain>/all/qwen and data/<domain>/label_map.tsv. Saved under
 # results/qwen3/<domain>/sft_0.6B_all. Standalone: run9.sh-style GPU and PORT (defaults below).
 
@@ -38,8 +40,12 @@ BASE_PATH=.
 CKPT_NAME="qwen3-0.6B"
 CKPT="Qwen/Qwen3-0.6B"
 [ -d models/Qwen3-0.6B ] && CKPT="models/Qwen3-0.6B"   # local copy from download.txt
+FAMILY=${FAMILY:-qwen} RESULTS=qwen3 SIZE=0.6B
+if [ "${FAMILY}" = llama ]; then
+    CKPT_NAME="llama3.2-1B" CKPT="models/Llama-3.2-1B-Instruct" RESULTS=llama3 SIZE=1B
+fi
 # data
-DATA_DIR="${BASE_PATH}/processed_data/${DOMAIN}/${DATA}/qwen/"
+DATA_DIR="${BASE_PATH}/processed_data/${DOMAIN}/${DATA}/${FAMILY}/"
 [ -f ${DATA_DIR}/train_0.bin ] || { echo "missing ${DATA_DIR}: unpack ${DOMAIN}.zip (run9.sh does)"; exit 1; }
 # hp: one 80GB GPU (B200): micro-batch 16 x GRAD_ACC 2 = effective batch 32, as the general_domain students
 BATCH_SIZE=16
@@ -60,14 +66,14 @@ BUCKETS=${BUCKETS:-0}
 MIX=${MIX:-}
 EVAL_MODE=${EVAL_MODE:-every}   # every: test answers after every epoch; best: only when dev improves
 SEED=${SEED:-42}               # another value adds _seed<SEED> to the save dir
-SAVE_PATH="${BASE_PATH}/results/qwen3/${DOMAIN}/sft_0.6B_${DATA}${DATASET:+_${DATASET}}$([ "${STUDENT_LORA}" != 0 ] && echo "_lora${STUDENT_LORA}")${STUDENT_LR:+_lr${STUDENT_LR}}${TRAIN_ROWS:+_rows$(basename ${TRAIN_ROWS} .json)}$([ "${CURRICULUM}" != 0 ] && echo "_cur${CURRICULUM}")$([ "${BUCKETS}" != 0 ] && echo "_b${BUCKETS}")${MIX:+_mix${MIX//[=,]/}}$([ "${EPOCHS}" != 5 ] && echo "_e${EPOCHS}")$([ "${SEED}" != 42 ] && echo "_seed${SEED}")"
+SAVE_PATH="${BASE_PATH}/results/${RESULTS}/${DOMAIN}/sft_${SIZE}_${DATA}${DATASET:+_${DATASET}}$([ "${STUDENT_LORA}" != 0 ] && echo "_lora${STUDENT_LORA}")${STUDENT_LR:+_lr${STUDENT_LR}}${TRAIN_ROWS:+_rows$(basename ${TRAIN_ROWS} .json)}$([ "${CURRICULUM}" != 0 ] && echo "_cur${CURRICULUM}")$([ "${BUCKETS}" != 0 ] && echo "_b${BUCKETS}")${MIX:+_mix${MIX//[=,]/}}$([ "${EPOCHS}" != 5 ] && echo "_e${EPOCHS}")$([ "${SEED}" != 42 ] && echo "_seed${SEED}")"
 
 OPTS=""
 # model
 OPTS+=" --base-path ${BASE_PATH}"
 OPTS+=" --model-path ${CKPT}"
 OPTS+=" --ckpt-name ${CKPT_NAME}"
-OPTS+=" --model-type qwen"
+OPTS+=" --model-type ${FAMILY}"
 OPTS+=" --n-gpu ${GPUS_PER_NODE}"
 # data
 OPTS+=" --data-dir ${DATA_DIR}"

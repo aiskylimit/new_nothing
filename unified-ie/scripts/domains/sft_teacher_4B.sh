@@ -6,7 +6,10 @@
 #   vietnamese:      ner vlsp2021, re vlsp2020, ee bkee
 # Data: processed_data/<domain>/<folder>/qwen (specific_domain.zip / vietnamese.zip from download.txt) and
 # data/<domain>/label_map.tsv. Saved under results/qwen3/<domain>/sft_4B_<folder>_<dataset>, where
-# bam_0.6B_4B.sh (DOMAIN=<domain>) finds it. Standalone: run9.sh-style GPU and PORT (defaults below).
+# bam_0.6B_4B.sh (DOMAIN=<domain>) finds it.
+# FAMILY=llama: Meta-Llama-3-8B-Instruct instead, data in processed_data/<domain>/<folder>/llama
+# (tools/qwen_to_llama.py), saved under results/llama3/<domain>/sft_8B_<folder>_<dataset>.
+# Standalone: run9.sh-style GPU and PORT (defaults below).
 
 GPUS=(${GPU:-0})
 export CUDA_VISIBLE_DEVICES=$(IFS=,; echo "${GPUS[*]}")
@@ -31,8 +34,12 @@ BASE_PATH=.
 CKPT_NAME="qwen3-4B"
 CKPT="Qwen/Qwen3-4B-Instruct-2507"
 [ -d models/Qwen3-4B-Instruct-2507 ] && CKPT="models/Qwen3-4B-Instruct-2507"   # local copy from download.txt
+FAMILY=${FAMILY:-qwen} RESULTS=qwen3 SIZE=4B
+if [ "${FAMILY}" = llama ]; then
+    CKPT_NAME="llama3-8B" CKPT="models/Meta-Llama-3-8B-Instruct" RESULTS=llama3 SIZE=8B
+fi
 # data
-DATA_DIR="${BASE_PATH}/processed_data/${DOMAIN}/${DATA}/qwen/"
+DATA_DIR="${BASE_PATH}/processed_data/${DOMAIN}/${DATA}/${FAMILY}/"
 [ -f ${DATA_DIR}/train_0.bin ] || { echo "missing ${DATA_DIR}: unpack ${DOMAIN}.zip (run9.sh does)"; exit 1; }
 # hp: one 80GB GPU (B200): micro-batch 8 x GRAD_ACC 4 = effective batch 32, as the general_domain teachers
 BATCH_SIZE=8
@@ -43,7 +50,7 @@ EPOCHS=${EPOCHS:-5}
 # length: the rows were tokenized with --max-prompt-length 480 --max-length 768
 MAX_LENGTH=768
 # runtime
-SAVE_PATH="${BASE_PATH}/results/qwen3/${DOMAIN}/sft_4B_${DATA}_${DATASET}"
+SAVE_PATH="${BASE_PATH}/results/${RESULTS}/${DOMAIN}/sft_${SIZE}_${DATA}_${DATASET}"
 # seed
 SEED=42
 
@@ -53,7 +60,7 @@ OPTS=""
 OPTS+=" --base-path ${BASE_PATH}"
 OPTS+=" --model-path ${CKPT}"
 OPTS+=" --ckpt-name ${CKPT_NAME}"
-OPTS+=" --model-type qwen"
+OPTS+=" --model-type ${FAMILY}"
 OPTS+=" --n-gpu ${GPUS_PER_NODE}"
 # data
 OPTS+=" --data-dir ${DATA_DIR}"

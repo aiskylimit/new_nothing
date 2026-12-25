@@ -40,7 +40,8 @@ def eval_generation_config(args, tokenizer):
         repetition_penalty=args.repetition_penalty,
         max_length=args.max_length,
         min_length=None,
-        eos_token_id=[tokenizer.eos_token_id, 151643],
+        # end of turn, end of text (Llama-3: <|end_of_text|>, Qwen: <|endoftext|>)
+        eos_token_id=[tokenizer.eos_token_id, 128001 if args.model_type == "llama" else 151643],
         pad_token_id=tokenizer.eos_token_id,
         return_dict_in_generate=True,
         output_scores=False

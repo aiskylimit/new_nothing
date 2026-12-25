@@ -207,7 +207,7 @@ class LMTrainDataset(Dataset):
         source_len = 1
         
         prompt = None
-        if self.args.model_type in ["qwen"] and 4294967295 in input_ids:
+        if self.args.model_type in ["qwen", "llama"] and 4294967295 in input_ids:
             source_len = np.where(input_ids==4294967295)[0][0]
             prompt = input_ids[:source_len]
             input_ids = np.concatenate([input_ids[:source_len], input_ids[source_len+1:]], axis=0)
@@ -352,7 +352,7 @@ class LMEvalDataset(Dataset):
         source_len = 1
         
         prompt = None
-        if self.args.model_type in ["qwen"] and 4294967295 in input_ids:
+        if self.args.model_type in ["qwen", "llama"] and 4294967295 in input_ids:
             source_len = np.where(input_ids==4294967295)[0][0]
             prompt = input_ids[:source_len]
             input_ids = np.concatenate([input_ids[:source_len], input_ids[source_len+1:]], axis=0)

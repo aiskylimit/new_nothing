@@ -67,6 +67,10 @@
 #   STUDENT_LORA=0        full fine-tuning of the student; 8 = LoRA rank 8, alpha 16, dropout 0.1, lr 1e-4, the
 #                         student of the EventKD paper; adds _lora<r> to the run dir
 #   STUDENT_LR=           the lr above; a value (e.g. 0.0002) overrides it and adds _lr<value> to the run dir
+#   FAMILY=qwen           llama = Llama-3.2-1B-Instruct student, Meta-Llama-3-8B-Instruct teachers (sft_8B_*, from
+#                         scripts/domains/sft_teacher_4B.sh with FAMILY=llama), data in <DATA>/llama
+#                         (tools/qwen_to_llama.py), span layers 14 16 / 29 32 (same relative depth as
+#                         25 28 / 33 36), saved under results/llama3/<domain>/bam_1B_8B_<DATA>
 #   EPOCHS=5              training epochs; another value adds _e<EPOCHS> to the run dir
 # e.g. KD_SCHEDULE=constant KD_TYPE=sfkl W_SPAN=1.0 bash scripts/general_domain/bam_0.6B_4B.sh ee_v1
 # Standalone; run.sh-style GPU and PORT (defaults below).
@@ -130,8 +134,13 @@ TRAIN_ROWS=${TRAIN_ROWS:-}
 CURRICULUM=${CURRICULUM:-0}
 BUCKETS=${BUCKETS:-0}
 MIX=${MIX:-}
-S_LAYERS=${S_LAYERS:-25 28}
-T_LAYERS=${T_LAYERS:-33 36}
+FAMILY=${FAMILY:-qwen} RESULTS=qwen3 SIZES=0.6B_4B S_DEFAULT="25 28" T_DEFAULT="33 36"
+if [ "${FAMILY}" = llama ]; then
+    RESULTS=llama3 SIZES=1B_8B S_DEFAULT="14 16" T_DEFAULT="29 32"
+    TEACHER_RUNS=${TEACHER_RUNS//sft_4B_/sft_8B_}
+fi
+S_LAYERS=${S_LAYERS:-${S_DEFAULT}}
+T_LAYERS=${T_LAYERS:-${T_DEFAULT}}
 DATASET=${DATASET:-}
 EVAL_MODE=${EVAL_MODE:-every}
 SEED=${SEED:-42}
@@ -147,7 +156,7 @@ fi
 TEACHERS=${TEACHERS:-}
 if [ -z "${TEACHERS}" ]; then
     for t in ${TEACHER_RUNS}; do
-        lora=$(python tools/best_lora.py ${TEACHER_HOME:-${BASE_PATH}/results/qwen3/${DOMAIN}}/${t#*=}) || exit 1
+        lora=$(python tools/best_lora.py ${TEACHER_HOME:-${BASE_PATH}/results/${RESULTS}/${DOMAIN}}/${t#*=}) || exit 1
         TEACHERS+="${TEACHERS:+,}${t%%=*}=${lora}"
     done
 fi
@@ -159,8 +168,12 @@ CKPT="Qwen/Qwen3-0.6B"
 TEACHER_CKPT_NAME="qwen3-4B"
 TEACHER_CKPT="Qwen/Qwen3-4B-Instruct-2507"
 [ -d models/Qwen3-4B-Instruct-2507 ] && TEACHER_CKPT="models/Qwen3-4B-Instruct-2507"
+if [ "${FAMILY}" = llama ]; then
+    CKPT_NAME="llama3.2-1B" CKPT="models/Llama-3.2-1B-Instruct"
+    TEACHER_CKPT_NAME="llama3-8B" TEACHER_CKPT="models/Meta-Llama-3-8B-Instruct"
+fi
 # data (folders added after the first processed_data.zip, like mt_v2, come out of the zip here)
-DATA_DIR="${BASE_PATH}/processed_data/${DOMAIN}/${DATA}/qwen/"
+DATA_DIR="${BASE_PATH}/processed_data/${DOMAIN}/${DATA}/${FAMILY}/"
 if [ ! -f ${DATA_DIR}/train_0.bin ]; then
     [ "${DOMAIN}" = general_domain ] || { echo "missing ${DATA_DIR}: unpack ${DOMAIN}.zip (run9.sh does)"; exit 1; }
     python tools/unpack_data.py ${DATA} || exit 1
@@ -178,7 +191,7 @@ EPOCHS=${EPOCHS:-5}
 MAX_LENGTH=768
 # runtime
 RUN=${KD_TYPE}_${KD_SCHEDULE}$([ "${KD_SCHEDULE}" = constant ] && echo "_kd${KD_RATIO}")$([ "${KD_TOKEN_WEIGHT}" = teacher ] && echo "_tw")$([ "${KD_TOKEN_WEIGHT}" = trust ] && echo "_trust")$([ "${KD_TOKEN_WEIGHT}" = trust_bern ] && echo "_trustb")$([ "${KD_TOKEN_WEIGHT}" = trust_hard ] && echo "_trusth")$([ "${TRUST_POW}" != 1 ] && echo "_tpow${TRUST_POW}")$([ "${KD_GAP}" != none ] && echo "_kdgap${KD_GAP}")_span${W_SPAN}$([ "${W_SPAN}" != 0 ] && echo "_${SPAN_LOCATE}")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_SCHEDULE}" = constant ] && echo "_spanconst")$([ "${W_SPAN}" != 0 ] && [ "${SPAN_DIST}" != mse ] && echo "_${SPAN_DIST}")${SUBSET:+_subset${SUBSET}}$([ "${MTO}" != none ] && echo "_mto${MTO}")$([ "${MTO}" = fairgrad ] && echo "${FAIRGRAD_ALPHA}")$([ "${W_FDD}" != 0 ] && echo "_fdd${W_FDD}")
-[ "${S_LAYERS}" != "25 28" ] || [ "${T_LAYERS}" != "33 36" ] && RUN+="_L${S_LAYERS// /-}to${T_LAYERS// /-}"
+[ "${S_LAYERS}" != "${S_DEFAULT}" ] || [ "${T_LAYERS}" != "${T_DEFAULT}" ] && RUN+="_L${S_LAYERS// /-}to${T_LAYERS// /-}"
 [ -n "${TRAIN_ROWS}" ] && RUN+="_rows$(basename ${TRAIN_ROWS} .json)"
 [ "${CURRICULUM}" != 0 ] && RUN+="_cur${CURRICULUM}"
 [ "${BUCKETS}" != 0 ] && RUN+="_b${BUCKETS}"
@@ -187,7 +200,7 @@ RUN=${KD_TYPE}_${KD_SCHEDULE}$([ "${KD_SCHEDULE}" = constant ] && echo "_kd${KD_
 [ -n "${STUDENT_LR:-}" ] && RUN+="_lr${STUDENT_LR}"
 [ "${EPOCHS}" != 5 ] && RUN+="_e${EPOCHS}"
 [ "${SEED}" != 42 ] && RUN+="_seed${SEED}"
-SAVE_PATH="${BASE_PATH}/results/qwen3/${DOMAIN}/bam_0.6B_4B_${DATA}${DATASET:+_${DATASET}}/${RUN}"
+SAVE_PATH="${BASE_PATH}/results/${RESULTS}/${DOMAIN}/bam_${SIZES}_${DATA}${DATASET:+_${DATASET}}/${RUN}"
 
 OPTS=""
 # model
@@ -197,7 +210,7 @@ OPTS+=" --ckpt-name ${CKPT_NAME}"
 OPTS+=" --teacher-model-path ${TEACHER_CKPT}"
 OPTS+=" --teacher-ckpt-name ${TEACHER_CKPT_NAME}"
 OPTS+=" --teacher-peft-paths ${TEACHERS}"
-OPTS+=" --model-type qwen"
+OPTS+=" --model-type ${FAMILY}"
 OPTS+=" --n-gpu ${GPUS_PER_NODE}"
 # data
 OPTS+=" --data-dir ${DATA_DIR}"
