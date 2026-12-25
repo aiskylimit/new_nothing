@@ -1,14 +1,17 @@
 #! /bin/bash
-# Table 5 (ablation) with one setting for every row and domain: CSD, constant KD 0.9, lr 3e-4, span weight 1.0 on
-# layers 25 28 / 33 36, soft gate, 2000 rows per dataset, 10 epochs, LoRA r8, H200 teachers, seed 42.
-#   span loss  gate    bio     vn      general
-#   yes        yes     here    run31   run31      *_eventkd_csd_trust_lr3e-4
-#   yes        no      here    here    run37      *_eventkd_csd_lr3e-4
-#   no         yes     here    here    run37      *_csd_trust_lr3e-4
-#   no         no      here    here    here       *_csd_lr3e-4
-# all named <domain>_sel_random_shuf_e10_...
-# 8 jobs, ~45 GPU hours, ~24 h on GPUs 2 and 3 (GPUS="..." picks others); the four bio jobs come first (~7 h).
-# Each GPU first waits for its run37 and run38 queues to end, so start those before this one.
+# Table 5 (ablation), each domain at the setting of its best Ours run so far; the four rows of a domain differ only
+# in the span loss and the gate. CSD, constant KD 0.9, 2000 rows per dataset, 10 epochs, LoRA r8, H200 teachers, seed 42.
+#   domain    gate            lr     span weight   Ours
+#   bio       Bernoulli       2e-4   1.0           68.64   all four rows done (run24 and before)
+#   vn        hard            5e-4   2.0           55.31   vn_sel_random_shuf_e10_eventkd_csd_trusth_lr5e-4_span2
+#   general   soft            3e-4   1.0           53.90   general_sel_random_shuf_e10_eventkd_csd_trust_lr3e-4
+# The 6 missing rows (<domain>_sel_random_shuf_e10_...):
+#   span loss, no gate   vn eventkd_csd_lr5e-4_span2    general eventkd_csd_lr3e-4
+#   gate, no span loss   vn csd_trusth_lr5e-4           general csd_trust_lr3e-4
+#   neither (CSD)        vn csd_lr5e-4                  general csd_lr3e-4      (so far only at lr 2e-4)
+# ~57 GPU hours, ~31 h on GPUs 2 and 3 (GPUS="..." picks others); vn is complete after ~18 h.
+# run37 has the first four too: while its queues run, this script starts only the two CSD jobs. Each GPU first
+# waits for its run37 and run38 queues to end.
 # A job whose console log already holds a finished run (WorkerState.SUCCEEDED) is skipped; FORCE=1 runs it again.
 # results: grep 'RESULT test' log2/<job>.log   (epoch 9)
 # SMOKE=1 bash run39.sh: every job trains 2 optimizer steps on 64 rows, saves, scores 16 dev and 16 test rows,
@@ -103,19 +106,24 @@ add () {  # add <minutes> <log name> <env and command>
     JOBS[$best]+="$2|$3;"
     LOAD[$best]=$((LOAD[$best] + $1))
 }
-BASE="STUDENT_LORA=8 KD_SCHEDULE=constant KD_RATIO=0.9 KD_TYPE=csd STUDENT_LR=0.0003 EPOCHS=10 CURRICULUM=0"
-BIO="${BASE} TRAIN_ROWS=${BIO_SEL} ${DENV[bio]}"
-VN="${BASE} TRAIN_ROWS=${VN_SEL} ${DENV[vn]}"
-GEN="${BASE} TRAIN_ROWS=${GEN_SEL} ${DENV[general]}"
+BASE="STUDENT_LORA=8 KD_SCHEDULE=constant KD_RATIO=0.9 KD_TYPE=csd EPOCHS=10 CURRICULUM=0"
+VN="${BASE} STUDENT_LR=0.0005 TRAIN_ROWS=${VN_SEL} ${DENV[vn]}"
+GEN="${BASE} STUDENT_LR=0.0003 TRAIN_ROWS=${GEN_SEL} ${DENV[general]}"
 SEL=sel_random_shuf_e10
-add 210 bio_${SEL}_eventkd_csd_trust_lr3e-4 "${BIO} W_SPAN=1.0 KD_TOKEN_WEIGHT=trust ${BAM} all"
-add 210 bio_${SEL}_csd_lr3e-4 "${BIO} W_SPAN=0 ${BAM} all"
-add 210 bio_${SEL}_eventkd_csd_lr3e-4 "${BIO} W_SPAN=1.0 ${BAM} all"
-add 210 bio_${SEL}_csd_trust_lr3e-4 "${BIO} W_SPAN=0 KD_TOKEN_WEIGHT=trust ${BAM} all"
+RUN37=0
+if [ "${SMOKE:-0}" != 1 ] && pgrep -f '[.]run37_gpu' > /dev/null; then
+    RUN37=1
+    echo "run37 is running and has the span loss and gate rows; only the two CSD jobs start here"
+fi
+# this order puts the vn jobs first on the second GPU
+[ ${RUN37} = 1 ] || add 790 general_${SEL}_eventkd_csd_lr3e-4 "${GEN} W_SPAN=1.0 ${BAM} mt_v2"
+add 350 vn_${SEL}_csd_lr5e-4 "${VN} W_SPAN=0 ${BAM} all"
+if [ ${RUN37} = 0 ]; then
+    add 350 vn_${SEL}_eventkd_csd_lr5e-4_span2 "${VN} W_SPAN=2.0 ${BAM} all"
+    add 350 vn_${SEL}_csd_trusth_lr5e-4 "${VN} W_SPAN=0 KD_TOKEN_WEIGHT=trust_hard ${BAM} all"
+    add 790 general_${SEL}_csd_trust_lr3e-4 "${GEN} W_SPAN=0 KD_TOKEN_WEIGHT=trust ${BAM} mt_v2"
+fi
 add 790 general_${SEL}_csd_lr3e-4 "${GEN} W_SPAN=0 ${BAM} mt_v2"
-add 350 vn_${SEL}_csd_lr3e-4 "${VN} W_SPAN=0 ${BAM} all"
-add 350 vn_${SEL}_eventkd_csd_lr3e-4 "${VN} W_SPAN=1.0 ${BAM} all"
-add 350 vn_${SEL}_csd_trust_lr3e-4 "${VN} W_SPAN=0 KD_TOKEN_WEIGHT=trust ${BAM} all"
 
 QUEUE_LOGS=() QUEUE_PIDS=()
 for gpu in "${GPU_LIST[@]}"; do
