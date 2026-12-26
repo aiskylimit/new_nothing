@@ -27,10 +27,12 @@ SKIP_FIDELITY="${SKIP_FIDELITY:-0}"
 SKIP_UNSEEN="${SKIP_UNSEEN:-0}"
 SKIP_EFFICIENCY="${SKIP_EFFICIENCY:-0}"
 SKIP_INFERENCE_BENCH="${SKIP_INFERENCE_BENCH:-0}"
+SKIP_TREC_KENDALL="${SKIP_TREC_KENDALL:-0}"
+TOP_K="${TOP_K:-100}"
 SKIP_APPENDIX="${SKIP_APPENDIX:-0}"
 
 if [[ "$SKIP_MOTIVATION" != "1" ]]; then
-    echo ">>> [1/5] Motivation tables (BERT, BGE-M3, Qwen3 across all 6 STS tasks)"
+    echo ">>> [1/6] Motivation tables (BERT, BGE-M3, Qwen3 across all 6 STS tasks)"
     "$PYTHON_BIN" -u analysis/run_motivation.py \
         --models bert bgem3 qwen3 \
         --data_path "$DATA_PATH" \
@@ -44,7 +46,7 @@ if [[ "$SKIP_MOTIVATION" != "1" ]]; then
 fi
 
 if [[ "$SKIP_FIDELITY" != "1" ]]; then
-    echo ">>> [2/5] Analysis 1 tables: Prefix-to-Full Similarity & Neighborhood Fidelity (BGE-M3)"
+    echo ">>> [2/6] Analysis 1 tables: Truncation vs Full-Dim Spearman across ALL 6 STS tasks (BGE-M3)"
     "$PYTHON_BIN" -u analysis/run_similarity_fidelity.py \
         --models bgem3 \
         --eval_data_dir "$EVAL_DATA_DIR" \
@@ -56,7 +58,7 @@ if [[ "$SKIP_FIDELITY" != "1" ]]; then
 fi
 
 if [[ "$SKIP_UNSEEN" != "1" ]]; then
-    echo ">>> [3/5] Analysis 2 tables: Unseen / Arbitrary Truncation Dims (BGE-M3, ALL 13 tasks, ALL 5 methods)"
+    echo ">>> [3/6] Analysis 2 tables: Unseen / Arbitrary Truncation Dims (BGE-M3, ALL 13 tasks, ALL 5 methods)"
     "$PYTHON_BIN" -u analysis/run_unseen_dims.py \
         --model bgem3 \
         --unseen_dims 24 48 96 192 384 \
@@ -69,21 +71,41 @@ if [[ "$SKIP_UNSEEN" != "1" ]]; then
 fi
 
 if [[ "$SKIP_EFFICIENCY" != "1" ]]; then
-    echo ">>> [4/5] Analysis 3 tables: Efficiency & Scaling + Inference Latency"
-    INF_FLAG=()
+    echo ">>> [4/6] Analysis 3 tables: Fair Efficiency & Scaling + 20k QuoraRetrieval Inference Latency (BGE-M3)"
+    EFF_FLAGS=()
+    if [[ "${SKIP_TRAIN_BENCH:-0}" == "1" ]]; then
+        EFF_FLAGS+=(--skip_train_bench)
+    fi
     if [[ "$SKIP_INFERENCE_BENCH" == "1" ]]; then
-        INF_FLAG+=(--skip_inference_bench)
+        EFF_FLAGS+=(--skip_inference_bench)
     fi
     "$PYTHON_BIN" -u analysis/run_efficiency.py \
+        --models bgem3 \
+        --data_path "$DATA_PATH" \
         --eval_data_dir "$EVAL_DATA_DIR" \
+        --pca_samples "$PCA_SAMPLES" \
+        --inf_num_texts "${INF_NUM_TEXTS:-20000}" \
         --device "$DEVICE" \
         --seed "$SEED" \
         --output_dir "$OUT_DIR" \
-        "${INF_FLAG[@]}"
+        "${EFF_FLAGS[@]}"
+fi
+
+if [[ "$SKIP_TREC_KENDALL" != "1" ]]; then
+    echo ">>> [5/6] TREC-COVID Top-${TOP_K} Kendall's tau (BGE-M3)"
+    "$PYTHON_BIN" -u analysis/run_trec_kendall.py \
+        --models bgem3 \
+        --eval_data_dir "$EVAL_DATA_DIR" \
+        --top_k "$TOP_K" \
+        --eval_batch_size "$EVAL_BATCH_SIZE" \
+        --eval_max_length "$EVAL_MAX_LENGTH" \
+        --device "$DEVICE" \
+        --seed "$SEED" \
+        --output_dir "$OUT_DIR"
 fi
 
 if [[ "$SKIP_APPENDIX" != "1" ]]; then
-    echo ">>> [5/5] Appendix & Main/Ablation CSV, Markdown & LaTeX tables"
+    echo ">>> [6/6] Appendix & Main/Ablation CSV, Markdown & LaTeX tables"
     "$PYTHON_BIN" -u analysis/run_appendix_tables.py \
         --output_dir "$OUT_DIR"
 fi

@@ -99,6 +99,8 @@ def resolve_checkpoint(repo_root: Path, model_key: str, method: str, *, require_
     for c in cands:
         if _is_complete_result_dir(c):
             return c
+    if require_complete:
+        return None
     for c in cands:
         if c.is_dir() and any((c / marker).exists() for marker in CHECKPOINT_MARKERS):
             return c

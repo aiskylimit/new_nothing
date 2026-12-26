@@ -299,23 +299,122 @@ def format_duration(seconds):
     return f"{seconds:.2f}s ({seconds / 60.0:.2f} min)"
 
 
-def log_train_summary(logger, device, train_seconds, total_samples, total_batches, output_dir=None, *, step_seconds=None):
-    """Log total training duration, average throughput (it/s and samples/s), and peak CUDA VRAM."""
+class TrainingMemoryTracker:
+    """Zero-sync host-counter tracker for global peak and per-step average CUDA VRAM."""
+
+    def __init__(self, device):
+        self.device = device
+        self.enabled = (device.type == "cuda") and torch.cuda.is_available()
+        self.steps = 0
+        self.global_peak_alloc_bytes = 0
+        self.global_peak_reserved_bytes = 0
+        self.sum_step_peak_alloc_bytes = 0
+        self.sum_step_peak_reserved_bytes = 0
+        self.sum_end_alloc_bytes = 0
+        self.sum_end_reserved_bytes = 0
+        if self.enabled:
+            torch.cuda.reset_peak_memory_stats(self.device)
+
+    def begin_step(self):
+        if self.enabled:
+            torch.cuda.reset_peak_memory_stats(self.device)
+
+    def end_step(self):
+        if not self.enabled:
+            return
+        step_peak_alloc = int(torch.cuda.max_memory_allocated(self.device))
+        step_peak_res = int(torch.cuda.max_memory_reserved(self.device))
+        end_alloc = int(torch.cuda.memory_allocated(self.device))
+        end_res = int(torch.cuda.memory_reserved(self.device))
+        if step_peak_alloc > self.global_peak_alloc_bytes:
+            self.global_peak_alloc_bytes = step_peak_alloc
+        if step_peak_res > self.global_peak_reserved_bytes:
+            self.global_peak_reserved_bytes = step_peak_res
+        self.sum_step_peak_alloc_bytes += step_peak_alloc
+        self.sum_step_peak_reserved_bytes += step_peak_res
+        self.sum_end_alloc_bytes += end_alloc
+        self.sum_end_reserved_bytes += end_res
+        self.steps += 1
+
+    def stats_mb(self):
+        if not self.enabled:
+            return None
+        to_mb = 1.0 / (1024.0 ** 2)
+        if self.steps == 0:
+            peak_alloc = float(torch.cuda.max_memory_allocated(self.device)) * to_mb
+            peak_res = float(torch.cuda.max_memory_reserved(self.device)) * to_mb
+            return {
+                "peak_vram_allocated_mb": round(peak_alloc, 2),
+                "peak_vram_reserved_mb": round(peak_res, 2),
+                "avg_step_peak_vram_allocated_mb": None,
+                "avg_step_peak_vram_reserved_mb": None,
+                "avg_end_vram_allocated_mb": None,
+                "avg_end_vram_reserved_mb": None,
+                "memory_tracked_steps": 0,
+            }
+        n = float(self.steps)
+        return {
+            "peak_vram_allocated_mb": round(self.global_peak_alloc_bytes * to_mb, 2),
+            "peak_vram_reserved_mb": round(self.global_peak_reserved_bytes * to_mb, 2),
+            "avg_step_peak_vram_allocated_mb": round((self.sum_step_peak_alloc_bytes / n) * to_mb, 2),
+            "avg_step_peak_vram_reserved_mb": round((self.sum_step_peak_reserved_bytes / n) * to_mb, 2),
+            "avg_end_vram_allocated_mb": round((self.sum_end_alloc_bytes / n) * to_mb, 2),
+            "avg_end_vram_reserved_mb": round((self.sum_end_reserved_bytes / n) * to_mb, 2),
+            "memory_tracked_steps": int(self.steps),
+        }
+
+
+def log_train_summary(
+    logger,
+    device,
+    train_seconds,
+    total_samples,
+    total_batches,
+    output_dir=None,
+    *,
+    step_seconds=None,
+    memory_stats=None,
+    pca_init_seconds=None,
+):
+    """Log training duration, throughput, peak/average CUDA VRAM, and optional PCA init time."""
     if device.type == "cuda":
         torch.cuda.synchronize(device)
-        peak_alloc_mb = torch.cuda.max_memory_allocated(device) / (1024.0 ** 2)
-        peak_reserved_mb = torch.cuda.max_memory_reserved(device) / (1024.0 ** 2)
+        gpu_name = torch.cuda.get_device_name(device)
+        if memory_stats is None:
+            peak_alloc_mb = torch.cuda.max_memory_allocated(device) / (1024.0 ** 2)
+            peak_reserved_mb = torch.cuda.max_memory_reserved(device) / (1024.0 ** 2)
+            avg_step_peak_alloc_mb = None
+            avg_step_peak_reserved_mb = None
+            avg_end_alloc_mb = None
+            avg_end_reserved_mb = None
+            tracked_steps = 0
+        else:
+            peak_alloc_mb = memory_stats.get("peak_vram_allocated_mb")
+            peak_reserved_mb = memory_stats.get("peak_vram_reserved_mb")
+            avg_step_peak_alloc_mb = memory_stats.get("avg_step_peak_vram_allocated_mb")
+            avg_step_peak_reserved_mb = memory_stats.get("avg_step_peak_vram_reserved_mb")
+            avg_end_alloc_mb = memory_stats.get("avg_end_vram_allocated_mb")
+            avg_end_reserved_mb = memory_stats.get("avg_end_vram_reserved_mb")
+            tracked_steps = int(memory_stats.get("memory_tracked_steps", 0))
     else:
-        peak_alloc_mb = None
-        peak_reserved_mb = None
+        gpu_name = "CPU"
+        peak_alloc_mb = peak_reserved_mb = None
+        avg_step_peak_alloc_mb = avg_step_peak_reserved_mb = None
+        avg_end_alloc_mb = avg_end_reserved_mb = None
+        tracked_steps = 0
 
     measure_seconds = float(train_seconds if step_seconds is None else step_seconds)
     safe_seconds = max(measure_seconds, 1e-9)
     iters_per_sec = float(total_batches) / safe_seconds
     samples_per_sec = float(total_samples) / safe_seconds
+    pca_s = float(pca_init_seconds) if pca_init_seconds is not None else 0.0
+    total_with_pca = float(train_seconds) + pca_s
 
     logger.info("Total training time: %s (pure train steps: %s)",
                 format_duration(train_seconds), format_duration(measure_seconds))
+    if pca_init_seconds is not None and pca_s > 0.0:
+        logger.info("PCA init time: %s | Total training + PCA time: %s",
+                    format_duration(pca_s), format_duration(total_with_pca))
     logger.info(
         "Avg training speed: %.2f it/s | Throughput: %.2f samples/s (total_iters=%d, total_samples=%d)",
         iters_per_sec, samples_per_sec, int(total_batches), int(total_samples),
@@ -326,18 +425,48 @@ def log_train_summary(logger, device, train_seconds, total_samples, total_batche
             peak_alloc_mb / 1024.0, peak_alloc_mb,
             peak_reserved_mb / 1024.0, peak_reserved_mb,
         )
+        if avg_step_peak_alloc_mb is not None:
+            logger.info(
+                "Avg step-peak VRAM (incl. activations, %d steps): allocated=%.2f GB (%.1f MB) | reserved=%.2f GB (%.1f MB)",
+                tracked_steps,
+                avg_step_peak_alloc_mb / 1024.0, avg_step_peak_alloc_mb,
+                avg_step_peak_reserved_mb / 1024.0, avg_step_peak_reserved_mb,
+            )
+        if avg_end_alloc_mb is not None:
+            logger.info(
+                "Avg steady-state VRAM (end of step, %d steps): allocated=%.2f GB (%.1f MB) | reserved=%.2f GB (%.1f MB)",
+                tracked_steps,
+                avg_end_alloc_mb / 1024.0, avg_end_alloc_mb,
+                avg_end_reserved_mb / 1024.0, avg_end_reserved_mb,
+            )
     else:
         logger.info("Peak training VRAM: N/A (CPU)")
 
     summary = {
+        "gpu_name": gpu_name,
         "total_train_seconds": round(float(train_seconds), 2),
         "train_step_seconds": round(measure_seconds, 2),
+        "pca_init_seconds": round(pca_s, 2) if pca_init_seconds is not None else 0.0,
+        "total_train_with_pca_seconds": round(total_with_pca, 2),
         "total_iterations": int(total_batches),
         "total_samples": int(total_samples),
         "iterations_per_sec": round(iters_per_sec, 2),
         "samples_per_sec": round(samples_per_sec, 2),
         "peak_vram_allocated_mb": round(peak_alloc_mb, 2) if peak_alloc_mb is not None else None,
         "peak_vram_reserved_mb": round(peak_reserved_mb, 2) if peak_reserved_mb is not None else None,
+        "avg_step_peak_vram_allocated_mb": (
+            round(avg_step_peak_alloc_mb, 2) if avg_step_peak_alloc_mb is not None else None
+        ),
+        "avg_step_peak_vram_reserved_mb": (
+            round(avg_step_peak_reserved_mb, 2) if avg_step_peak_reserved_mb is not None else None
+        ),
+        "avg_end_vram_allocated_mb": (
+            round(avg_end_alloc_mb, 2) if avg_end_alloc_mb is not None else None
+        ),
+        "avg_end_vram_reserved_mb": (
+            round(avg_end_reserved_mb, 2) if avg_end_reserved_mb is not None else None
+        ),
+        "memory_tracked_steps": int(tracked_steps),
     }
     if output_dir is not None:
         write_json(Path(output_dir) / "training_summary.json", summary)

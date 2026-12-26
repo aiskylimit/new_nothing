@@ -209,17 +209,18 @@ def write_markdown_and_latex_tables(
         best = [max(r[i] for r in rows_data) for i in range(1, 6)]
         for mk, sts, ret, cls, l3, avg, note in rows_data:
             lbl = METHOD_LABELS[mk]["short_label"]
+            lbl_md = f"**{lbl}**" if mk == "flag_mrl" else lbl
+            lbl_tex = f"\\textbf{{{lbl}}}" if mk == "flag_mrl" else lbl
+            val_cells_tex = []
+            for v, b in zip((sts, ret, cls, l3, avg), best):
+                val_cells_tex.append(f"\\textbf{{{v:.2f}}}" if v == b else f"{v:.2f}")
             md.append(
-                f"| {'**' + lbl + '**' if mk == 'flag_mrl' else lbl} | "
+                f"| {lbl_md} | "
                 f"{_fmt_num(sts, sts == best[0])} | {_fmt_num(ret, ret == best[1])} | "
                 f"{_fmt_num(cls, cls == best[2])} | {_fmt_num(l3, l3 == best[3])} | "
                 f"{_fmt_num(avg, avg == best[4])} | {note} |"
             )
-            tex.append(
-                f"{'\\textbf{' + lbl + '}' if mk == 'flag_mrl' else lbl} & "
-                + " & ".join(f"\\textbf{{{v:.2f}}}" if v == b else f"{v:.2f}" for v, b in zip((sts, ret, cls, l3, avg), best))
-                + r" \\"
-            )
+            tex.append(f"{lbl_tex} & " + " & ".join(val_cells_tex) + r" \\")
         md.append("")
         tex.extend([r"\bottomrule\end{tabular}\end{table}", ""])
 
