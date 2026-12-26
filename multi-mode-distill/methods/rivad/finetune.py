@@ -224,7 +224,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
     log_time = 0.0
 
     def _run_block(block_mode: str, block_steps: int, decision_log: dict):
-        nonlocal completed_steps, block_idx, reference_eval_step, log_micro_count, log_time
+        nonlocal completed_steps, block_idx, reference_eval_step, log_loss_sum, log_micro_count, log_time
 
         # Refresh frozen reference teacher at current checkpoint right before self_distill.
         if block_mode == "self_distill" and reference_model is not None and completed_steps > 0:
