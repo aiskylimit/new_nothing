@@ -34,7 +34,13 @@ from utils.data_preparation import (
     validate_training_data_args,
 )
 from utils.model_paths import resolve_local_model
-from utils.mteb_eval import add_eval_args, log_eval_summary, log_train_summary, validate_eval_args
+from utils.mteb_eval import (
+    TrainingMemoryTracker,
+    add_eval_args,
+    log_eval_summary,
+    log_train_summary,
+    validate_eval_args,
+)
 from utils.scheduling import add_scheduler_args, build_scheduler, validate_scheduler_args
 
 
@@ -283,8 +289,16 @@ def train(args) -> FlagMRL3TextModel:
     amp_dtype = torch.bfloat16 if precision == "bf16" else torch.float16
     scaler = torch.amp.GradScaler("cuda", enabled=precision == "fp16")
 
+    pca_init_seconds = 0.0
     if args.u_init == "pca":
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        pca_t0 = perf_counter()
         calibrate_pca_basis(model, loader, device, amp_dtype, amp_enabled, args.pca_samples, logger)
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        pca_init_seconds = perf_counter() - pca_t0
+        logger.info("PCA calibration time: %.2fs", pca_init_seconds)
 
     optimizer = build_encoder_optimizer(encoder, args.lr, args.weight_decay)
     steps_per_epoch = len(loader) - int(len(loader.dataset) % args.batch_size == 1)
@@ -304,8 +318,8 @@ def train(args) -> FlagMRL3TextModel:
     )
 
     if device.type == "cuda":
-        torch.cuda.reset_peak_memory_stats(device)
         torch.cuda.synchronize(device)
+    mem_tracker = TrainingMemoryTracker(device)
     train_start = perf_counter()
 
     configuration = {
@@ -345,6 +359,7 @@ def train(args) -> FlagMRL3TextModel:
                     continue
 
                 global_step += 1
+                mem_tracker.begin_step()
                 optimizer.zero_grad(set_to_none=True)
                 with torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_enabled):
                     e_q = model.encode(q_inputs)
@@ -374,6 +389,7 @@ def train(args) -> FlagMRL3TextModel:
                 else:
                     skipped_steps += 1
                     u_logs = basis.step_basis(None, eta_u=0.0)
+                mem_tracker.end_step()
 
                 batches += 1
                 total_samples += int(e_q.size(0))
@@ -446,6 +462,8 @@ def train(args) -> FlagMRL3TextModel:
         global_step,
         output_dir=output_dir,
         step_seconds=train_step_seconds,
+        memory_stats=mem_tracker.stats_mb(),
+        pca_init_seconds=pca_init_seconds,
     )
 
     if args.run_eval:

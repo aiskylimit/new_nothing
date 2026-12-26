@@ -44,7 +44,7 @@ if [[ "$SKIP_MOTIVATION" != "1" ]]; then
 fi
 
 if [[ "$SKIP_FIDELITY" != "1" ]]; then
-    echo ">>> [2/5] Analysis 1 tables: Prefix-to-Full Similarity & Neighborhood Fidelity (BGE-M3)"
+    echo ">>> [2/5] Analysis 1 tables: Truncation vs Full-Dim Spearman across ALL 6 STS tasks (BGE-M3)"
     "$PYTHON_BIN" -u analysis/run_similarity_fidelity.py \
         --models bgem3 \
         --eval_data_dir "$EVAL_DATA_DIR" \
@@ -69,17 +69,24 @@ if [[ "$SKIP_UNSEEN" != "1" ]]; then
 fi
 
 if [[ "$SKIP_EFFICIENCY" != "1" ]]; then
-    echo ">>> [4/5] Analysis 3 tables: Efficiency & Scaling + Inference Latency"
-    INF_FLAG=()
+    echo ">>> [4/5] Analysis 3 tables: Fair Efficiency & Scaling + 20k QuoraRetrieval Inference Latency (BGE-M3)"
+    EFF_FLAGS=()
+    if [[ "${SKIP_TRAIN_BENCH:-0}" == "1" ]]; then
+        EFF_FLAGS+=(--skip_train_bench)
+    fi
     if [[ "$SKIP_INFERENCE_BENCH" == "1" ]]; then
-        INF_FLAG+=(--skip_inference_bench)
+        EFF_FLAGS+=(--skip_inference_bench)
     fi
     "$PYTHON_BIN" -u analysis/run_efficiency.py \
+        --models bgem3 \
+        --data_path "$DATA_PATH" \
         --eval_data_dir "$EVAL_DATA_DIR" \
+        --pca_samples "$PCA_SAMPLES" \
+        --inf_num_texts "${INF_NUM_TEXTS:-20000}" \
         --device "$DEVICE" \
         --seed "$SEED" \
         --output_dir "$OUT_DIR" \
-        "${INF_FLAG[@]}"
+        "${EFF_FLAGS[@]}"
 fi
 
 if [[ "$SKIP_APPENDIX" != "1" ]]; then

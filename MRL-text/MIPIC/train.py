@@ -13,7 +13,9 @@ if __package__ in {None, ""}:
 import numpy as np
 import torch
 
-from utils.mteb_eval import add_eval_args, log_eval_summary, log_train_summary, validate_eval_args
+from utils.mteb_eval import (
+    TrainingMemoryTracker, add_eval_args, log_eval_summary, log_train_summary, validate_eval_args,
+)
 from utils.model_paths import load_fp32_encoder, resolve_local_model
 from utils.scheduling import add_scheduler_args, build_scheduler, validate_scheduler_args
 
@@ -231,8 +233,7 @@ def train(args):
     optimizer_steps = 0
     total_samples = total_batches = 0
     train_step_seconds = 0.0
-    if device.type == "cuda":
-        torch.cuda.reset_peak_memory_stats(device)
+    mem_tracker = TrainingMemoryTracker(device)
     train_start = perf_counter()
     with (output_dir / "training_metrics.jsonl").open("w") as metrics_log:
         for epoch in range(args.epochs):
@@ -241,6 +242,7 @@ def train(args):
             loss_sum, batches, skipped_steps = 0.0, 0, 0
             epoch_start = perf_counter()
             for batch in loader:
+                mem_tracker.begin_step()
                 optimizer.zero_grad(set_to_none=True)
                 first, second = batch_inputs(batch, 1, device), batch_inputs(batch, 2, device)
                 loss, losses, contrastive, forward_precision = stable_batch_loss(
@@ -261,6 +263,7 @@ def train(args):
                     scheduler.step()
                 else:
                     skipped_steps += 1
+                mem_tracker.end_step()
                 values = {key: float(value.detach()) if torch.is_tensor(value) else float(value)
                           for key, value in losses.items()}
                 values.update(loss=float(loss.detach()), contrastive_loss=float(contrastive.detach()),
@@ -293,7 +296,8 @@ def train(args):
         torch.cuda.synchronize(device)
     train_seconds = perf_counter() - train_start
     log_train_summary(logger, device, train_seconds, total_samples, total_batches,
-                      output_dir=output_dir, step_seconds=train_step_seconds)
+                      output_dir=output_dir, step_seconds=train_step_seconds,
+                      memory_stats=mem_tracker.stats_mb())
     if args.run_eval:
         from MIPIC.eval import evaluate_model
         optimizer.zero_grad(set_to_none=True)
