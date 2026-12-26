@@ -1,23 +1,3 @@
-"""Analysis 3: Controlled Efficiency Benchmark (Train Time, Peak VRAM, 20k QuoraRetrieval Inference).
-
-Replaces log scraping with a single fair, controlled benchmark harness:
-  1. Training time & Peak VRAM:
-     - All 5 methods run on the EXACT same pre-fetched Quora batches and identical precision (bf16 on
-       BF16 GPUs), identical AdamW no-decay rules, identical clip_grad_norm_(1.0), and zero per-step
-       GPU->CPU sync or logging inside the timed loop.
-     - Explicit AdamW warmup steps ensure optimizer states (exp_avg, exp_avg_sq) are allocated before
-       timing & peak memory measurement.
-     - Reports both real-batch peak VRAM and worst-case fixed seq_len=256 peak VRAM.
-     - Explicitly times NOMAD's one-time PCA calibration and adds it to Est. 1-Epoch Total time.
-  2. Inference latency on 20,000 QuoraRetrieval texts:
-     - Loads the exact canonical evaluated checkpoints (simultaneously when VRAM allows).
-     - Warmups every model before timing, then runs randomized interleaved rounds with CUDA Events.
-     - Pre-slices SpecMRL basis[:m, :] fairly like NOMAD U[:, :m] for fixed-budget m=64, AND measures
-       flexible full-rotation mode (h @ basis_full / h @ U_full) separately.
-     - Runs a head-only micro-benchmark on cached pooled GPU tensors to isolate projection overhead.
-     - Reports baseline spread sanity check across identical-architecture MRL/ESE/MIPIC checkpoints.
-"""
-
 import argparse
 import gc
 import json
@@ -112,6 +92,14 @@ def _move_batch_pair(batch: Dict, device, non_blocking: bool = False):
     first = {k: v.to(device, non_blocking=non_blocking) for k, v in batch["anchor"].items()}
     second = {k: v.to(device, non_blocking=non_blocking) for k, v in batch["positive"].items()}
     return first, second
+
+
+def _pin_batch(batch: Dict) -> Dict:
+    """Pin host tensors in a prefetched anchor/positive batch pair for async H2D transfers."""
+    return {
+        "anchor": {k: v.pin_memory() for k, v in batch["anchor"].items()},
+        "positive": {k: v.pin_memory() for k, v in batch["positive"].items()},
+    }
 
 
 def _build_worst_case_batch(tokenizer, batch_size: int, max_length: int) -> Dict:
@@ -397,10 +385,11 @@ def _has_checkpoint_files(path: Path) -> bool:
     )
 
 
-def _load_full_train_summaries(train_root: Path) -> Dict[str, Dict]:
+def _load_full_train_summaries(train_root: Path, methods: Optional[Sequence[str]] = None) -> Dict[str, Dict]:
     """Load exact full-epoch training_summary.json metrics from <train_root>/<method_key>/."""
+    target_methods = list(methods) if methods is not None else list(TRAINED_METHOD_ORDER)
     out: Dict[str, Dict] = {}
-    for method_key in TRAINED_METHOD_ORDER:
+    for method_key in target_methods:
         ckpt_dir = train_root / method_key
         summary_path = ckpt_dir / "training_summary.json"
         if not summary_path.is_file():
@@ -501,19 +490,35 @@ def _benchmark_training_for_model(model_key: str, device, precision: str, args) 
     train_batches = prefetched[:n_train_batches]
     pca_batches = prefetched[:n_pca_batches]
     worst_batch = _build_worst_case_batch(tokenizer, args.train_batch_size, args.max_length)
+    if device.type == "cuda":
+        train_batches = [_pin_batch(b) for b in train_batches]
+        pca_batches = [_pin_batch(b) for b in pca_batches]
+        worst_batch = _pin_batch(worst_batch)
     del loader
 
+    requested = getattr(args, "methods", None) or list(TRAIN_BENCH_ORDER)
+    selected_methods: List[str] = []
+    for m in requested:
+        if m in TRAIN_BENCH_ORDER and m not in selected_methods:
+            selected_methods.append(m)
+    if not selected_methods:
+        raise ValueError(f"No valid training benchmark methods in {requested!r}")
+
+    rounds = max(1, int(getattr(args, "train_rounds", 1)))
+    gpu_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "CPU"
+
     print(
-        f"[TRAIN BENCH] model={model_key} | precision={precision} | bs={args.train_batch_size} | "
+        f"[TRAIN BENCH] model={model_key} | methods={selected_methods} | gpu={gpu_name} | "
+        f"precision={precision} | bs={args.train_batch_size} | max_len={args.max_length} | "
         f"warmup={args.train_warmup_steps} | timed={args.train_timed_steps} "
-        f"(mipic={args.mipic_timed_steps}) | epoch_steps={total_epoch_steps}",
+        f"(mipic={args.mipic_timed_steps}) | rounds={rounds} | epoch_steps={total_epoch_steps}",
         flush=True,
     )
 
     # Global cold-start elimination before timing the first method.
     if device.type == "cuda":
         warm_step, _, warm_objs = _make_step_fn(
-            "mrl", model_key, model_path, device, precision, total_epoch_steps, pca_batches, args
+            selected_methods[0], model_key, model_path, device, precision, total_epoch_steps, pca_batches, args
         )
         for i in range(min(5, len(train_batches))):
             warm_step(train_batches[i])
@@ -522,83 +527,139 @@ def _benchmark_training_for_model(model_key: str, device, precision: str, args) 
         gc.collect()
         torch.cuda.empty_cache()
 
+    per_method_rounds: Dict[str, List[Dict]] = {m: [] for m in selected_methods}
+    for r_idx in range(rounds):
+        order = selected_methods if (r_idx % 2 == 0) else list(reversed(selected_methods))
+        print(f"  [ROUND {r_idx + 1}/{rounds}] order={order}", flush=True)
+        for method_key in order:
+            print(f"    [TRAIN r{r_idx + 1}] {model_key}/{method_key} ...", flush=True)
+            torch.manual_seed(args.seed)
+            if device.type == "cuda":
+                torch.cuda.manual_seed_all(args.seed)
+                torch.cuda.empty_cache()
+                torch.cuda.reset_peak_memory_stats(device)
+
+            step_fn, pca_init_seconds, cleanup_objs = _make_step_fn(
+                method_key, model_key, model_path, device, precision, total_epoch_steps, pca_batches, args
+            )
+
+            # Warmup steps (also allocates AdamW m, v optimizer state buffers).
+            for i in range(args.train_warmup_steps):
+                step_fn(train_batches[i])
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+                torch.cuda.reset_peak_memory_stats(device)
+
+            timed_n = args.mipic_timed_steps if method_key == "mipic" else args.train_timed_steps
+            step_ms_list: List[float] = []
+            mem_tracker = TrainingMemoryTracker(device)
+
+            if device.type == "cuda":
+                events: List[Tuple[torch.cuda.Event, torch.cuda.Event]] = []
+                for i in range(timed_n):
+                    mem_tracker.begin_step()
+                    e_start = torch.cuda.Event(enable_timing=True)
+                    e_end = torch.cuda.Event(enable_timing=True)
+                    e_start.record()
+                    step_fn(train_batches[args.train_warmup_steps + i])
+                    e_end.record()
+                    mem_tracker.end_step()
+                    events.append((e_start, e_end))
+                torch.cuda.synchronize(device)
+                step_ms_list = [float(es.elapsed_time(ee)) for es, ee in events]
+                mstats = mem_tracker.stats_mb() or {}
+
+                def _mb_to_gb(val) -> Optional[float]:
+                    return (float(val) / 1024.0) if val is not None else None
+
+                vram_alloc_gb = _mb_to_gb(mstats.get("peak_vram_allocated_mb"))
+                vram_reserved_gb = _mb_to_gb(mstats.get("peak_vram_reserved_mb"))
+                avg_step_peak_vram_gb = _mb_to_gb(mstats.get("avg_step_peak_vram_allocated_mb"))
+                avg_step_peak_vram_reserved_gb = _mb_to_gb(mstats.get("avg_step_peak_vram_reserved_mb"))
+                avg_end_vram_gb = _mb_to_gb(mstats.get("avg_end_vram_allocated_mb"))
+                avg_end_vram_reserved_gb = _mb_to_gb(mstats.get("avg_end_vram_reserved_mb"))
+
+                # Worst-case seq_len=max_length VRAM measurement.
+                torch.cuda.synchronize(device)
+                torch.cuda.reset_peak_memory_stats(device)
+                for _ in range(2):
+                    step_fn(worst_batch)
+                torch.cuda.synchronize(device)
+                vram_maxlen_gb = float(torch.cuda.max_memory_allocated(device)) / (1024.0 ** 3)
+            else:
+                for i in range(timed_n):
+                    t0 = perf_counter()
+                    step_fn(train_batches[args.train_warmup_steps + i])
+                    step_ms_list.append((perf_counter() - t0) * 1000.0)
+                vram_alloc_gb = None
+                vram_reserved_gb = None
+                avg_step_peak_vram_gb = None
+                avg_step_peak_vram_reserved_gb = None
+                avg_end_vram_gb = None
+                avg_end_vram_reserved_gb = None
+                vram_maxlen_gb = None
+
+            r_mean = float(np.mean(np.asarray(step_ms_list, dtype=np.float64)))
+            per_method_rounds[method_key].append({
+                "step_ms_list": step_ms_list,
+                "step_ms_mean": r_mean,
+                "pca_init_seconds": float(pca_init_seconds),
+                "timed_n": timed_n,
+                "vram_alloc_gb": vram_alloc_gb,
+                "vram_reserved_gb": vram_reserved_gb,
+                "avg_step_peak_vram_gb": avg_step_peak_vram_gb,
+                "avg_step_peak_vram_reserved_gb": avg_step_peak_vram_reserved_gb,
+                "avg_end_vram_gb": avg_end_vram_gb,
+                "avg_end_vram_reserved_gb": avg_end_vram_reserved_gb,
+                "vram_maxlen256_gb": vram_maxlen_gb,
+            })
+            if vram_alloc_gb is not None:
+                print(
+                    f"      r{r_idx + 1}: step={r_mean:.2f} ms | pca={pca_init_seconds:.2f}s | "
+                    f"peak={vram_alloc_gb:.2f}GB | avg_peak={avg_step_peak_vram_gb:.2f}GB | "
+                    f"avg_end={avg_end_vram_gb:.2f}GB | maxlen{args.max_length}={vram_maxlen_gb:.2f}GB",
+                    flush=True,
+                )
+            else:
+                print(f"      r{r_idx + 1}: step={r_mean:.2f} ms | pca={pca_init_seconds:.2f}s", flush=True)
+
+            del step_fn, cleanup_objs
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+    def _agg_opt(vals: List[Optional[float]], fn) -> Optional[float]:
+        present = [float(v) for v in vals if v is not None]
+        return float(fn(present)) if present else None
+
     results: Dict[str, Dict] = {}
-    for method_key in TRAIN_BENCH_ORDER:
-        print(f"  [TRAIN] {model_key}/{method_key} ...", flush=True)
-        torch.manual_seed(args.seed)
-        if device.type == "cuda":
-            torch.cuda.manual_seed_all(args.seed)
-            torch.cuda.empty_cache()
-            torch.cuda.reset_peak_memory_stats(device)
-
-        step_fn, pca_init_seconds, cleanup_objs = _make_step_fn(
-            method_key, model_key, model_path, device, precision, total_epoch_steps, pca_batches, args
-        )
-
-        # Warmup steps (also allocates AdamW m, v optimizer state buffers).
-        for i in range(args.train_warmup_steps):
-            step_fn(train_batches[i])
-        if device.type == "cuda":
-            torch.cuda.synchronize(device)
-            torch.cuda.reset_peak_memory_stats(device)
-
-        timed_n = args.mipic_timed_steps if method_key == "mipic" else args.train_timed_steps
-        step_ms_list: List[float] = []
-        mem_tracker = TrainingMemoryTracker(device)
-        gpu_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "CPU"
-
-        if device.type == "cuda":
-            events: List[Tuple[torch.cuda.Event, torch.cuda.Event]] = []
-            for i in range(timed_n):
-                mem_tracker.begin_step()
-                e_start = torch.cuda.Event(enable_timing=True)
-                e_end = torch.cuda.Event(enable_timing=True)
-                e_start.record()
-                step_fn(train_batches[args.train_warmup_steps + i])
-                e_end.record()
-                mem_tracker.end_step()
-                events.append((e_start, e_end))
-            torch.cuda.synchronize(device)
-            step_ms_list = [float(es.elapsed_time(ee)) for es, ee in events]
-            mstats = mem_tracker.stats_mb() or {}
-
-            def _mb_to_gb(val) -> Optional[float]:
-                return (float(val) / 1024.0) if val is not None else None
-
-            vram_alloc_gb = _mb_to_gb(mstats.get("peak_vram_allocated_mb"))
-            vram_reserved_gb = _mb_to_gb(mstats.get("peak_vram_reserved_mb"))
-            avg_step_peak_vram_gb = _mb_to_gb(mstats.get("avg_step_peak_vram_allocated_mb"))
-            avg_step_peak_vram_reserved_gb = _mb_to_gb(mstats.get("avg_step_peak_vram_reserved_mb"))
-            avg_end_vram_gb = _mb_to_gb(mstats.get("avg_end_vram_allocated_mb"))
-            avg_end_vram_reserved_gb = _mb_to_gb(mstats.get("avg_end_vram_reserved_mb"))
-
-            # Worst-case seq_len=max_length VRAM measurement.
-            torch.cuda.synchronize(device)
-            torch.cuda.reset_peak_memory_stats(device)
-            for _ in range(2):
-                step_fn(worst_batch)
-            torch.cuda.synchronize(device)
-            vram_maxlen_gb = float(torch.cuda.max_memory_allocated(device)) / (1024.0 ** 3)
-        else:
-            for i in range(timed_n):
-                t0 = perf_counter()
-                step_fn(train_batches[args.train_warmup_steps + i])
-                step_ms_list.append((perf_counter() - t0) * 1000.0)
-            vram_alloc_gb = None
-            vram_reserved_gb = None
-            avg_step_peak_vram_gb = None
-            avg_step_peak_vram_reserved_gb = None
-            avg_end_vram_gb = None
-            avg_end_vram_reserved_gb = None
-            vram_maxlen_gb = None
-
-        arr = np.asarray(step_ms_list, dtype=np.float64)
+    for method_key in selected_methods:
+        recs = per_method_rounds[method_key]
+        all_ms = [v for rec in recs for v in rec["step_ms_list"]]
+        arr = np.asarray(all_ms, dtype=np.float64)
         step_ms_mean = float(np.mean(arr))
         step_ms_median = float(np.median(arr))
         step_ms_std = float(np.std(arr))
+        round_means = [rec["step_ms_mean"] for rec in recs]
+        round_spread_pct = (
+            (max(round_means) - min(round_means)) / max(float(np.mean(round_means)), 1e-9) * 100.0
+            if len(round_means) > 1
+            else 0.0
+        )
+
+        pca_init_seconds = float(np.mean([rec["pca_init_seconds"] for rec in recs]))
         est_epoch_step_s = (step_ms_mean / 1000.0) * float(total_epoch_steps)
-        est_epoch_total_s = est_epoch_step_s + float(pca_init_seconds)
+        est_epoch_total_s = est_epoch_step_s + pca_init_seconds
         throughput_sps = float(args.train_batch_size) / max(step_ms_mean / 1000.0, 1e-9)
+        timed_n = int(recs[0]["timed_n"])
+
+        vram_alloc_gb = _agg_opt([rec["vram_alloc_gb"] for rec in recs], max)
+        vram_reserved_gb = _agg_opt([rec["vram_reserved_gb"] for rec in recs], max)
+        avg_step_peak_vram_gb = _agg_opt([rec["avg_step_peak_vram_gb"] for rec in recs], np.mean)
+        avg_step_peak_vram_reserved_gb = _agg_opt([rec["avg_step_peak_vram_reserved_gb"] for rec in recs], np.mean)
+        avg_end_vram_gb = _agg_opt([rec["avg_end_vram_gb"] for rec in recs], np.mean)
+        avg_end_vram_reserved_gb = _agg_opt([rec["avg_end_vram_reserved_gb"] for rec in recs], np.mean)
+        vram_maxlen_gb = _agg_opt([rec["vram_maxlen256_gb"] for rec in recs], max)
 
         results[method_key] = {
             "gpu_name": gpu_name,
@@ -606,7 +667,7 @@ def _benchmark_training_for_model(model_key: str, device, precision: str, args) 
             "train_step_ms_mean": step_ms_mean,
             "train_step_ms_median": step_ms_median,
             "train_step_ms_std": step_ms_std,
-            "pca_init_seconds": float(pca_init_seconds),
+            "pca_init_seconds": pca_init_seconds,
             "est_epoch_step_seconds": est_epoch_step_s,
             "est_epoch_total_seconds": est_epoch_total_s,
             "total_train_seconds": est_epoch_step_s,
@@ -620,25 +681,32 @@ def _benchmark_training_for_model(model_key: str, device, precision: str, args) 
             "avg_end_vram_gb": avg_end_vram_gb,
             "avg_end_vram_reserved_gb": avg_end_vram_reserved_gb,
             "vram_maxlen256_gb": vram_maxlen_gb,
-            "train_source": "n_step_microbench",
+            "train_source": f"controlled_interleaved_{rounds}x{timed_n}",
         }
-        print(
-            f"    step={step_ms_mean:.2f}+-{step_ms_std:.2f} ms | "
-            f"pca={pca_init_seconds:.2f}s | est_ep={est_epoch_total_s / 60.0:.2f}m | "
-            f"peak={vram_alloc_gb:.2f}GB | avg_peak={avg_step_peak_vram_gb:.2f}GB | "
-            f"avg_end={avg_end_vram_gb:.2f}GB (maxlen={vram_maxlen_gb:.2f}GB)"
-            if vram_alloc_gb is not None
-            else (
-                f"    step={step_ms_mean:.2f}+-{step_ms_std:.2f} ms | "
-                f"pca={pca_init_seconds:.2f}s | est_ep={est_epoch_total_s / 60.0:.2f}m"
-            ),
-            flush=True,
-        )
 
-        del step_fn, cleanup_objs
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        rm_str = ", ".join(f"{x:.2f}" for x in round_means)
+        if vram_alloc_gb is not None:
+            print(
+                f"  [SUMMARY] {model_key}/{method_key}: step={step_ms_mean:.2f}±{step_ms_std:.2f} ms "
+                f"(median={step_ms_median:.2f}, rounds=[{rm_str}], spread={round_spread_pct:.2f}%) | "
+                f"pca={pca_init_seconds:.2f}s | est_ep={est_epoch_total_s / 60.0:.2f}m | "
+                f"peak={vram_alloc_gb:.2f}GB | maxlen{args.max_length}={vram_maxlen_gb:.2f}GB | "
+                f"avg_peak={avg_step_peak_vram_gb:.2f}GB | avg_end={avg_end_vram_gb:.2f}GB",
+                flush=True,
+            )
+        else:
+            print(
+                f"  [SUMMARY] {model_key}/{method_key}: step={step_ms_mean:.2f}±{step_ms_std:.2f} ms "
+                f"(median={step_ms_median:.2f}, rounds=[{rm_str}], spread={round_spread_pct:.2f}%) | "
+                f"pca={pca_init_seconds:.2f}s | est_ep={est_epoch_total_s / 60.0:.2f}m",
+                flush=True,
+            )
+        if round_spread_pct > 2.0:
+            print(
+                f"  [WARN] Round spread {round_spread_pct:.2f}% > 2.0% for {method_key} — "
+                "possible GPU contention or clock throttling!",
+                flush=True,
+            )
 
     return results
 
@@ -790,8 +858,11 @@ def _benchmark_inference_interleaved(
     amp_dtype = torch.bfloat16 if precision == "bf16" else torch.float16
     inf_dim = int(args.inf_dim)
 
+    target_methods = list(getattr(args, "methods", None) or TRAINED_METHOD_ORDER)
     ckpts: Dict[str, Path] = {}
     for method_key in TRAINED_METHOD_ORDER:
+        if method_key not in target_methods:
+            continue
         if ckpt_root is not None:
             cand = ckpt_root / method_key
             ckpt = cand if _has_checkpoint_files(cand) else None
@@ -1041,8 +1112,8 @@ def _write_markdown_and_latex(df: pd.DataFrame, out_dir: Path, inf_dim: int) -> 
         "",
         f"Inference evaluated on QuoraRetrieval test corpus (fixed `m={inf_dim}` and flexible full-rotation mode where applicable).",
         "",
-        "| Model | Method | GPU | Prec. | Step (ms) | PCA (s) | Train+PCA (min) | Time Rel. | Samp/s | Peak VRAM (GB) | Avg Peak (GB) | Avg End (GB) | Res. (GB) | VRAM Rel. | Inf. 64d (ms/1k) | Inf. Flex (ms/1k) | Head 64d (ms/1k) | Head Flex (ms/1k) |",
-        "| --- | --- | --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Model | Method | GPU | Prec. | Step (ms) | PCA (s) | Train+PCA (min) | Time Rel. | Samp/s | Peak VRAM (GB) | MaxLen256 (GB) | Avg Peak (GB) | Avg End (GB) | Res. (GB) | VRAM Rel. | Inf. 64d (ms/1k) | Inf. Flex (ms/1k) | Head 64d (ms/1k) | Head Flex (ms/1k) |",
+        "| --- | --- | --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     tex_lines = [
         "% Auto-generated by analysis/run_efficiency.py",
@@ -1051,9 +1122,9 @@ def _write_markdown_and_latex(df: pd.DataFrame, out_dir: Path, inf_dim: int) -> 
         r"\footnotesize",
         r"\setlength{\tabcolsep}{3.2pt}",
         r"\renewcommand{\arraystretch}{1.10}",
-        r"\begin{tabular}{l|rrrrr|rrr}",
+        r"\begin{tabular}{l|rrrrrr|rrr}",
         r"\toprule",
-        r"\textbf{Method} & \textbf{PCA (s)} & \textbf{Train (min)} & \textbf{Peak (GB)} & \textbf{Avg Peak (GB)} & \textbf{Avg End (GB)} & \textbf{Inf.\ 64d (ms/1k)} & \textbf{Inf.\ Flex (ms/1k)} & \textbf{Head 64d (ms/1k)} \\",
+        r"\textbf{Method} & \textbf{PCA (s)} & \textbf{Train (min)} & \textbf{Peak (GB)} & \textbf{MaxLen (GB)} & \textbf{Avg Peak (GB)} & \textbf{Avg End (GB)} & \textbf{Inf.\ 64d (ms/1k)} & \textbf{Inf.\ Flex (ms/1k)} & \textbf{Head 64d (ms/1k)} \\",
         r"\midrule",
     ]
 
@@ -1074,6 +1145,7 @@ def _write_markdown_and_latex(df: pd.DataFrame, out_dir: Path, inf_dim: int) -> 
             t_rel = f"{row.time_ratio:.2f}×" if pd.notna(row.time_ratio) else "—"
             thr_str = f"{row.throughput_sps:.1f}" if pd.notna(row.throughput_sps) else "—"
             vram_str = f"{row.vram_alloc_gb:.2f}" if pd.notna(row.vram_alloc_gb) else "—"
+            maxlen_str = f"{row.vram_maxlen256_gb:.2f}" if pd.notna(row.vram_maxlen256_gb) else "—"
             avg_pk_str = f"{row.avg_step_peak_vram_gb:.2f}" if pd.notna(row.avg_step_peak_vram_gb) else "—"
             avg_end_str = f"{row.avg_end_vram_gb:.2f}" if pd.notna(row.avg_end_vram_gb) else "—"
             vres_str = f"{row.vram_reserved_gb:.2f}" if pd.notna(row.vram_reserved_gb) else "—"
@@ -1093,7 +1165,7 @@ def _write_markdown_and_latex(df: pd.DataFrame, out_dir: Path, inf_dim: int) -> 
 
             md_lines.append(
                 f"| {disp if idx == 0 else ''} | {mlabel} | {gpu_str} | `{row.precision}` | {step_str} | {pca_str} | "
-                f"{ep_str} | {t_rel} | {thr_str} | {vram_str} | {avg_pk_str} | {avg_end_str} | {vres_str} | {v_rel} | "
+                f"{ep_str} | {t_rel} | {thr_str} | {vram_str} | {maxlen_str} | {avg_pk_str} | {avg_end_str} | {vres_str} | {v_rel} | "
                 f"{inf_str} | {flex_str} | {head_str} | {hflex_str} |"
             )
 
@@ -1101,6 +1173,7 @@ def _write_markdown_and_latex(df: pd.DataFrame, out_dir: Path, inf_dim: int) -> 
             pca_tex = f"{row.pca_init_seconds:.2f}" if (pd.notna(row.pca_init_seconds) and row.pca_init_seconds > 0) else "--"
             ep_tex = f"{row.train_time_min:.2f}" if pd.notna(row.train_time_min) else "--"
             vram_tex = f"{row.vram_alloc_gb:.2f}" if pd.notna(row.vram_alloc_gb) else "--"
+            maxlen_tex = f"{row.vram_maxlen256_gb:.2f}" if pd.notna(row.vram_maxlen256_gb) else "--"
             avg_pk_tex = f"{row.avg_step_peak_vram_gb:.2f}" if pd.notna(row.avg_step_peak_vram_gb) else "--"
             avg_end_tex = f"{row.avg_end_vram_gb:.2f}" if pd.notna(row.avg_end_vram_gb) else "--"
             inf_tex = (
@@ -1115,7 +1188,7 @@ def _write_markdown_and_latex(df: pd.DataFrame, out_dir: Path, inf_dim: int) -> 
             )
             head_tex = f"{row.head_ms_per_1k_median:.4f}" if pd.notna(row.head_ms_per_1k_median) else "--"
             tex_lines.append(
-                f"{mlabel_tex} & {pca_tex} & {ep_tex} & {vram_tex} & {avg_pk_tex} & {avg_end_tex} & "
+                f"{mlabel_tex} & {pca_tex} & {ep_tex} & {vram_tex} & {maxlen_tex} & {avg_pk_tex} & {avg_end_tex} & "
                 f"{inf_tex} & {flex_tex} & {head_tex} \\\\"
             )
         tex_lines.append(r"\midrule")
@@ -1138,6 +1211,13 @@ def _write_markdown_and_latex(df: pd.DataFrame, out_dir: Path, inf_dim: int) -> 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--models", nargs="+", default=["bgem3"], choices=["bert", "bgem3", "qwen3"])
+    parser.add_argument(
+        "--methods",
+        nargs="+",
+        default=list(TRAIN_BENCH_ORDER),
+        choices=list(TRAIN_BENCH_ORDER),
+        help="Subset of methods to benchmark (default: all 5)",
+    )
     parser.add_argument("--data_path", default=str(REPO_ROOT / "data" / "quora-duplicates-pair.csv"))
     parser.add_argument("--eval_data_dir", default=str(REPO_ROOT / "data" / "mteb"))
     parser.add_argument("--max_train_samples", type=int, default=150000)
@@ -1155,6 +1235,7 @@ def parse_args(argv=None):
     parser.add_argument("--rsd_temp", type=float, default=0.1)
     parser.add_argument("--train_warmup_steps", type=int, default=20)
     parser.add_argument("--train_timed_steps", type=int, default=100)
+    parser.add_argument("--train_rounds", type=int, default=1, help="Alternating interleaved training rounds")
     parser.add_argument("--mipic_timed_steps", type=int, default=30)
     parser.add_argument("--inf_num_texts", type=int, default=20000)
     parser.add_argument("--inf_batch_size", type=int, default=128)
@@ -1190,24 +1271,29 @@ def main(argv=None):
         if not train_root.is_absolute():
             train_root = (REPO_ROOT / train_root).resolve()
 
+    import torch
+
     device, precision = _resolve_device_and_precision(args.device, args.train_precision)
+    default_gpu_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "CPU"
     rows: List[Dict] = []
 
+    selected_methods = [m for m in TRAINED_METHOD_ORDER if m in args.methods]
     for model_key in args.models:
         train_res: Dict[str, Dict] = {}
         inf_res: Dict[str, Dict] = {}
         if train_root is not None:
             print(f"[TRAIN SUMMARY] Loading full-epoch summaries from {train_root}", flush=True)
-            train_res = _load_full_train_summaries(train_root)
+            train_res = _load_full_train_summaries(train_root, methods=selected_methods)
         elif not args.skip_train_bench:
             train_res = _benchmark_training_for_model(model_key, device, precision, args)
         if not args.skip_inference_bench:
             inf_res = _benchmark_inference_interleaved(model_key, device, precision, args, ckpt_root=train_root)
 
-        mrl_ep_s = train_res.get("mrl", {}).get("est_epoch_total_seconds")
-        mrl_vram = train_res.get("mrl", {}).get("vram_alloc_gb")
+        ref_method = "mrl" if "mrl" in train_res else (next(iter(train_res), None))
+        ref_ep_s = train_res.get(ref_method, {}).get("est_epoch_total_seconds") if ref_method else None
+        ref_vram = train_res.get(ref_method, {}).get("vram_alloc_gb") if ref_method else None
 
-        for method_key in TRAINED_METHOD_ORDER:
+        for method_key in selected_methods:
             tr = train_res.get(method_key, {})
             ir = inf_res.get(method_key, {})
             if not tr and not ir:
@@ -1217,7 +1303,7 @@ def main(argv=None):
             rows.append({
                 "model": model_key,
                 "method": method_key,
-                "gpu_name": tr.get("gpu_name"),
+                "gpu_name": tr.get("gpu_name") or default_gpu_name,
                 "precision": tr.get("precision", precision),
                 "train_step_ms_mean": tr.get("train_step_ms_mean"),
                 "train_step_ms_median": tr.get("train_step_ms_median"),
@@ -1226,7 +1312,7 @@ def main(argv=None):
                 "est_epoch_step_seconds": tr.get("est_epoch_step_seconds"),
                 "est_epoch_total_seconds": ep_s,
                 "train_time_min": (ep_s / 60.0) if ep_s is not None else None,
-                "time_ratio": (ep_s / mrl_ep_s) if (ep_s is not None and mrl_ep_s) else None,
+                "time_ratio": (ep_s / ref_ep_s) if (ep_s is not None and ref_ep_s) else None,
                 "throughput_sps": tr.get("throughput_sps"),
                 "iterations_per_sec": tr.get("iterations_per_sec"),
                 "vram_alloc_gb": v_gb,
@@ -1236,7 +1322,7 @@ def main(argv=None):
                 "avg_end_vram_gb": tr.get("avg_end_vram_gb"),
                 "avg_end_vram_reserved_gb": tr.get("avg_end_vram_reserved_gb"),
                 "vram_maxlen256_gb": tr.get("vram_maxlen256_gb"),
-                "vram_ratio": (v_gb / mrl_vram) if (v_gb is not None and mrl_vram) else None,
+                "vram_ratio": (v_gb / ref_vram) if (v_gb is not None and ref_vram) else None,
                 "inf_ms_per_1k_median": ir.get("inf_ms_per_1k_median"),
                 "inf_ms_per_1k_mean": ir.get("inf_ms_per_1k_mean"),
                 "inf_ms_per_1k_std": ir.get("inf_ms_per_1k_std"),
