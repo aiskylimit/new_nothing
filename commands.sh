@@ -1,7 +1,4 @@
-#d
-#models
---hf meta-llama/Meta-Llama-3-8B-Instruct /mnt/local/@PROJECT@/unified-ie/models/Meta-Llama-3-8B-Instruct
-
+#2 -0-5 +a
 #unified
 #v2
 
