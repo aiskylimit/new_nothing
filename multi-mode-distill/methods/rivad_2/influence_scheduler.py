@@ -25,6 +25,12 @@ from methods.rivad.self_distill import prepare_self_distill_batches
 from methods.rivad_2.arguments import MODES
 
 
+def _normalize_device(device: torch.device | int | str) -> torch.device:
+    if isinstance(device, int):
+        return torch.device(f"cuda:{device}")
+    return torch.device(device)
+
+
 def _unwrap_module(model: nn.Module) -> nn.Module:
     current = model
     while hasattr(current, "module"):
@@ -170,7 +176,7 @@ class SecondMomentTracker:
     @torch.no_grad()
     def finalize_step(
         self,
-        device: torch.device,
+        device: torch.device | int | str,
         loss_scale: float = 1.0,
         grad_accum_divisor: float = 1.0,
     ) -> bool:
@@ -181,6 +187,7 @@ class SecondMomentTracker:
         DeepSpeed). For plain PyTorch loops that do not pre-divide `loss`, pass
         `grad_accum_divisor=gradient_accumulation_steps`.
         """
+        target_device = _normalize_device(device)
         any_captured = any(self._has_accum.values())
         if not any_captured:
             if not self._warned_missing_grad:
@@ -198,8 +205,8 @@ class SecondMomentTracker:
         reduced_grads: dict[str, torch.Tensor] = {}
         for name, buf in self._grad_accum.items():
             if _is_distributed():
-                if buf.device.type != device.type:
-                    tmp = buf.to(device=device)
+                if buf.device.type != target_device.type:
+                    tmp = buf.to(device=target_device)
                     dist.all_reduce(tmp, op=dist.ReduceOp.SUM)
                     tmp.div_(scale_denom)
                     reduced_grads[name] = tmp.to(device=buf.device)
@@ -284,13 +291,14 @@ class SecondMomentTracker:
         }
 
 
-def _autocast_context(args, raw_model: nn.Module, device: torch.device):
+def _autocast_context(args, raw_model: nn.Module, device: torch.device | int | str):
     """Use autocast only when parameters are fp32 while bf16/fp16 is enabled.
 
     When DeepSpeed has already cast model parameters natively to bf16/fp16, match the
     training loop by running without redundant autocast.
     """
-    if device.type != "cuda":
+    target_device = _normalize_device(device)
+    if target_device.type != "cuda":
         return nullcontext()
     first_param = next(raw_model.parameters(), None)
     if first_param is not None and first_param.dtype in (torch.bfloat16, torch.float16):
@@ -859,10 +867,10 @@ class InfluenceBlockScheduler:
         self.step_counts[mode] += 1
 
 
-def _broadcast_mode(mode: str, device: torch.device) -> str:
+def _broadcast_mode(mode: str, device: torch.device | int | str) -> str:
     if not _is_distributed():
         return mode
-    routing_device = device if dist.get_backend() == "nccl" else torch.device("cpu")
+    routing_device = _normalize_device(device) if dist.get_backend() == "nccl" else torch.device("cpu")
     mode_id = MODES.index(mode) if dist.get_rank() == 0 else 0
     decision = torch.tensor(mode_id, dtype=torch.long, device=routing_device)
     dist.broadcast(decision, src=0)
