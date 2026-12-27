@@ -8,11 +8,13 @@ import os
 import random
 import time
 from contextlib import contextmanager, nullcontext
+import functools
 from typing import Any, Callable
 
 import torch
 import torch.distributed as dist
 import torch.nn as nn
+import torch.utils.checkpoint as torch_checkpoint
 
 from common.checkpoints import append_json
 from common.utils import print_rank, save_rank
@@ -49,20 +51,35 @@ def _get_trainable_named_params(model: nn.Module) -> list[tuple[str, nn.Paramete
 
 @contextmanager
 def _deterministic_grad_mode(raw_model: nn.Module, keep_checkpointing: bool = False):
-    """Disable all Dropout layers deterministically while optionally keeping gradient checkpointing."""
+    """Disable Dropout deterministically; use non-reentrant checkpointing if keeping checkpointing.
+
+    PyTorch's reentrant checkpoint (`use_reentrant=True`, HF default) does NOT return weight
+    gradients to `torch.autograd.grad(..., inputs=params)`, silently returning `None` when
+    `allow_unused=True`. Temporarily swapping `_gradient_checkpointing_func` to
+    `use_reentrant=False` makes `torch.autograd.grad` exact while preserving VRAM savings.
+    """
     was_training = raw_model.training
     dropout_states: list[tuple[nn.Module, bool]] = []
+    ckpt_funcs: list[tuple[nn.Module, Any]] = []
     if keep_checkpointing:
         raw_model.train(True)
+        non_reentrant_ckpt = functools.partial(torch_checkpoint.checkpoint, use_reentrant=False)
         for module in raw_model.modules():
-            if isinstance(module, (nn.Dropout, nn.Dropout1d, nn.Dropout2d, nn.Dropout3d, nn.AlphaDropout)):
+            if isinstance(
+                module, (nn.Dropout, nn.Dropout1d, nn.Dropout2d, nn.Dropout3d, nn.AlphaDropout)
+            ):
                 dropout_states.append((module, module.training))
                 module.eval()
+            if hasattr(module, "_gradient_checkpointing_func"):
+                ckpt_funcs.append((module, module._gradient_checkpointing_func))
+                module._gradient_checkpointing_func = non_reentrant_ckpt
     else:
         raw_model.eval()
     try:
         yield
     finally:
+        for module, orig_fn in ckpt_funcs:
+            module._gradient_checkpointing_func = orig_fn
         for module, state in dropout_states:
             module.train(state)
         raw_model.train(was_training)
@@ -378,29 +395,52 @@ def _compute_token_weighted_autograd_grads(
     params = [p for _, p in named_params]
 
     keep_ckpt = bool(getattr(args, "gradient_checkpointing", False))
-    acc_grads = [torch.zeros(p.shape, dtype=torch.float32, device=p.device) for p in params]
-    local_loss_weighted_sum = 0.0
-    local_token_count = 0
 
-    with _deterministic_grad_mode(raw_model, keep_checkpointing=keep_ckpt):
-        for batch in micro_batches:
-            with _autocast_context(args, raw_model, device):
-                loss, token_count = loss_and_token_count_fn(raw_model, batch)
-            if token_count <= 0:
-                continue
-            weighted_loss = loss * float(token_count)
-            grads = torch.autograd.grad(
-                weighted_loss,
-                params,
-                retain_graph=False,
-                create_graph=False,
-                allow_unused=True,
-            )
-            for idx, grad in enumerate(grads):
-                if grad is not None:
-                    acc_grads[idx].add_(grad.detach().float())
-            local_loss_weighted_sum += float(loss.detach().item()) * float(token_count)
-            local_token_count += int(token_count)
+    def _run_pass(use_ckpt: bool) -> tuple[list[torch.Tensor], float, int, int]:
+        acc_grads = [torch.zeros(p.shape, dtype=torch.float32, device=p.device) for p in params]
+        local_loss_weighted_sum = 0.0
+        local_token_count = 0
+        non_none_grad_hits = 0
+
+        with _deterministic_grad_mode(raw_model, keep_checkpointing=use_ckpt):
+            for batch in micro_batches:
+                with _autocast_context(args, raw_model, device):
+                    loss, token_count = loss_and_token_count_fn(raw_model, batch)
+                if token_count <= 0:
+                    continue
+                weighted_loss = loss * float(token_count)
+                grads = torch.autograd.grad(
+                    weighted_loss,
+                    params,
+                    retain_graph=False,
+                    create_graph=False,
+                    allow_unused=True,
+                )
+                batch_hits = 0
+                for idx, grad in enumerate(grads):
+                    if grad is not None:
+                        acc_grads[idx].add_(grad.detach().float())
+                        batch_hits += 1
+                non_none_grad_hits += batch_hits
+                local_loss_weighted_sum += float(loss.detach().item()) * float(token_count)
+                local_token_count += int(token_count)
+                if use_ckpt and batch_hits == 0:
+                    # Reentrant checkpointing did not populate autograd.grad; abort early to retry.
+                    break
+        return acc_grads, local_loss_weighted_sum, local_token_count, non_none_grad_hits
+
+    acc_grads, local_loss_weighted_sum, local_token_count, non_none_grad_hits = _run_pass(keep_ckpt)
+    if keep_ckpt and local_token_count > 0 and non_none_grad_hits == 0:
+        print_rank(
+            "[RIVAD-2 WARNING] autograd.grad returned all None with gradient_checkpointing enabled; "
+            "retrying probe pass with eval() (checkpointing disabled)."
+        )
+        acc_grads, local_loss_weighted_sum, local_token_count, non_none_grad_hits = _run_pass(False)
+
+    if local_token_count > 0 and non_none_grad_hits == 0:
+        raise RuntimeError(
+            "torch.autograd.grad returned all-None gradients for trainable parameters during RIVAD-2 probe"
+        )
 
     stats = torch.tensor(
         [local_loss_weighted_sum, float(local_token_count)], dtype=torch.float64, device=device
@@ -715,8 +755,19 @@ def probe_three_modes(
             args, tokenizer, model_batch, no_model_batch, probe_ctx_rng
         )
         # Zero-Copy: at block boundary theta_ref == theta_t, run no_grad directly on raw_model.
-        with torch.no_grad():
-            ref_out = raw_model(**ref_batch, use_cache=False, return_dict=True)
+        # Temporarily disable gradient_checkpointing flags during no_grad ref forward to avoid
+        # PyTorch checkpoint warnings and unnecessary checkpoint wrapper overhead.
+        ckpt_flags: list[tuple[nn.Module, bool]] = []
+        for module in raw_model.modules():
+            if getattr(module, "gradient_checkpointing", False):
+                ckpt_flags.append((module, bool(module.gradient_checkpointing)))
+                module.gradient_checkpointing = False
+        try:
+            with torch.no_grad():
+                ref_out = raw_model(**ref_batch, use_cache=False, return_dict=True)
+        finally:
+            for module, flag in ckpt_flags:
+                module.gradient_checkpointing = flag
         student_out = raw_model(**s_batch, use_cache=False, return_dict=True)
         return _srkl_on_aligned(
             student_out.logits,
