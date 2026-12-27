@@ -80,11 +80,21 @@ run_method() {
         bash "$BASE_PATH/scripts/eval/eval.sh" "$eval_task"
 }
 
-# RIVAD block-level + AMiD / CSD settings.
-export BLOCK_SIZE="${BLOCK_SIZE:-100}"
-export OFF_POLICY_WARMUP_RATIO="${OFF_POLICY_WARMUP_RATIO:-0.3}"
-export RATIO_THRESHOLD="${RATIO_THRESHOLD:-1.0}"
+# RIVAD-2 (online influence short-block) settings.
+export BLOCK_SIZE="${BLOCK_SIZE:-50}"
+export WARMUP_BLOCKS="${WARMUP_BLOCKS:-4}"
+export OFF_POLICY_WARMUP_RATIO="${OFF_POLICY_WARMUP_RATIO:-}"
+export INFLUENCE_EMA_GAMMA="${INFLUENCE_EMA_GAMMA:-0.6}"
+export INFLUENCE_HYSTERESIS="${INFLUENCE_HYSTERESIS:-0.0}"
+export INFLUENCE_PROBE_SIZE="${INFLUENCE_PROBE_SIZE:-32}"
+export INFLUENCE_VAL_CANON_SIZE="${INFLUENCE_VAL_CANON_SIZE:-64}"
+export INFLUENCE_VAL_ROLL_SIZE="${INFLUENCE_VAL_ROLL_SIZE:-32}"
+export INFLUENCE_VAL_ROLL_REFRESH_BLOCKS="${INFLUENCE_VAL_ROLL_REFRESH_BLOCKS:-1}"
+export INFLUENCE_PROBE_BATCH_SIZE="${INFLUENCE_PROBE_BATCH_SIZE:-0}"
+export PROBE_SKEW_ALPHA="${PROBE_SKEW_ALPHA:-0.1}"
 export SELF_DISTILL_CONTEXT_DROP_RATIO="${SELF_DISTILL_CONTEXT_DROP_RATIO:-0.4}"
+export DISTILL_LOSS_TYPE="${DISTILL_LOSS_TYPE:-srkl}"
+export SKEW_ALPHA="${SKEW_ALPHA:-0.1}"
 export AMID_DIV_NAME="${AMID_DIV_NAME:-ab}"
 export AMID_DIV_ORDER="${AMID_DIV_ORDER:-pr}"
 export AMID_ALPHA="${AMID_ALPHA:--5.0}"
@@ -96,14 +106,8 @@ export USE_VLLM="${USE_VLLM:-1}"
 export VLLM_GPU_MEMORY_UTILIZATION="${VLLM_GPU_MEMORY_UTILIZATION:-0.20}"
 export FIXED_MODE="${FIXED_MODE:-}"
 
-# 1/2: RIVAD (block-level) with AMiD loss on math_boxed
-RIVAD_AMID_SAVE_PATH="${RIVAD_AMID_SAVE_PATH:-$BASE_PATH/results/rivad/${CKPT_NAME}/block${BLOCK_SIZE}_amid_${AMID_DIV_NAME}_${AMID_DIV_ORDER}_${DATA_SUBSET}_seed${SEED}}"
-DISTILL_LOSS_TYPE=amid run_method "1/2 RIVAD-AMiD" \
-    "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_1.5b.sh" \
-    "$RIVAD_AMID_SAVE_PATH" "$EVAL_TASK" "$@"
-
-# 2/2: RIVAD (block-level) with CSD loss on math_boxed
-RIVAD_CSD_SAVE_PATH="${RIVAD_CSD_SAVE_PATH:-$BASE_PATH/results/rivad/${CKPT_NAME}/block${BLOCK_SIZE}_csd_${CSD_MODE}_${DATA_SUBSET}_seed${SEED}}"
-DISTILL_LOSS_TYPE=csd run_method "2/2 RIVAD-CSD" \
-    "$BASE_PATH/scripts/rivad/qwen/train_qwen2.5_14b_to_1.5b.sh" \
-    "$RIVAD_CSD_SAVE_PATH" "$EVAL_TASK" "$@"
+# RIVAD-2 (online influence short-block) on math_boxed
+RIVAD2_SAVE_PATH="${RIVAD2_SAVE_PATH:-$BASE_PATH/results/rivad-2/${CKPT_NAME}/block${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_g${INFLUENCE_EMA_GAMMA}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
+run_method "1/1 RIVAD-2 (${DISTILL_LOSS_TYPE})" \
+    "$BASE_PATH/scripts/rivad-2/qwen/train_qwen2.5_14b_to_1.5b.sh" \
+    "$RIVAD2_SAVE_PATH" "$EVAL_TASK" "$@"
