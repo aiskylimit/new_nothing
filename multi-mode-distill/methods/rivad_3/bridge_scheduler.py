@@ -232,7 +232,7 @@ def _chunked_ce_sum(
 
 
 class BridgeDevEvaluator:
-    """Estimates (D_off, D_roll, D_ref_to_T) on a fixed dev subset using no-grad forwards only."""
+    """Estimates (D_off, D_roll, D_oracle_to_s, D_oracle_to_ref) on fixed dev via no-grad forwards."""
 
     def __init__(
         self,
@@ -290,7 +290,8 @@ class BridgeDevEvaluator:
         canon_ce_sum = 0.0
         canon_tokens = 0.0
         roll_kl_sum = 0.0
-        ref_to_t_kl_sum = 0.0
+        oracle_to_s_kl_sum = 0.0
+        oracle_to_ref_kl_sum = 0.0
         roll_tokens = 0.0
         pos_bridge_samples = 0.0
         eval_samples = 0.0
@@ -331,7 +332,7 @@ class BridgeDevEvaluator:
                     canon_tokens += float(resp_labels.numel())
                     del s_out, t_out, s_logits, t_logits, fkl_per_tok
 
-            # Pass 2: 1-shot shared dev rollout (x, y_hat) -> D_roll & D_ref_to_T (Zero-Copy).
+            # Pass 2: 1-shot shared dev rollout (x, y_hat) -> D_roll, D_oracle_to_s, D_oracle_to_ref (Zero-Copy).
             local_prompt_ids: list[list[int]] = []
             local_self_metas: list[tuple[Any, Any]] = []
             for idx in self.local_dev_indices:
@@ -390,23 +391,36 @@ class BridgeDevEvaluator:
                     s_batch, s_meta, ref_batch, ref_meta = prepare_self_distill_batches(
                         self.args, self.tokenizer, model_batch, no_model_batch, row_rngs
                     )
-                    # Build teacher batch from s_batch (not raw model_batch) for exact length alignment.
+                    # Order forwards so t_out and t_ctx_out are never simultaneously in GPU memory.
+                    s_out = raw_model(**s_batch, use_cache=False, return_dict=True)
                     t_batch = teacher_batch_for_response(self.args, s_batch)
                     t_out = teacher_model(**t_batch, use_cache=False, return_dict=True)
-                    s_out = raw_model(**s_batch, use_cache=False, return_dict=True)
-                    ref_out = raw_model(**ref_batch, use_cache=False, return_dict=True)
-
                     s_logits, t_logits_s, _ = align_response_logits(
                         s_out.logits, s_meta["label"], t_out.logits, s_meta["label"]
                     )
-                    ref_logits, t_logits_r, _ = align_response_logits(
-                        ref_out.logits, ref_meta["label"], t_out.logits, s_meta["label"]
-                    )
                     roll_per_tok = _chunked_fkl_per_token(s_logits, t_logits_s, chunk_tokens)
-                    ref_to_t_per_tok = _chunked_fkl_per_token(ref_logits, t_logits_r, chunk_tokens)
+                    del t_out, t_logits_s
+
+                    # Symmetric Oracle Privileged Teacher p_T^* = p_T(. | x, c, y_hat_<i).
+                    ref_out = raw_model(**ref_batch, use_cache=False, return_dict=True)
+                    t_ctx_batch = teacher_batch_for_response(self.args, ref_batch)
+                    t_ctx_out = teacher_model(**t_ctx_batch, use_cache=False, return_dict=True)
+                    s_logits_ctx, t_ctx_logits_s, _ = align_response_logits(
+                        s_out.logits, s_meta["label"], t_ctx_out.logits, ref_meta["label"]
+                    )
+                    ref_logits_ctx, t_ctx_logits_r, _ = align_response_logits(
+                        ref_out.logits, ref_meta["label"], t_ctx_out.logits, ref_meta["label"]
+                    )
+                    oracle_to_s_per_tok = _chunked_fkl_per_token(
+                        s_logits_ctx, t_ctx_logits_s, chunk_tokens
+                    )
+                    oracle_to_ref_per_tok = _chunked_fkl_per_token(
+                        ref_logits_ctx, t_ctx_logits_r, chunk_tokens
+                    )
 
                     roll_kl_sum += float(roll_per_tok.sum().item())
-                    ref_to_t_kl_sum += float(ref_to_t_per_tok.sum().item())
+                    oracle_to_s_kl_sum += float(oracle_to_s_per_tok.sum().item())
+                    oracle_to_ref_kl_sum += float(oracle_to_ref_per_tok.sum().item())
                     roll_tokens += float(roll_per_tok.numel())
 
                     row_lengths = (s_meta["label"] != -100).sum(dim=-1).tolist()
@@ -414,18 +428,29 @@ class BridgeDevEvaluator:
                     for length in row_lengths:
                         length_int = int(length)
                         if length_int > 0:
-                            sample_roll_kl = float(
-                                roll_per_tok[cursor : cursor + length_int].mean().item()
+                            sample_o2s_kl = float(
+                                oracle_to_s_per_tok[cursor : cursor + length_int].mean().item()
                             )
-                            sample_ref_kl = float(
-                                ref_to_t_per_tok[cursor : cursor + length_int].mean().item()
+                            sample_o2r_kl = float(
+                                oracle_to_ref_per_tok[cursor : cursor + length_int].mean().item()
                             )
-                            if sample_roll_kl > sample_ref_kl:
+                            if sample_o2s_kl > sample_o2r_kl:
                                 pos_bridge_samples += 1.0
                             eval_samples += 1.0
                             cursor += length_int
-                    del t_out, s_out, ref_out, s_logits, t_logits_s, ref_logits, t_logits_r
-                    del roll_per_tok, ref_to_t_per_tok
+                    del (
+                        s_out,
+                        ref_out,
+                        t_ctx_out,
+                        s_logits,
+                        s_logits_ctx,
+                        t_ctx_logits_s,
+                        ref_logits_ctx,
+                        t_ctx_logits_r,
+                        roll_per_tok,
+                        oracle_to_s_per_tok,
+                        oracle_to_ref_per_tok,
+                    )
         finally:
             for module, flag in ckpt_flags:
                 module.gradient_checkpointing = flag
@@ -439,7 +464,8 @@ class BridgeDevEvaluator:
                 canon_ce_sum,
                 canon_tokens,
                 roll_kl_sum,
-                ref_to_t_kl_sum,
+                oracle_to_s_kl_sum,
+                oracle_to_ref_kl_sum,
                 roll_tokens,
                 pos_bridge_samples,
                 eval_samples,
@@ -457,7 +483,8 @@ class BridgeDevEvaluator:
             g_canon_ce_sum,
             g_canon_tokens,
             g_roll_kl_sum,
-            g_ref_to_t_kl_sum,
+            g_oracle_to_s_kl_sum,
+            g_oracle_to_ref_kl_sum,
             g_roll_tokens,
             g_pos_bridge_samples,
             g_eval_samples,
@@ -473,12 +500,14 @@ class BridgeDevEvaluator:
         d_off = g_canon_kl_sum / g_canon_tokens
         val_canon_ce = g_canon_ce_sum / g_canon_tokens
         d_roll = g_roll_kl_sum / g_roll_tokens
-        d_ref_to_t = g_ref_to_t_kl_sum / g_roll_tokens
+        d_oracle_to_s = g_oracle_to_s_kl_sum / g_roll_tokens
+        d_oracle_to_ref = g_oracle_to_ref_kl_sum / g_roll_tokens
         for name, val in (
             ("d_off", d_off),
             ("val_canon_ce", val_canon_ce),
             ("d_roll", d_roll),
-            ("d_ref_to_t", d_ref_to_t),
+            ("d_oracle_to_s", d_oracle_to_s),
+            ("d_oracle_to_ref", d_oracle_to_ref),
         ):
             if not math.isfinite(val):
                 raise FloatingPointError(f"Non-finite bridge metric {name}={val}")
@@ -489,8 +518,9 @@ class BridgeDevEvaluator:
             "d_off": d_off,
             "val_canon_ce": val_canon_ce,
             "d_roll": d_roll,
-            "d_ref_to_t": d_ref_to_t,
-            "delta_bridge": d_roll - d_ref_to_t,
+            "d_oracle_to_s": d_oracle_to_s,
+            "d_oracle_to_ref": d_oracle_to_ref,
+            "delta_bridge": d_oracle_to_s - d_oracle_to_ref,
             "bridge_positive_sample_ratio": g_pos_bridge_samples / denom_samples,
             "dev_truncation_rate": g_truncated / max(1.0, dev_total),
             "dev_avg_resp_tokens": g_resp_tokens / max(1.0, dev_total),
@@ -525,8 +555,6 @@ class BridgeSoftScheduler:
         self.hard_switch = bool(hard_switch)
         self.disable_bridge_gate = bool(disable_bridge_gate)
 
-        self.d_off_init: float | None = None
-        self.d_roll_init: float | None = None
         self.weights: dict[str, float] = {
             "off_policy": 1.0,
             "self_distill": 0.0,
@@ -553,7 +581,7 @@ class BridgeSoftScheduler:
     ) -> tuple[list[str], dict[str, Any]]:
         if int(block_steps) < 1:
             raise ValueError(f"block_steps must be >= 1, got {block_steps}")
-        for key in ("d_off", "d_roll", "d_ref_to_t"):
+        for key in ("d_off", "d_roll", "d_oracle_to_s", "d_oracle_to_ref"):
             if key not in metrics:
                 raise ValueError(f"Missing bridge metric {key!r}")
             if not math.isfinite(float(metrics[key])):
@@ -561,29 +589,24 @@ class BridgeSoftScheduler:
 
         d_off = float(metrics["d_off"])
         d_roll = float(metrics["d_roll"])
-        d_ref_to_t = float(metrics["d_ref_to_t"])
+        d_oracle_to_s = float(metrics["d_oracle_to_s"])
+        d_oracle_to_ref = float(metrics["d_oracle_to_ref"])
 
-        if self.d_off_init is None:
-            self.d_off_init = max(d_off, self.eps)
-            self.d_roll_init = max(d_roll, self.eps)
-
-        # Tier 1: Normalized remaining discrepancy across canonical vs rollout support.
-        rel_off = d_off / (self.d_off_init + self.eps)
-        rel_roll = d_roll / (self.d_roll_init + self.eps)
-        a_off = max(rel_off, 0.0) ** self.gamma
-        a_roll = max(rel_roll, 0.0) ** self.gamma
+        # Tier 1: Direct support discrepancy weighting across canonical vs rollout support.
+        a_off = max(d_off, 0.0) ** self.gamma
+        a_roll = max(d_roll, 0.0) ** self.gamma
         if a_off + a_roll <= self.eps:
             raw_w_off = 0.5
         else:
             raw_w_off = a_off / (a_off + a_roll)
         raw_w_roll = 1.0 - raw_w_off
 
-        # Tier 2: Exact bridge decomposition on shared rollouts (self_distill vs on_policy).
-        delta_bridge = d_roll - d_ref_to_t
+        # Tier 2: Symmetric oracle privileged bridge decomposition on shared rollouts.
+        delta_bridge = d_oracle_to_s - d_oracle_to_ref
         if self.disable_bridge_gate:
             rho_bridge = 0.5
         else:
-            rho_bridge = min(1.0, max(0.0, delta_bridge / (d_roll + self.eps)))
+            rho_bridge = min(1.0, max(0.0, delta_bridge / (d_oracle_to_s + self.eps)))
 
         raw_weights = {
             "off_policy": raw_w_off,
@@ -627,12 +650,8 @@ class BridgeSoftScheduler:
             "weights": {m: float(self.weights[m]) for m in MODES},
             "raw_weights": {m: float(raw_weights[m]) for m in MODES},
             "step_allocation": {m: int(step_allocation[m]) for m in MODES},
-            "rel_off": float(rel_off),
-            "rel_roll": float(rel_roll),
             "rho_bridge": float(rho_bridge),
             "delta_bridge": float(delta_bridge),
-            "d_off_init": float(self.d_off_init),
-            "d_roll_init": float(self.d_roll_init),
             "block_counts": self.block_counts.copy(),
             "active_block_counts": self.active_block_counts.copy(),
             "step_counts": self.step_counts.copy(),
@@ -653,7 +672,7 @@ def run_bridge_block_decision(
     block_steps: int,
     dp_rank: int = 0,
 ) -> tuple[list[str], dict[str, Any]]:
-    """Evaluate (D_off, D_roll, D_ref_to_T) on dev, allocate block steps, and broadcast plan."""
+    """Evaluate (D_off, D_roll, D_oracle_to_s, D_oracle_to_ref) on dev, allocate steps, broadcast plan."""
     decision_started = time.perf_counter()
 
     metrics = dev_evaluator.evaluate(
@@ -683,7 +702,8 @@ def run_bridge_block_decision(
         f"bridge | block: {block_idx} | step: {global_step}"
         f" | w=(off={w['off_policy']:.3f}, self={w['self_distill']:.3f}, on={w['on_policy']:.3f})"
         f" | alloc=(off={step_allocation['off_policy']}, self={step_allocation['self_distill']}, on={step_allocation['on_policy']})"
-        f" | d_off={metrics['d_off']:.4f} | d_roll={metrics['d_roll']:.4f} | d_ref2t={metrics['d_ref_to_t']:.4f}"
+        f" | d_off={metrics['d_off']:.4f} | d_roll={metrics['d_roll']:.4f}"
+        f" | d_o2s={metrics['d_oracle_to_s']:.4f} | d_o2r={metrics['d_oracle_to_ref']:.4f}"
         f" | rho={decision_log['rho_bridge']:.3f} | pos_frac={metrics['bridge_positive_sample_ratio']:.3f}"
         f" | val_ce={metrics['val_canon_ce']:.4f} | time={decision_log['decision_seconds']:.2f}s"
     )
