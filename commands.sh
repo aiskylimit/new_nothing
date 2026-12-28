@@ -11,6 +11,7 @@
 
 # sleep 20
 # kill -9 $(nvidia-smi -i 0,1,2,3 --query-compute-apps=pid --format=csv,noheader)
+kill -9 -- -1156094 -1156132 -1156133 -1156136 -1156137
 nvidia-smi
 
 
@@ -28,7 +29,9 @@ export NCCL_DEBUG=WARN
 # cd ./cred
 # bash ./project_commands.sh
 
-# cd ./multi-mode-distill
+cd ./multi-mode-distill 
+rm -rf results/rivad-2/qwen2.5-1.5B-Instruct/block50_wb4_g0.6_amid_ab_pr_math_boxed_seed42
+rm -rf results/rivad-2/qwen2.5-1.5B-Instruct/block50_wb4_g0.6_csd_TS_math_boxed_seed42
 # # # # bash project_command_amid.sh
 # # # bash project_command_distillm.sh
 # bash ./project_command.sh
