@@ -1,5 +1,5 @@
-#1 +10
-#log
+#1 +120
+#multi
 #v1
 
 
@@ -29,10 +29,7 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 
 cd ./multi-mode-distill 
-tree results/rivad-2/qwen2.5-1.5B-Instruct
-# # # # bash project_command_amid.sh
-# # # bash project_command_distillm.sh
-# bash ./project_command.sh
+bash ./project_command.sh
 
 # cd ./adfp-v2
 # python collect_eval_results.py
