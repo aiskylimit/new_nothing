@@ -1,4 +1,4 @@
-#1 +120
+#2 -f-/mnt/local/aiskylimit_new_nothing/multi-mode-distill/results/rivad-2/qwen2.5-1.5B-Instruct/block50_wb4_g0.6_csd_TS_math_boxed_seed42/run.log +a
 #multi
 #v1
 
@@ -7,7 +7,7 @@
 #2 -f-/mnt/local/aiskylimit_new_nothing/unified-ie/log2/ +a
 #2 -f-/mnt/local/aiskylimit_new_nothing/adfp/experiments/final/ +a
 #2 -f-/mnt/local/aiskylimit_new_nothing/adfp-v2/experiments/final +a
-#2 -f-/mnt/local/aiskylimit_new_nothing/new_nothing/multi-mode-distill/results/rivad-2/qwen2.5-1.5B-Instruct/ +a
+#2 -f-/mnt/local/aiskylimit_new_nothing/multi-mode-distill/results/rivad-2/qwen2.5-1.5B-Instruct/block50_wb4_g0.6_csd_TS_math_boxed_seed42/run.log +a
 
 # sleep 20
 # kill -9 $(nvidia-smi -i 0,1,2,3 --query-compute-apps=pid --format=csv,noheader)
