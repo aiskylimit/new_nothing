@@ -56,24 +56,25 @@ if [[ "$NEED_PROCESS_DATA" == 1 ]]; then
         bash "$BASE_PATH/scripts/data/process_ultraInteract.sh"
 fi
 
-CHECKPOINT_FILE="$(mktemp)"
-trap 'rm -f -- "$CHECKPOINT_FILE"' EXIT
-
 run_method() {
     local label="$1" train_script="$2" save_path="$3" eval_task="$4"
     shift 4
-    : > "$CHECKPOINT_FILE"
+    local checkpoint_file
+    checkpoint_file="$(mktemp)"
+    trap 'rm -f -- "$checkpoint_file"' RETURN
 
-    printf '\n=== [%s] Train (subset=%s, seed=%s) ===\n' "$label" "$DATA_SUBSET" "$SEED"
-    SAVE_PATH="$save_path" FINAL_CHECKPOINT_FILE="$CHECKPOINT_FILE" \
+    printf '\n=== [%s] Train (gpus=%s, subset=%s, seed=%s) ===\n' \
+        "$label" "${CUDA_DEVICES:-${CUDA_VISIBLE_DEVICES:-}}" "$DATA_SUBSET" "$SEED"
+    SAVE_PATH="$save_path" FINAL_CHECKPOINT_FILE="$checkpoint_file" \
         bash "$train_script" "$@"
 
     local lora_path="$save_path/<final_step>"
     if [[ "${DRY_RUN:-0}" != 1 ]]; then
-        lora_path="$(cat "$CHECKPOINT_FILE")"
+        lora_path="$(cat "$checkpoint_file")"
     fi
 
-    printf '\n=== [%s] Eval (%s) ===\n' "$label" "$eval_task"
+    printf '\n=== [%s] Eval (gpus=%s, task=%s) ===\n' \
+        "$label" "${CUDA_DEVICES:-${CUDA_VISIBLE_DEVICES:-}}" "$eval_task"
     LORA_PATH="$lora_path" MODEL_PATH="$CKPT" SAVE_PATH="$save_path" \
         EVAL_OUTPUT_DIR="$lora_path/evaluation" \
         EVAL_MAX_LORA_RANK="${EVAL_MAX_LORA_RANK:-${LORA_R:-16}}" \
@@ -106,20 +107,18 @@ export USE_VLLM="${USE_VLLM:-1}"
 export VLLM_GPU_MEMORY_UTILIZATION="${VLLM_GPU_MEMORY_UTILIZATION:-0.20}"
 export FIXED_MODE="${FIXED_MODE:-}"
 
-# # 1/3: RIVAD-2 (online influence short-block) with SRKL loss on math_boxed
-# RIVAD2_SRKL_SAVE_PATH="${RIVAD2_SRKL_SAVE_PATH:-$BASE_PATH/results/rivad-2/${CKPT_NAME}/block${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_g${INFLUENCE_EMA_GAMMA}_srkl_${DATA_SUBSET}_seed${SEED}}"
-# DISTILL_LOSS_TYPE=srkl run_method "1/3 RIVAD-2-SRKL" \
-#     "$BASE_PATH/scripts/rivad-2/qwen/train_qwen2.5_14b_to_1.5b.sh" \
-#     "$RIVAD2_SRKL_SAVE_PATH" "$EVAL_TASK" "$@"
-
-# 2/3: RIVAD-2 (online influence short-block) with AMiD loss on math_boxed
+# 1/2: RIVAD-2-AMiD on GPUs 4,5
 RIVAD2_AMID_SAVE_PATH="${RIVAD2_AMID_SAVE_PATH:-$BASE_PATH/results/rivad-2/${CKPT_NAME}/block${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_g${INFLUENCE_EMA_GAMMA}_amid_${AMID_DIV_NAME}_${AMID_DIV_ORDER}_${DATA_SUBSET}_seed${SEED}}"
-DISTILL_LOSS_TYPE=amid run_method "2/3 RIVAD-2-AMiD" \
+mkdir -p -- "$RIVAD2_AMID_SAVE_PATH"
+CUDA_DEVICES=4,5 CUDA_VISIBLE_DEVICES=4,5 DISTILL_LOSS_TYPE=amid run_method "1/2 RIVAD-2-AMiD" \
     "$BASE_PATH/scripts/rivad-2/qwen/train_qwen2.5_14b_to_1.5b.sh" \
-    "$RIVAD2_AMID_SAVE_PATH" "$EVAL_TASK" "$@"
+    "$RIVAD2_AMID_SAVE_PATH" "$EVAL_TASK" "$@" >"$RIVAD2_AMID_SAVE_PATH/run.log" 2>&1 &
 
-# 3/3: RIVAD-2 (online influence short-block) with CSD loss on math_boxed
+# 2/2: RIVAD-2-CSD on GPUs 6,7
 RIVAD2_CSD_SAVE_PATH="${RIVAD2_CSD_SAVE_PATH:-$BASE_PATH/results/rivad-2/${CKPT_NAME}/block${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_g${INFLUENCE_EMA_GAMMA}_csd_${CSD_MODE}_${DATA_SUBSET}_seed${SEED}}"
-DISTILL_LOSS_TYPE=csd run_method "3/3 RIVAD-2-CSD" \
+mkdir -p -- "$RIVAD2_CSD_SAVE_PATH"
+CUDA_DEVICES=6,7 CUDA_VISIBLE_DEVICES=6,7 DISTILL_LOSS_TYPE=csd run_method "2/2 RIVAD-2-CSD" \
     "$BASE_PATH/scripts/rivad-2/qwen/train_qwen2.5_14b_to_1.5b.sh" \
-    "$RIVAD2_CSD_SAVE_PATH" "$EVAL_TASK" "$@"
+    "$RIVAD2_CSD_SAVE_PATH" "$EVAL_TASK" "$@" >"$RIVAD2_CSD_SAVE_PATH/run.log" 2>&1 &
+
+wait
