@@ -1,4 +1,4 @@
-#1 +10
+#2 -0-5 +a
 #log
 #v2
 
@@ -10,8 +10,6 @@
 #2 -f-/mnt/local/aiskylimit_new_nothing/adfp-v2/logs/keo_k64_tau0.10/ +a
 
 # sleep 20
-kill -9 -- -1156997 -1156998 -1157001 -1157002
-sleep 5
 # kill -9 $(nvidia-smi -i 0,1,2,3 --query-compute-apps=pid --format=csv,noheader)
 nvidia-smi
 
