@@ -710,6 +710,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "distill_loss_type": args.distill_loss_type,
             "self_distill_loss_type": args.self_distill_loss_type,
             "self_distill_context_drop_ratio": args.self_distill_context_drop_ratio,
+            "self_distill_context_source": args.self_distill_context_source,
             "moment_tracker_steps": int(moment_tracker.step) if moment_tracker is not None else 0,
             "mode_step_counts": mode_step_counts,
             "block_counts": block_counts,

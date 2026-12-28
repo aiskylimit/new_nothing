@@ -13,6 +13,8 @@ export TEACHER_CKPT="${TEACHER_CKPT:-$ASSET_ROOT/models/Qwen2.5_14B-Instruct}"
 export PROCESSED_DATA_ROOT="${PROCESSED_DATA_ROOT:-$ASSET_ROOT/processed_data/ultraInteract}"
 export DATA_SUBSET="${DATA_SUBSET:-math_boxed}"
 export VERIFY_WITH_SFT="${VERIFY_WITH_SFT:-0}"
+export ATTACH_SFT_ORIGINAL_RESPONSE="${ATTACH_SFT_ORIGINAL_RESPONSE:-1}"
+export SELF_DISTILL_CONTEXT_SOURCE="${SELF_DISTILL_CONTEXT_SOURCE:-original_response}"
 export CUDA_DEVICES="${CUDA_DEVICES:-0,1,2,3}"
 export SEED="${SEED:-42}"
 
@@ -43,16 +45,24 @@ export TOKENIZERS_PARALLELISM=false
 export DATA_DIR="${DATA_DIR:-$(python3 -c 'import sys; from tools.process_data_ultraInteract import resolve_processed_data_dir; print(resolve_processed_data_dir(*sys.argv[1:]))' \
     "$PROCESSED_DATA_ROOT" "$CKPT" "$BASE_PATH" "$DATA_SUBSET")}"
 
-# Step 0: Process data automatically if missing (reuses generated_train_math_boxed.jsonl; set SKIP_PROCESS_DATA=1 to skip, 0 to force).
+# Step 0: Process data automatically if missing (or missing original_response when enabled;
+# reuses generated_train_math_boxed.jsonl; set SKIP_PROCESS_DATA=1 to skip, 0 to force).
 NEED_PROCESS_DATA=0
 if [[ -n "${SKIP_PROCESS_DATA:-}" ]]; then
     [[ "$SKIP_PROCESS_DATA" != 1 ]] && NEED_PROCESS_DATA=1
 elif [[ ! -f "$DATA_DIR/train.jsonl" || ! -f "$DATA_DIR/valid.jsonl" ]]; then
     NEED_PROCESS_DATA=1
+elif [[ "$ATTACH_SFT_ORIGINAL_RESPONSE" == 1 ]]; then
+    if ! python3 -c 'import sys; from tools.attach_sft_original_response import file_has_original_response; sys.exit(0 if all(file_has_original_response(p) for p in sys.argv[1:]) else 1)' \
+        "$DATA_DIR/train.jsonl" "$DATA_DIR/valid.jsonl"; then
+        NEED_PROCESS_DATA=1
+    fi
 fi
 if [[ "$NEED_PROCESS_DATA" == 1 ]]; then
-    printf '\n=== [0/2] Process data (subset=%s, verify_with_sft=%s -> %s) ===\n' "$DATA_SUBSET" "$VERIFY_WITH_SFT" "$DATA_DIR"
+    printf '\n=== [0/2] Process data (subset=%s, verify_with_sft=%s, attach_sft=%s -> %s) ===\n' \
+        "$DATA_SUBSET" "$VERIFY_WITH_SFT" "$ATTACH_SFT_ORIGINAL_RESPONSE" "$DATA_DIR"
     MODEL_TYPE=qwen DATA_SUBSET="$DATA_SUBSET" VERIFY_WITH_SFT="$VERIFY_WITH_SFT" \
+        ATTACH_SFT_ORIGINAL_RESPONSE="$ATTACH_SFT_ORIGINAL_RESPONSE" \
         bash "$BASE_PATH/scripts/data/process_ultraInteract.sh"
 fi
 

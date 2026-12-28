@@ -12,55 +12,14 @@ from torch.utils.data import Dataset
 
 from common.utils import print_rank
 from .records import get_response, get_references
-
-
-STEP_HEADER_RE = re.compile(
-    r"(?im)^[ \t]*(?:(?:#+|[-*+])[ \t]+)*(?:\*\*|__)?step[ \t]+\d+(?:[ \t]*(?:\*\*|__))?[ \t]*(?:[:.\-)]|$)"
+from .step_splitting import (
+    STEP_HEADER_RE,
+    _trimmed_spans,
+    split_reasoning_step_spans,
+    split_text_steps,
 )
 
-
-def _trimmed_spans(text, intervals):
-    spans = []
-    for raw_start, raw_end in intervals:
-        start, end = raw_start, raw_end
-        while start < end and text[start].isspace():
-            start += 1
-        while end > start and text[end - 1].isspace():
-            end -= 1
-        if end > start:
-            spans.append((start, end))
-    return spans
-
-
-def split_reasoning_step_spans(text, separator="\n"):
-    """Split a response into trimmed character spans, preferring `Step <N>` headers."""
-    if not text or not text.strip():
-        return []
-    matches = list(STEP_HEADER_RE.finditer(text))
-    if len(matches) >= 2:
-        boundaries = [0] + [match.start() for match in matches[1:]] + [len(text)]
-        return _trimmed_spans(text, zip(boundaries, boundaries[1:]))
-
-    candidates = []
-    custom_sep = separator if separator not in ("\n", "\n\n") else None
-    for sep in (custom_sep, "\n\n", "\n"):
-        if sep and sep not in candidates:
-            candidates.append(sep)
-    for sep in candidates:
-        sep_matches = list(re.finditer(re.escape(sep), text))
-        if not sep_matches:
-            continue
-        intervals = []
-        cursor = 0
-        for match in sep_matches:
-            intervals.append((cursor, match.start()))
-            cursor = match.end()
-        intervals.append((cursor, len(text)))
-        spans = _trimmed_spans(text, intervals)
-        if len(spans) >= 2:
-            return spans
-
-    return _trimmed_spans(text, [(0, len(text))])
+SELF_DISTILL_CONTEXT_SOURCES = ("original_response", "output", "auto")
 
 
 def complete_visible_steps_with_spans(sample, tokenizer, separator="\n"):
@@ -258,6 +217,12 @@ class LMTrainDataset(Dataset):
             distill_mode is not None and with_teacher and (
                 getattr(args, "adaptive_on_policy", False)
                 or getattr(args, "predetermined_schedule", False)))
+        self.self_distill_context_source = getattr(args, "self_distill_context_source", "auto")
+        if self.self_distill_context_source not in SELF_DISTILL_CONTEXT_SOURCES:
+            raise ValueError(
+                f"Unsupported self_distill_context_source: {self.self_distill_context_source!r}. "
+                f"Expected one of {SELF_DISTILL_CONTEXT_SOURCES}."
+            )
         self.geometry = geometry
         self.split = split
         self.separator = getattr(args, "step_separator", "\n")
@@ -317,6 +282,32 @@ class LMTrainDataset(Dataset):
             raise ValueError(f"No examples selected from {source}")
         self.raw = self.raw[:self.num]
         self.answers = [_references(record) for record in self.raw]
+        self._sd_orig_count = 0
+        self._sd_output_count = 0
+        self._sd_step_count = 0
+        if self.needs_self_distill_context:
+            if self.self_distill_context_source == "original_response":
+                for row_idx, record in enumerate(self.raw):
+                    orig = record.get("original_response")
+                    if not isinstance(orig, str) or not orig.strip():
+                        raise ValueError(
+                            f"{source}:{row_idx + 1}: self_distill_context_source='original_response' "
+                            "requires a nonempty 'original_response' field"
+                        )
+            orig_rows = sum(
+                1 for record in self.raw
+                if isinstance(record.get("original_response"), str) and record["original_response"].strip()
+            )
+            if self.self_distill_context_source == "original_response":
+                used_orig, used_output = orig_rows, 0
+            elif self.self_distill_context_source == "auto":
+                used_orig, used_output = orig_rows, len(self.raw) - orig_rows
+            else:
+                used_orig, used_output = 0, len(self.raw)
+            print_rank(
+                f"Self-distill context ({split}): source={self.self_distill_context_source}, "
+                f"original_response={used_orig}/{len(self.raw)}, output={used_output}/{len(self.raw)}"
+            )
         self.samples = None
         if self.lm_ctx is None:
             self.samples = []
@@ -352,8 +343,25 @@ class LMTrainDataset(Dataset):
         if self.needs_self_distill_context:
             if not record:
                 raise ValueError("Self-distillation requires matching JSONL metadata")
-            step_texts, step_token_spans = complete_visible_steps_with_spans(
-                student, self.tokenizer, self.separator)
+            orig = record.get("original_response")
+            has_orig = isinstance(orig, str) and bool(orig.strip())
+            if self.self_distill_context_source == "original_response":
+                if not has_orig:
+                    raise ValueError(
+                        "self_distill_context_source='original_response' requires nonempty 'original_response'"
+                    )
+                step_texts = split_text_steps(orig, self.separator)
+                step_token_spans = []
+                self._sd_orig_count += 1
+            elif self.self_distill_context_source == "auto" and has_orig:
+                step_texts = split_text_steps(orig, self.separator)
+                step_token_spans = []
+                self._sd_orig_count += 1
+            else:
+                step_texts, step_token_spans = complete_visible_steps_with_spans(
+                    student, self.tokenizer, self.separator)
+                self._sd_output_count += 1
+            self._sd_step_count += len(step_texts)
             student["self_distill_steps"] = step_texts
             student["self_distill_step_token_spans"] = step_token_spans
             student["self_distill_record"] = record
