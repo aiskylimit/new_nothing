@@ -106,8 +106,20 @@ export USE_VLLM="${USE_VLLM:-1}"
 export VLLM_GPU_MEMORY_UTILIZATION="${VLLM_GPU_MEMORY_UTILIZATION:-0.20}"
 export FIXED_MODE="${FIXED_MODE:-}"
 
-# RIVAD-2 (online influence short-block) on math_boxed
-RIVAD2_SAVE_PATH="${RIVAD2_SAVE_PATH:-$BASE_PATH/results/rivad-2/${CKPT_NAME}/block${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_g${INFLUENCE_EMA_GAMMA}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
-run_method "1/1 RIVAD-2 (${DISTILL_LOSS_TYPE})" \
+# # 1/3: RIVAD-2 (online influence short-block) with SRKL loss on math_boxed
+# RIVAD2_SRKL_SAVE_PATH="${RIVAD2_SRKL_SAVE_PATH:-$BASE_PATH/results/rivad-2/${CKPT_NAME}/block${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_g${INFLUENCE_EMA_GAMMA}_srkl_${DATA_SUBSET}_seed${SEED}}"
+# DISTILL_LOSS_TYPE=srkl run_method "1/3 RIVAD-2-SRKL" \
+#     "$BASE_PATH/scripts/rivad-2/qwen/train_qwen2.5_14b_to_1.5b.sh" \
+#     "$RIVAD2_SRKL_SAVE_PATH" "$EVAL_TASK" "$@"
+
+# 2/3: RIVAD-2 (online influence short-block) with AMiD loss on math_boxed
+RIVAD2_AMID_SAVE_PATH="${RIVAD2_AMID_SAVE_PATH:-$BASE_PATH/results/rivad-2/${CKPT_NAME}/block${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_g${INFLUENCE_EMA_GAMMA}_amid_${AMID_DIV_NAME}_${AMID_DIV_ORDER}_${DATA_SUBSET}_seed${SEED}}"
+DISTILL_LOSS_TYPE=amid run_method "2/3 RIVAD-2-AMiD" \
     "$BASE_PATH/scripts/rivad-2/qwen/train_qwen2.5_14b_to_1.5b.sh" \
-    "$RIVAD2_SAVE_PATH" "$EVAL_TASK" "$@"
+    "$RIVAD2_AMID_SAVE_PATH" "$EVAL_TASK" "$@"
+
+# 3/3: RIVAD-2 (online influence short-block) with CSD loss on math_boxed
+RIVAD2_CSD_SAVE_PATH="${RIVAD2_CSD_SAVE_PATH:-$BASE_PATH/results/rivad-2/${CKPT_NAME}/block${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_g${INFLUENCE_EMA_GAMMA}_csd_${CSD_MODE}_${DATA_SUBSET}_seed${SEED}}"
+DISTILL_LOSS_TYPE=csd run_method "3/3 RIVAD-2-CSD" \
+    "$BASE_PATH/scripts/rivad-2/qwen/train_qwen2.5_14b_to_1.5b.sh" \
+    "$RIVAD2_CSD_SAVE_PATH" "$EVAL_TASK" "$@"
