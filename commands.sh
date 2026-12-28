@@ -1,4 +1,4 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/new_nothing/multi-mode-distill/results/rivad-2/qwen2.5-1.5B-Instruct/ +a
+#2 -f-/mnt/local/aiskylimit_new_nothing/multi-mode-distill/results/rivad-2/qwen2.5-1.5B-Instruct/ +a
 #log
 #v2
 
