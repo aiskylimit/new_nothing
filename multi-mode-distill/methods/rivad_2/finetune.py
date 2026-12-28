@@ -1,4 +1,4 @@
-"""RIVAD-2: Symmetric-KD Online Influence Short-Block Distillation."""
+"""RIVAD-2: Canonical-CE Online Influence Short-Block Distillation."""
 
 import copy
 import json
@@ -175,15 +175,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
     use_self_distill = is_adaptive or args.fixed_mode == "self_distill"
     use_generator = use_on_policy or use_self_distill
 
-    scheduler = (
-        InfluenceBlockScheduler(
-            ema_gamma=args.influence_ema_gamma,
-            hysteresis=args.influence_hysteresis,
-            eps=args.scheduler_eps,
-        )
-        if is_adaptive
-        else None
-    )
+    scheduler = InfluenceBlockScheduler() if is_adaptive else None
     moment_tracker = (
         SecondMomentTracker(
             model=model,
@@ -211,10 +203,9 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
     print_rank(
         f"Start Fine-tuning (RIVAD-2 online-influence short-block, total_iters={args.total_iters}, "
         f"warmup_steps={warmup_steps}, block_size={args.block_size}, "
-        f"ema_gamma={args.influence_ema_gamma}, hysteresis={args.influence_hysteresis}, "
-        f"probe_size={args.influence_probe_size}, val_canon={args.influence_val_canon_size}, "
-        f"val_roll={args.influence_val_roll_size}, probe_loss=srkl(alpha={args.probe_skew_alpha}), "
-        f"train_loss={args.distill_loss_type})"
+        f"probe_size={args.influence_probe_size}, val_loss=ce, val_canon={args.influence_val_canon_size}, "
+        f"probe_loss=srkl(alpha={args.probe_skew_alpha})/self=fkl, "
+        f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type})"
     )
 
     student_generator = SampleGenerator(args, tokenizer) if use_generator else None
@@ -541,12 +532,10 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "warmup_blocks": int(args.warmup_blocks),
             "off_policy_warmup_ratio": args.off_policy_warmup_ratio,
             "block_size": int(args.block_size),
-            "influence_ema_gamma": float(args.influence_ema_gamma),
-            "influence_hysteresis": float(args.influence_hysteresis),
             "influence_probe_size": int(args.influence_probe_size),
             "influence_val_canon_size": int(args.influence_val_canon_size),
-            "influence_val_roll_size": int(args.influence_val_roll_size),
-            "influence_val_roll_refresh_blocks": int(args.influence_val_roll_refresh_blocks),
+            "val_loss_type": "ce",
+            "self_probe_loss_type": "fkl",
             "probe_skew_alpha": float(args.probe_skew_alpha),
             "fixed_mode": args.fixed_mode,
             "distill_loss_type": args.distill_loss_type,

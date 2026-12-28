@@ -1,4 +1,4 @@
-"""Symmetric-KD Online Adam-Preconditioned Influence Short-Block Scheduler (RIVAD-2)."""
+"""Canonical-CE Online Adam-Preconditioned Influence Short-Block Scheduler (RIVAD-2)."""
 
 from __future__ import annotations
 
@@ -14,12 +14,13 @@ from typing import Any, Callable
 import torch
 import torch.distributed as dist
 import torch.nn as nn
+import torch.nn.functional as F
 import torch.utils.checkpoint as torch_checkpoint
 
 from common.checkpoints import append_json
 from common.utils import print_rank, save_rank
 from data_utils.lm_datasets import _pack_example
-from methods.distillm.loss import skewed_reverse_kl_loss
+from methods.distillm.loss import skewed_forward_kl_loss, skewed_reverse_kl_loss
 from methods.rivad.losses import align_response_logits
 from methods.rivad.on_policy import PromptCursor, StudentGenBlockDataset, _extract_base_sample
 from methods.rivad.scheduler import teacher_batch_for_response
@@ -479,8 +480,38 @@ def _srkl_on_aligned(
     return loss, token_count
 
 
+def _fkl_on_aligned(
+    student_logits: torch.Tensor,
+    student_labels: torch.Tensor,
+    teacher_logits: torch.Tensor,
+    teacher_labels: torch.Tensor,
+) -> tuple[torch.Tensor, int]:
+    s_logits, t_logits, resp_labels = align_response_logits(
+        student_logits, student_labels, teacher_logits, teacher_labels
+    )
+    token_count = int((resp_labels != -100).sum().item())
+    if token_count <= 0:
+        return student_logits.reshape(-1)[:0].sum().float(), 0
+    loss = skewed_forward_kl_loss(
+        s_logits, t_logits, {"label": resp_labels}, skew_alpha=0.0
+    )
+    return loss, token_count
+
+
+def _ce_on_labels(
+    student_logits: torch.Tensor,
+    labels: torch.Tensor,
+) -> tuple[torch.Tensor, int]:
+    valid = labels != -100
+    token_count = int(valid.sum().item())
+    if token_count <= 0:
+        return student_logits.reshape(-1)[:0].sum().float(), 0
+    loss = F.cross_entropy(student_logits[valid].float(), labels[valid], reduction="mean")
+    return loss, token_count
+
+
 class SymmetricDevProbe:
-    """Maintains D_val^canon and periodically-refreshed greedy D_val^roll for L_val^sym."""
+    """Maintains canonical dev subset D_val^canon for Cross-Entropy validation gradient g_val."""
 
     def __init__(
         self,
@@ -507,69 +538,29 @@ class SymmetricDevProbe:
         canon_n = _align_count_for_dp(
             args.influence_val_canon_size, dev_len, self.dp_world_size, "D_val^canon"
         )
-        roll_n = _align_count_for_dp(
-            args.influence_val_roll_size, dev_len, self.dp_world_size, "D_val^roll"
-        )
         self.canon_indices = all_indices[:canon_n]
-        self.roll_indices = all_indices[:roll_n]
-
         self.local_canon_indices = self.canon_indices[self.dp_rank :: self.dp_world_size]
-        self.local_roll_indices = self.roll_indices[self.dp_rank :: self.dp_world_size]
-
-        self.refresh_every = int(args.influence_val_roll_refresh_blocks)
-        self._last_refresh_block: int | None = None
-        self._roll_samples: list[dict[str, Any]] | None = None
 
     def _probe_micro_bs(self) -> int:
         if int(self.args.influence_probe_batch_size) > 0:
             return int(self.args.influence_probe_batch_size)
         return max(1, min(int(self.args.batch_size), 2))
 
-    def maybe_refresh_rollouts(
-        self,
-        model: nn.Module,
-        student_generator,
-        device: torch.device,
-        block_idx: int,
-    ) -> bool:
-        needs_refresh = (
-            self._roll_samples is None
-            or self._last_refresh_block is None
-            or (block_idx - self._last_refresh_block) >= self.refresh_every
-        )
-        if not needs_refresh:
-            return False
-
-        prompt_id_lists = [
-            list(_extract_base_sample(self.dev_dataset, idx)["prompt_ids"])
-            for idx in self.local_roll_indices
-        ]
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-        pairs = student_generator.run_sample_prompts(
-            model, prompt_id_lists, device, do_sample=False
-        )
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-
-        self._roll_samples = _pack_rollout_pairs(pairs, self.dev_dataset, self.tokenizer)
-        self._last_refresh_block = int(block_idx)
-        return True
-
     def compute_val_grad(
         self,
         model: nn.Module,
-        teacher_model: nn.Module,
-        student_generator,
-        device: torch.device,
-        block_idx: int,
+        teacher_model: nn.Module | None = None,
+        student_generator=None,
+        device: torch.device | None = None,
+        block_idx: int = 0,
         offload_to_cpu: bool = False,
     ) -> tuple[dict[str, torch.Tensor], dict[str, Any]]:
-        refreshed = self.maybe_refresh_rollouts(model, student_generator, device, block_idx)
+        del teacher_model, student_generator, block_idx
+        if device is None:
+            device = next(_unwrap_module(model).parameters()).device
         micro_bs = self._probe_micro_bs()
-        skew_alpha = float(self.args.probe_skew_alpha)
 
-        # 1. Canonical support D_val^canon
+        # Canonical support D_val^canon using Cross-Entropy on ground-truth response tokens.
         canon_chunks = _chunk_list(self.local_canon_indices, micro_bs)
         canon_batches = [
             _collate_canonical_indices(self.dev_dataset, chunk) for chunk in canon_chunks
@@ -578,19 +569,10 @@ class SymmetricDevProbe:
         def _canon_loss_fn(raw_model, batch):
             model_batch, no_model_batch, gen_data, _, _ = batch
             self.dev_dataset.move_to_device(model_batch, no_model_batch, gen_data, device)
-            t_model_batch = teacher_batch_for_response(self.args, model_batch)
             student_out = raw_model(**model_batch, use_cache=False, return_dict=True)
-            with torch.no_grad():
-                teacher_out = teacher_model(**t_model_batch, use_cache=False, return_dict=True)
-            return _srkl_on_aligned(
-                student_out.logits,
-                no_model_batch["label"],
-                teacher_out.logits,
-                no_model_batch["label"],
-                skew_alpha,
-            )
+            return _ce_on_labels(student_out.logits, no_model_batch["label"])
 
-        g_canon, canon_loss = _compute_token_weighted_autograd_grads(
+        g_val, canon_ce = _compute_token_weighted_autograd_grads(
             self.args,
             model,
             canon_batches,
@@ -599,52 +581,15 @@ class SymmetricDevProbe:
             offload_to_cpu=offload_to_cpu,
         )
 
-        # 2. On-policy rollout support D_val^roll
-        roll_ds = StudentGenBlockDataset(
-            self._roll_samples or [], self.pad_id, self.args.model_type, include_self_distill_meta=False
-        )
-        roll_chunks = _chunk_list(self._roll_samples or [], micro_bs)
-        roll_batches = [roll_ds.collate(chunk) for chunk in roll_chunks]
-
-        def _roll_loss_fn(raw_model, batch):
-            model_batch, no_model_batch = batch
-            StudentGenBlockDataset.move_to_device(model_batch, no_model_batch, device)
-            t_model_batch = teacher_batch_for_response(self.args, model_batch)
-            student_out = raw_model(**model_batch, use_cache=False, return_dict=True)
-            with torch.no_grad():
-                teacher_out = teacher_model(**t_model_batch, use_cache=False, return_dict=True)
-            return _srkl_on_aligned(
-                student_out.logits,
-                no_model_batch["label"],
-                teacher_out.logits,
-                no_model_batch["label"],
-                skew_alpha,
-            )
-
-        g_roll, roll_loss = _compute_token_weighted_autograd_grads(
-            self.args,
-            model,
-            roll_batches,
-            _roll_loss_fn,
-            device,
-            offload_to_cpu=offload_to_cpu,
-        )
-
-        # Equal-weight symmetric combination: g_val = 0.5 * g_canon + 0.5 * g_roll.
-        g_val: dict[str, torch.Tensor] = {}
-        for name in g_canon:
-            g_val[name] = 0.5 * g_canon[name] + 0.5 * g_roll[name]
-        del g_canon, g_roll
-
         info = {
-            "val_canon_srkl": float(canon_loss),
-            "val_roll_srkl": float(roll_loss),
-            "val_sym_srkl": 0.5 * float(canon_loss) + 0.5 * float(roll_loss),
-            "val_roll_refreshed": bool(refreshed),
+            "val_canon_ce": float(canon_ce),
+            "val_loss_type": "ce",
             "val_canon_size": len(self.canon_indices),
-            "val_roll_size": len(self.roll_indices),
         }
         return g_val, info
+
+
+CanonicalCEDevProbe = SymmetricDevProbe
 
 
 def probe_three_modes(
@@ -738,12 +683,13 @@ def probe_three_modes(
         offload_to_cpu=moment_tracker.offload_to_cpu,
     )
     off_metrics = moment_tracker.precondition_and_score(g_val, g_off, clip_grad=args.clip_grad)
-    off_metrics["probe_srkl"] = float(off_loss)
+    off_metrics["probe_loss"] = float(off_loss)
+    off_metrics["probe_loss_type"] = "srkl"
     raw_scores["off_policy"] = float(off_metrics["score"])
     mode_diags["off_policy"] = off_metrics
     del g_off
 
-    # 2) self_distill probe: shared rollout (x, y_hat) + Zero-Copy privileged student SRKL
+    # 2) self_distill probe: shared rollout (x, y_hat) + Zero-Copy privileged student FKL
     rollout_chunks = _chunk_list(rollout_samples, micro_bs)
     rollout_batches = [rollout_ds.collate(chunk) for chunk in rollout_chunks]
     probe_ctx_rng = random.Random(int(args.self_distill_eval_seed) + 997 * int(block_idx) + dp_rank)
@@ -769,12 +715,11 @@ def probe_three_modes(
             for module, flag in ckpt_flags:
                 module.gradient_checkpointing = flag
         student_out = raw_model(**s_batch, use_cache=False, return_dict=True)
-        return _srkl_on_aligned(
+        return _fkl_on_aligned(
             student_out.logits,
             s_meta["label"],
             ref_out.logits,
             ref_meta["label"],
-            skew_alpha,
         )
 
     g_self, self_loss = _compute_token_weighted_autograd_grads(
@@ -786,7 +731,8 @@ def probe_three_modes(
         offload_to_cpu=moment_tracker.offload_to_cpu,
     )
     self_metrics = moment_tracker.precondition_and_score(g_val, g_self, clip_grad=args.clip_grad)
-    self_metrics["probe_srkl"] = float(self_loss)
+    self_metrics["probe_loss"] = float(self_loss)
+    self_metrics["probe_loss_type"] = "fkl"
     raw_scores["self_distill"] = float(self_metrics["score"])
     mode_diags["self_distill"] = self_metrics
     del g_self
@@ -816,7 +762,8 @@ def probe_three_modes(
         offload_to_cpu=moment_tracker.offload_to_cpu,
     )
     on_metrics = moment_tracker.precondition_and_score(g_val, g_on, clip_grad=args.clip_grad)
-    on_metrics["probe_srkl"] = float(on_loss)
+    on_metrics["probe_loss"] = float(on_loss)
+    on_metrics["probe_loss_type"] = "srkl"
     raw_scores["on_policy"] = float(on_metrics["score"])
     mode_diags["on_policy"] = on_metrics
     del g_on
@@ -833,28 +780,11 @@ def probe_three_modes(
 
 
 class InfluenceBlockScheduler:
-    """Short-block mode scheduler using Shared-Scale Normalization + EMA + Argmax (+ Hysteresis)."""
+    """Short-block mode scheduler selecting argmax over raw preconditioned influence scores."""
 
     MODES = MODES
 
-    def __init__(
-        self,
-        ema_gamma: float = 0.6,
-        hysteresis: float = 0.0,
-        eps: float = 1e-12,
-    ):
-        if not math.isfinite(ema_gamma) or not (0.0 <= ema_gamma < 1.0):
-            raise ValueError("ema_gamma must be finite and in [0, 1)")
-        if not math.isfinite(hysteresis) or hysteresis < 0.0:
-            raise ValueError("hysteresis must be finite and >= 0")
-        if not math.isfinite(eps) or eps <= 0.0:
-            raise ValueError("eps must be finite and > 0")
-
-        self.ema_gamma = float(ema_gamma)
-        self.hysteresis = float(hysteresis)
-        self.eps = float(eps)
-
-        self.ema_scores: dict[str, float] | None = None
+    def __init__(self):
         self.last_mode: str | None = None
         self.block_counts = dict.fromkeys(MODES, 0)
         self.step_counts = dict.fromkeys(MODES, 0)
@@ -866,43 +796,16 @@ class InfluenceBlockScheduler:
             if not math.isfinite(raw_scores[mode]):
                 raise FloatingPointError(f"Non-finite raw influence score for mode {mode!r}")
 
-        scale = max(abs(float(raw_scores[m])) for m in MODES) + self.eps
-        norm_scores = {m: float(raw_scores[m]) / scale for m in MODES}
-
-        if self.ema_scores is None:
-            self.ema_scores = dict(norm_scores)
-        else:
-            g = self.ema_gamma
-            self.ema_scores = {
-                m: g * self.ema_scores[m] + (1.0 - g) * norm_scores[m] for m in MODES
-            }
-
-        best_mode = max(MODES, key=lambda m: self.ema_scores[m])
-        if (
-            self.hysteresis > 0.0
-            and self.last_mode is not None
-            and best_mode != self.last_mode
-            and (self.ema_scores[best_mode] - self.ema_scores[self.last_mode]) <= self.hysteresis
-        ):
-            selected_mode = self.last_mode
-            reason = "hysteresis_hold"
-        else:
-            selected_mode = best_mode
-            reason = "highest_influence"
+        selected_mode = max(MODES, key=lambda m: float(raw_scores[m]))
+        reason = "highest_influence"
 
         self.block_counts[selected_mode] += 1
         self.last_mode = selected_mode
 
         info = {
             "selected_mode": selected_mode,
-            "best_candidate": best_mode,
             "reason": reason,
             "raw_scores": {m: float(raw_scores[m]) for m in MODES},
-            "shared_scale": float(scale),
-            "norm_scores": dict(norm_scores),
-            "ema_scores": dict(self.ema_scores),
-            "ema_gamma": self.ema_gamma,
-            "hysteresis": self.hysteresis,
             "block_counts": self.block_counts.copy(),
             "step_counts": self.step_counts.copy(),
         }
@@ -945,7 +848,7 @@ def run_influence_block_decision(
     dp_rank: int = 0,
     dp_world_size: int = 1,
 ) -> tuple[str, dict[str, Any]]:
-    """Compute g_val on L_val^sym, probe all 3 modes on X_probe, and broadcast next block mode."""
+    """Compute g_val on canonical dev CE, probe all 3 modes on X_probe, and broadcast next block mode."""
     decision_started = time.perf_counter()
 
     g_val, val_info = dev_probe.compute_val_grad(
@@ -986,10 +889,7 @@ def run_influence_block_decision(
 
     summary_line = (
         f"influence | block: {block_idx} | step: {global_step} | mode: {selected_mode} ({decision_log['reason']})"
-        f" | val_sym: {val_info['val_sym_srkl']:.4f} (canon={val_info['val_canon_srkl']:.4f}, roll={val_info['val_roll_srkl']:.4f})"
-        f" | ema: off={decision_log['ema_scores']['off_policy']:+.3f}, "
-        f"self={decision_log['ema_scores']['self_distill']:+.3f}, "
-        f"on={decision_log['ema_scores']['on_policy']:+.3f}"
+        f" | val_ce: {val_info['val_canon_ce']:.4f}"
         f" | raw: off={raw_scores['off_policy']:+.3e}, "
         f"self={raw_scores['self_distill']:+.3e}, "
         f"on={raw_scores['on_policy']:+.3e}"

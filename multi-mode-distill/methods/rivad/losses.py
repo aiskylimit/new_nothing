@@ -44,17 +44,10 @@ def _topk_forward_kl(args, teacher_logits, student_logits, mask=None):
 
 
 def _full_forward_kl(student_logits, teacher_logits, no_model_batch):
-    """Non-negative full-vocabulary forward KL D_KL(teacher || student) in float32."""
-    student_logits, teacher_logits = align_vocab_logits(student_logits, teacher_logits)
-    inf_mask = torch.isinf(student_logits) | torch.isinf(teacher_logits)
-    teacher_logprobs = F.log_softmax(teacher_logits, dim=-1, dtype=torch.float32)
-    student_logprobs = F.log_softmax(student_logits, dim=-1, dtype=torch.float32)
-    teacher_probs = F.softmax(teacher_logits, dim=-1, dtype=torch.float32)
-    per_token = torch.masked_fill(
-        teacher_probs * (teacher_logprobs - student_logprobs), inf_mask, 0.0
-    ).sum(-1)
-    mask = (no_model_batch["label"] != -100).float()
-    return (per_token * mask).sum() / mask.sum().clamp_min(1.0)
+    """Non-negative, inf-safe full-vocabulary forward KL D_KL(teacher || student) in float32."""
+    return skewed_forward_kl_loss(
+        student_logits, teacher_logits, no_model_batch, skew_alpha=0.0
+    )
 
 
 def _full_reverse_kl(student_logits, teacher_logits, no_model_batch):
