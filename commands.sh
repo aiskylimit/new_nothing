@@ -1,4 +1,4 @@
-#1 +10
+#2 -f-/mnt/local/aiskylimit_new_nothing/multi-mode-distill/results/rivad-2/qwen2.5-1.5B-Instruct/block50_wb4_g0.6_csd_TS_math_boxed_seed42/run.log +a
 #log
 #v1
 
@@ -28,8 +28,7 @@ export NCCL_DEBUG=WARN
 # cd ./cred
 # bash ./project_commands.sh
 
-cd ./multi-mode-distill
-tree results/rivad-2/qwen2.5-1.5B-Instruct
+# cd ./multi-mode-distill
 # # # # bash project_command_amid.sh
 # # # bash project_command_distillm.sh
 # bash ./project_command.sh
