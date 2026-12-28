@@ -10,7 +10,11 @@
 #2 -f-/mnt/local/aiskylimit_new_nothing/adfp-v2/logs/keo_k64_tau0.10/ +a
 
 # sleep 20
-kill -9 1157001 1157002 1156997 1156998
+for p in /proc/[0-9]*; do
+  if ls -l $p/fd $p/map_files 2>/dev/null | grep -q '/dev/nvidia'; then
+    ps -o pid=,ppid=,pgid=,user=,stat=,cmd= -p ${p#/proc/}
+  fi
+done
 # kill -9 $(nvidia-smi -i 0,1,2,3 --query-compute-apps=pid --format=csv,noheader)
 nvidia-smi
 
