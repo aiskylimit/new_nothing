@@ -1,8 +1,5 @@
-#d
-#datasets
---hf-dataset openbmb/UltraInteract_sft /mnt/local/@PROJECT@/multi-mode-distill/data/raw/openbmb_UltraInteract_sft
-
-#multi-log
+#1 +120
+#multi
 #v2
 
 
@@ -32,7 +29,7 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 
 cd ./multi-mode-distill 
-# bash ./project_command.sh
+bash ./project_command.sh
 
 # cd ./adfp-v2
 # python collect_eval_results.py
