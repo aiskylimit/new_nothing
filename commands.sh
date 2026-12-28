@@ -28,7 +28,8 @@ export NCCL_DEBUG=WARN
 # cd ./cred
 # bash ./project_commands.sh
 
-# cd ./multi-mode-distill
+cd ./multi-mode-distill
+tree results/rivad-2/qwen2.5-1.5B-Instruct
 # # # # bash project_command_amid.sh
 # # # bash project_command_distillm.sh
 # bash ./project_command.sh
