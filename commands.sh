@@ -1,5 +1,5 @@
-#2 -0-5 +a
-#MRL
+#1 +120
+#multi
 #v1
 
 
@@ -28,10 +28,10 @@ export NCCL_DEBUG=WARN
 # cd ./cred
 # bash ./project_commands.sh
 
-# cd ./multi-mode-distill
+cd ./multi-mode-distill
 # # # # bash project_command_amid.sh
 # # # bash project_command_distillm.sh
-# bash ./project_command.sh
+bash ./project_command.sh
 
 # cd ./adfp-v2
 # python collect_eval_results.py
@@ -49,8 +49,8 @@ export NCCL_DEBUG=WARN
 # python collect_traces.py
 # bash ./project_commands.sh
 
-cd ./MRL-text
-bash ./project_commands.sh
+# cd ./MRL-text
+# bash ./project_commands.sh
 
 # cd ./talas_vlm_embed
 # bash ./project_commands.sh
