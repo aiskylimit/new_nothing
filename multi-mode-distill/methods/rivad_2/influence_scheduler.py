@@ -20,7 +20,7 @@ import torch.utils.checkpoint as torch_checkpoint
 from common.checkpoints import append_json
 from common.utils import print_rank, save_rank
 from data_utils.lm_datasets import _pack_example
-from methods.distillm.loss import skewed_forward_kl_loss, skewed_reverse_kl_loss
+from methods.distillm.loss import skewed_forward_kl_loss
 from methods.rivad.losses import align_response_logits
 from methods.rivad.on_policy import PromptCursor, StudentGenBlockDataset, _extract_base_sample
 from methods.rivad.scheduler import teacher_batch_for_response
@@ -461,25 +461,6 @@ def _compute_token_weighted_autograd_grads(
     return result, global_mean_loss
 
 
-def _srkl_on_aligned(
-    student_logits: torch.Tensor,
-    student_labels: torch.Tensor,
-    teacher_logits: torch.Tensor,
-    teacher_labels: torch.Tensor,
-    skew_alpha: float,
-) -> tuple[torch.Tensor, int]:
-    s_logits, t_logits, resp_labels = align_response_logits(
-        student_logits, student_labels, teacher_logits, teacher_labels
-    )
-    token_count = int((resp_labels != -100).sum().item())
-    if token_count <= 0:
-        return student_logits.reshape(-1)[:0].sum().float(), 0
-    loss = skewed_reverse_kl_loss(
-        s_logits, t_logits, {"label": resp_labels}, skew_alpha=skew_alpha
-    )
-    return loss, token_count
-
-
 def _fkl_on_aligned(
     student_logits: torch.Tensor,
     student_labels: torch.Tensor,
@@ -619,7 +600,6 @@ def probe_three_modes(
         if int(args.influence_probe_batch_size) > 0
         else max(1, min(int(args.batch_size), 2))
     )
-    skew_alpha = float(args.probe_skew_alpha)
     pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
 
     # Extract shared prompts & self-distill metadata once.
@@ -653,7 +633,7 @@ def probe_three_modes(
     raw_scores: dict[str, float] = {}
     mode_diags: dict[str, dict[str, float]] = {}
 
-    # 1) off_policy probe: canonical (x, y+) + Teacher SRKL
+    # 1) off_policy probe: canonical (x, y+) + Teacher FKL
     canon_batches = [
         _collate_canonical_indices(train_dataset, chunk)
         for chunk in _chunk_list(local_indices, micro_bs)
@@ -666,12 +646,11 @@ def probe_three_modes(
         student_out = raw_model(**model_batch, use_cache=False, return_dict=True)
         with torch.no_grad():
             teacher_out = teacher_model(**t_model_batch, use_cache=False, return_dict=True)
-        return _srkl_on_aligned(
+        return _fkl_on_aligned(
             student_out.logits,
             no_model_batch["label"],
             teacher_out.logits,
             no_model_batch["label"],
-            skew_alpha,
         )
 
     g_off, off_loss = _compute_token_weighted_autograd_grads(
@@ -684,7 +663,7 @@ def probe_three_modes(
     )
     off_metrics = moment_tracker.precondition_and_score(g_val, g_off, clip_grad=args.clip_grad)
     off_metrics["probe_loss"] = float(off_loss)
-    off_metrics["probe_loss_type"] = "srkl"
+    off_metrics["probe_loss_type"] = "fkl"
     raw_scores["off_policy"] = float(off_metrics["score"])
     mode_diags["off_policy"] = off_metrics
     del g_off
@@ -737,7 +716,7 @@ def probe_three_modes(
     mode_diags["self_distill"] = self_metrics
     del g_self
 
-    # 3) on_policy probe: exact same shared rollout (x, y_hat) + Teacher SRKL
+    # 3) on_policy probe: exact same shared rollout (x, y_hat) + Teacher FKL
     def _on_loss_fn(raw_model, batch):
         model_batch, no_model_batch = batch
         StudentGenBlockDataset.move_to_device(model_batch, no_model_batch, device)
@@ -745,12 +724,11 @@ def probe_three_modes(
         student_out = raw_model(**model_batch, use_cache=False, return_dict=True)
         with torch.no_grad():
             teacher_out = teacher_model(**t_model_batch, use_cache=False, return_dict=True)
-        return _srkl_on_aligned(
+        return _fkl_on_aligned(
             student_out.logits,
             no_model_batch["label"],
             teacher_out.logits,
             no_model_batch["label"],
-            skew_alpha,
         )
 
     g_on, on_loss = _compute_token_weighted_autograd_grads(
@@ -763,7 +741,7 @@ def probe_three_modes(
     )
     on_metrics = moment_tracker.precondition_and_score(g_val, g_on, clip_grad=args.clip_grad)
     on_metrics["probe_loss"] = float(on_loss)
-    on_metrics["probe_loss_type"] = "srkl"
+    on_metrics["probe_loss_type"] = "fkl"
     raw_scores["on_policy"] = float(on_metrics["score"])
     mode_diags["on_policy"] = on_metrics
     del g_on

@@ -40,6 +40,7 @@ from methods.rivad_2.influence_scheduler import (
     InfluenceBlockScheduler,
     SecondMomentTracker,
     SymmetricDevProbe,
+    _broadcast_mode,
     run_influence_block_decision,
 )
 
@@ -87,9 +88,49 @@ class CanonicalBatchStream:
             return next(self._iterator)
 
 
+def _build_stage_plan(
+    total_iters: int, mode_schedule: tuple[str, ...]
+) -> list[tuple[int, str, int, int]]:
+    """Split total_iters evenly across stages -> [(stage_idx, mode, start_step, end_step), ...]."""
+    if total_iters < 1:
+        raise ValueError("total_iters must be >= 1")
+    if not mode_schedule:
+        raise ValueError("mode_schedule must be non-empty")
+    base, rem = divmod(int(total_iters), len(mode_schedule))
+    plan: list[tuple[int, str, int, int]] = []
+    cursor = 0
+    for stage_idx, mode in enumerate(mode_schedule):
+        stage_steps = base + (1 if stage_idx < rem else 0)
+        if stage_steps <= 0:
+            continue
+        plan.append((stage_idx, mode, cursor, cursor + stage_steps))
+        cursor += stage_steps
+    return plan
+
+
+def _resolve_scheduled_block(
+    completed_steps: int,
+    block_size: int,
+    stage_plan: list[tuple[int, str, int, int]],
+) -> tuple[int, str, int]:
+    """Return (stage_idx, mode, block_steps) clamped strictly within the current stage."""
+    for stage_idx, mode, start_step, end_step in stage_plan:
+        if start_step <= completed_steps < end_step:
+            return stage_idx, mode, min(int(block_size), end_step - completed_steps)
+    raise ValueError(
+        f"completed_steps={completed_steps} out of range for stage_plan ending at {stage_plan[-1][3]}"
+    )
+
+
 def prepare_dataset(args, tokenizer, teacher_tokenizer=None):
     data = {}
-    needs_self = args.fixed_mode is None or args.fixed_mode == "self_distill"
+    is_adaptive = args.fixed_mode is None and args.mode_schedule is None and not args.random_mode
+    needs_self = (
+        is_adaptive
+        or args.random_mode
+        or args.fixed_mode == "self_distill"
+        or (args.mode_schedule is not None and "self_distill" in args.mode_schedule)
+    )
     ds_mode = "self_distill" if needs_self else "off_policy"
     with_teacher = args.teacher_model_path is not None
 
@@ -106,7 +147,7 @@ def prepare_dataset(args, tokenizer, teacher_tokenizer=None):
             distill_mode=ds_mode,
         )
         print_rank("train num", len(data["train"]))
-        if args.do_valid or args.fixed_mode is None:
+        if args.do_valid or is_adaptive:
             dev_args = copy.copy(args)
             data["dev"] = LMTrainDataset(
                 dev_args,
@@ -166,13 +207,30 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
 
     dp_world_size = dist.get_world_size()
     dp_rank = dist.get_rank()
-    is_adaptive = args.fixed_mode is None
+    is_adaptive = args.fixed_mode is None and args.mode_schedule is None and not args.random_mode
+    stage_plan = (
+        _build_stage_plan(args.total_iters, args.mode_schedule)
+        if args.mode_schedule is not None
+        else None
+    )
+    scheduled_modes = set(args.mode_schedule or ())
+    random_mode_rng = random.Random(int(args.seed) + 104729) if args.random_mode else None
 
     if is_adaptive and (teacher_model is None or "dev" not in dataset):
         raise ValueError("RIVAD-2 adaptive block training requires a teacher model and dev dataset")
 
-    use_on_policy = is_adaptive or args.fixed_mode == "on_policy"
-    use_self_distill = is_adaptive or args.fixed_mode == "self_distill"
+    use_on_policy = (
+        is_adaptive
+        or args.random_mode
+        or args.fixed_mode == "on_policy"
+        or "on_policy" in scheduled_modes
+    )
+    use_self_distill = (
+        is_adaptive
+        or args.random_mode
+        or args.fixed_mode == "self_distill"
+        or "self_distill" in scheduled_modes
+    )
     use_generator = use_on_policy or use_self_distill
 
     scheduler = InfluenceBlockScheduler() if is_adaptive else None
@@ -200,13 +258,29 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
 
     warmup_steps = _resolve_warmup_steps(args, is_adaptive)
 
-    print_rank(
-        f"Start Fine-tuning (RIVAD-2 online-influence short-block, total_iters={args.total_iters}, "
-        f"warmup_steps={warmup_steps}, block_size={args.block_size}, "
-        f"probe_size={args.influence_probe_size}, val_loss=ce, val_canon={args.influence_val_canon_size}, "
-        f"probe_loss=srkl(alpha={args.probe_skew_alpha})/self=fkl, "
-        f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type})"
-    )
+    if stage_plan is not None:
+        stage_desc = " -> ".join(
+            f"{mode}[{start}:{end}]" for _, mode, start, end in stage_plan
+        )
+        print_rank(
+            f"Start Fine-tuning (RIVAD-2 mode-schedule baseline, total_iters={args.total_iters}, "
+            f"block_size={args.block_size}, schedule={stage_desc}, "
+            f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type})"
+        )
+    elif args.random_mode:
+        print_rank(
+            f"Start Fine-tuning (RIVAD-2 random-mode baseline (1/3,1/3,1/3), "
+            f"total_iters={args.total_iters}, block_size={args.block_size}, seed={args.seed}, "
+            f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type})"
+        )
+    else:
+        print_rank(
+            f"Start Fine-tuning (RIVAD-2 online-influence short-block, total_iters={args.total_iters}, "
+            f"warmup_steps={warmup_steps}, block_size={args.block_size}, "
+            f"probe_size={args.influence_probe_size}, val_loss=ce, val_canon={args.influence_val_canon_size}, "
+            f"probe_loss=fkl, "
+            f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type})"
+        )
 
     student_generator = SampleGenerator(args, tokenizer) if use_generator else None
     prompt_cursor = PromptCursor(len(dataset["train"]), seed=args.seed) if use_generator else None
@@ -448,6 +522,8 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "seconds": time.perf_counter() - block_started,
             "student_gen_stats": gen_stats,
         }
+        if decision_log.get("stage_idx") is not None:
+            block_summary["stage_idx"] = int(decision_log["stage_idx"])
         if args.save and dp_rank == 0:
             append_json(os.path.join(args.save, "block_history.jsonl"), block_summary)
         block_idx += 1
@@ -462,11 +538,10 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 decision_log={"selected_mode": "off_policy", "reason": "off_policy_warmup"},
             )
 
-        # Phase 2: Short-block online influence scheduling loop.
+        # Phase 2: Short-block scheduling loop (adaptive, predetermined stage schedule, or fixed mode).
         while completed_steps < args.total_iters:
-            block_steps = min(args.block_size, args.total_iters - completed_steps)
-
             if is_adaptive:
+                block_steps = min(args.block_size, args.total_iters - completed_steps)
                 probe_started = time.perf_counter()
                 block_mode, decision_log = run_influence_block_decision(
                     args=args,
@@ -496,7 +571,86 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                         global_step=completed_steps,
                     )
                 seconds["influence_probe"] += time.perf_counter() - probe_started
+            elif stage_plan is not None:
+                stage_idx, block_mode, block_steps = _resolve_scheduled_block(
+                    completed_steps, args.block_size, stage_plan
+                )
+                if completed_steps > 0:
+                    probe_started = time.perf_counter()
+                    if "dev" in dataset:
+                        evaluate_dev_loss(
+                            args,
+                            model,
+                            dataset["dev"],
+                            "dev",
+                            canonical_stream.epoch,
+                            device,
+                            global_step=completed_steps,
+                        )
+                    if args.do_eval and "test" in dataset:
+                        evaluate_dev_loss(
+                            args,
+                            model,
+                            dataset["test"],
+                            "test",
+                            canonical_stream.epoch,
+                            device,
+                            global_step=completed_steps,
+                        )
+                    seconds["influence_probe"] += time.perf_counter() - probe_started
+                decision_log = {
+                    "selected_mode": block_mode,
+                    "reason": "mode_schedule",
+                    "stage_idx": int(stage_idx),
+                }
+            elif args.random_mode:
+                block_steps = min(args.block_size, args.total_iters - completed_steps)
+                if completed_steps > 0:
+                    probe_started = time.perf_counter()
+                    if "dev" in dataset:
+                        evaluate_dev_loss(
+                            args,
+                            model,
+                            dataset["dev"],
+                            "dev",
+                            canonical_stream.epoch,
+                            device,
+                            global_step=completed_steps,
+                        )
+                    if args.do_eval and "test" in dataset:
+                        evaluate_dev_loss(
+                            args,
+                            model,
+                            dataset["test"],
+                            "test",
+                            canonical_stream.epoch,
+                            device,
+                            global_step=completed_steps,
+                        )
+                    seconds["influence_probe"] += time.perf_counter() - probe_started
+                picked = random_mode_rng.choice(MODES)
+                block_mode = _broadcast_mode(picked, device)
+                decision_log = {
+                    "selected_mode": block_mode,
+                    "reason": "random_uniform",
+                    "global_step": int(completed_steps),
+                    "block_idx": int(block_idx),
+                    "probs": {m: 1.0 / len(MODES) for m in MODES},
+                    "block_counts": block_counts.copy(),
+                }
+                summary_line = (
+                    f"random_mode | block: {block_idx} | step: {completed_steps} | "
+                    f"mode: {block_mode} (random_uniform)"
+                )
+                sched_log = "scheduler | " + json.dumps(decision_log, sort_keys=True, allow_nan=False)
+                print_rank(summary_line)
+                print_rank(sched_log)
+                if args.save and dp_rank == 0:
+                    save_rank(summary_line, os.path.join(args.save, "log.txt"))
+                    save_rank(sched_log, os.path.join(args.save, "log.txt"))
+                    append_json(os.path.join(args.save, "scheduler.jsonl"), decision_log)
             else:
+                block_steps = min(args.block_size, args.total_iters - completed_steps)
                 if completed_steps > 0:
                     probe_started = time.perf_counter()
                     if "dev" in dataset:
@@ -535,9 +689,24 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "influence_probe_size": int(args.influence_probe_size),
             "influence_val_canon_size": int(args.influence_val_canon_size),
             "val_loss_type": "ce",
-            "self_probe_loss_type": "fkl",
+            "probe_loss_type": "fkl",
             "probe_skew_alpha": float(args.probe_skew_alpha),
             "fixed_mode": args.fixed_mode,
+            "random_mode": bool(args.random_mode),
+            "mode_schedule": list(args.mode_schedule) if args.mode_schedule is not None else None,
+            "stage_plan": (
+                [
+                    {
+                        "stage_idx": int(i),
+                        "mode": m,
+                        "start_step": int(s),
+                        "end_step": int(e),
+                    }
+                    for i, m, s, e in stage_plan
+                ]
+                if stage_plan is not None
+                else None
+            ),
             "distill_loss_type": args.distill_loss_type,
             "self_distill_loss_type": args.self_distill_loss_type,
             "self_distill_context_drop_ratio": args.self_distill_context_drop_ratio,

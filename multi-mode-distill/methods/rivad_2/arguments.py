@@ -12,6 +12,42 @@ from methods.distillm.loss import DISTILLM_LOSS_TYPES
 from methods.rivad.losses import DISTILL_LOSS_TYPES
 
 MODES = ("off_policy", "self_distill", "on_policy")
+MODE_ALIASES = {
+    "off": "off_policy",
+    "off_policy": "off_policy",
+    "self": "self_distill",
+    "self_distill": "self_distill",
+    "on": "on_policy",
+    "on_policy": "on_policy",
+}
+
+
+def parse_mode_schedule(value) -> tuple[str, ...] | None:
+    """Parse a comma-separated stage schedule (e.g. 'off_policy,self_distill,on_policy')."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return None
+        raw_items = stripped.split(",")
+    else:
+        raw_items = list(value)
+        if not raw_items:
+            return None
+
+    parsed: list[str] = []
+    for item in raw_items:
+        token = str(item).strip()
+        if not token:
+            raise ValueError(f"Empty stage entry in --mode-schedule {value!r}")
+        if token not in MODE_ALIASES:
+            raise ValueError(
+                f"Unsupported mode {token!r} in --mode-schedule {value!r}; "
+                f"choose from {sorted(MODE_ALIASES)}"
+            )
+        parsed.append(MODE_ALIASES[token])
+    return tuple(parsed)
 
 
 def add_rivad2_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
@@ -72,7 +108,7 @@ def add_rivad2_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
         "--probe-skew-alpha",
         type=float,
         default=0.1,
-        help="Fixed SRKL skew_alpha used for off_policy and on_policy influence probing (self_distill probes with fkl; dev validation uses ce)",
+        help="Deprecated/unused legacy flag kept for CLI compatibility (all 3 mode probes use fkl; dev validation uses ce)",
     )
     group.add_argument(
         "--influence-adam-beta2",
@@ -91,6 +127,24 @@ def add_rivad2_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
         choices=list(MODES),
         default=None,
         help="Optional single-mode ablation bypassing the influence scheduler",
+    )
+    group.add_argument(
+        "--mode-schedule",
+        type=str,
+        default=None,
+        help=(
+            "Optional comma-separated equal-length stage schedule bypassing the influence scheduler "
+            "(e.g. 'off_policy,self_distill,on_policy' or 'off,on,off')"
+        ),
+    )
+    group.add_argument(
+        "--random-mode",
+        action="store_true",
+        default=False,
+        help=(
+            "Randomly select the next mode uniformly (1/3, 1/3, 1/3) at each block boundary, "
+            "bypassing the influence scheduler"
+        ),
     )
 
     # Training distillation loss (pure KD across all modes; independent of probe SRKL)
@@ -167,6 +221,15 @@ def validate_rivad2_args(args):
 
     # Pure KD across all modes.
     args.kd_ratio = 1.0
+
+    args.mode_schedule = parse_mode_schedule(getattr(args, "mode_schedule", None))
+    active_overrides = (
+        int(args.fixed_mode is not None)
+        + int(args.mode_schedule is not None)
+        + int(bool(getattr(args, "random_mode", False)))
+    )
+    if active_overrides > 1:
+        raise ValueError("Specify at most one of --fixed-mode, --mode-schedule, and --random-mode")
 
     if args.block_size < 1:
         raise ValueError("--block-size must be >= 1")
@@ -254,8 +317,14 @@ def validate_rivad2_args(args):
         raise ValueError("Reference/teacher max length must fit the full student response")
 
     if getattr(args, "do_train", False):
-        if args.fixed_mode != "self_distill" and not getattr(args, "teacher_model_path", None):
-            raise ValueError("Training requires --teacher-model-path unless --fixed-mode self_distill")
+        if args.mode_schedule is not None:
+            needs_teacher = any(mode != "self_distill" for mode in args.mode_schedule)
+        else:
+            needs_teacher = args.fixed_mode != "self_distill"
+        if needs_teacher and not getattr(args, "teacher_model_path", None):
+            raise ValueError(
+                "Training requires --teacher-model-path unless only self_distill mode is active"
+            )
         if args.batch_size < 1 or args.gradient_accumulation_steps < 1 or args.log_interval < 1:
             raise ValueError("Batch size, gradient accumulation and log interval must be positive")
 

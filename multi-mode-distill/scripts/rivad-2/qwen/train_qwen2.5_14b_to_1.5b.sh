@@ -56,6 +56,8 @@ INFLUENCE_VAL_ROLL_REFRESH_BLOCKS="${INFLUENCE_VAL_ROLL_REFRESH_BLOCKS:-1}"
 INFLUENCE_PROBE_BATCH_SIZE="${INFLUENCE_PROBE_BATCH_SIZE:-0}"
 PROBE_SKEW_ALPHA="${PROBE_SKEW_ALPHA:-0.1}"
 FIXED_MODE="${FIXED_MODE:-}"
+MODE_SCHEDULE="${MODE_SCHEDULE:-}"
+RANDOM_MODE="${RANDOM_MODE:-0}"
 
 SELF_DISTILL_CONTEXT_DROP_RATIO="${SELF_DISTILL_CONTEXT_DROP_RATIO:-0.4}"
 DISTILL_TOP_K="${DISTILL_TOP_K:-50}"
@@ -75,7 +77,15 @@ GEN_TEMPERATURE="${GEN_TEMPERATURE:-0.7}"
 GEN_TOP_P="${GEN_TOP_P:-0.95}"
 GEN_TOP_K="${GEN_TOP_K:-0}"
 
-MODE_TAG="${FIXED_MODE:-block${BLOCK_SIZE}}"
+if [[ -n "$FIXED_MODE" ]]; then
+    MODE_TAG="$FIXED_MODE"
+elif [[ -n "$MODE_SCHEDULE" ]]; then
+    MODE_TAG="sched_${MODE_SCHEDULE//,/-}"
+elif [[ "$RANDOM_MODE" == 1 ]]; then
+    MODE_TAG="random_b${BLOCK_SIZE}"
+else
+    MODE_TAG="block${BLOCK_SIZE}"
+fi
 SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/rivad-2/${CKPT_NAME}/${MODE_TAG}_${DISTILL_LOSS_TYPE}_bs${BATCH_SIZE}_ga${GRAD_ACC}_lr${LR}_seed${SEED}}"
 
 OPTS=(
@@ -117,6 +127,12 @@ if [[ -n "$OFF_POLICY_WARMUP_RATIO" ]]; then
 fi
 if [[ -n "$FIXED_MODE" ]]; then
     OPTS+=(--fixed-mode "$FIXED_MODE")
+fi
+if [[ -n "$MODE_SCHEDULE" ]]; then
+    OPTS+=(--mode-schedule "$MODE_SCHEDULE")
+fi
+if [[ "$RANDOM_MODE" == 1 ]]; then
+    OPTS+=(--random-mode)
 fi
 if [[ "$USE_VLLM" == 1 ]]; then
     OPTS+=(--use-vllm --vllm-gpu-memory-utilization "$VLLM_GPU_MEMORY_UTILIZATION")
