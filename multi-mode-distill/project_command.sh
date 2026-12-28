@@ -109,10 +109,10 @@ export FIXED_MODE="${FIXED_MODE:-}"
 
 TRAIN_SCRIPT="$BASE_PATH/scripts/rivad-2/qwen/train_qwen2.5_14b_to_1.5b.sh"
 
-# 1/4: RIVAD-2 (val=ce, probe=fkl, train=srkl with self=fkl)
-RIVAD2_SAVE_PATH="${RIVAD2_SAVE_PATH:-$BASE_PATH/results/rivad-2/${CKPT_NAME}/block${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_p${INFLUENCE_PROBE_SIZE}_probe_fkl_${DISTILL_LOSS_TYPE}_self_${SELF_DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
-FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 \
-    run_method "1/4 RIVAD-2 (${DISTILL_LOSS_TYPE}, self=${SELF_DISTILL_LOSS_TYPE}, probe=fkl)" "$TRAIN_SCRIPT" "$RIVAD2_SAVE_PATH" "$EVAL_TASK" "$@"
+# # 1/4: RIVAD-2 (val=ce, probe=fkl, train=srkl with self=fkl)
+# RIVAD2_SAVE_PATH="${RIVAD2_SAVE_PATH:-$BASE_PATH/results/rivad-2/${CKPT_NAME}/block${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_p${INFLUENCE_PROBE_SIZE}_probe_fkl_${DISTILL_LOSS_TYPE}_self_${SELF_DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
+# FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 \
+#     run_method "1/4 RIVAD-2 (${DISTILL_LOSS_TYPE}, self=${SELF_DISTILL_LOSS_TYPE}, probe=fkl)" "$TRAIN_SCRIPT" "$RIVAD2_SAVE_PATH" "$EVAL_TASK" "$@"
 
 # 2/4: 1/3 off_policy -> 1/3 self_distill -> 1/3 on_policy
 B1_SAVE_PATH="${B1_SAVE_PATH:-$BASE_PATH/results/rivad-2/${CKPT_NAME}/stage_off_self_on_b${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_self_${SELF_DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
