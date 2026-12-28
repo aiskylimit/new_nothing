@@ -54,7 +54,10 @@ BOXED_MAX_NEW_TOKENS="${BOXED_MAX_NEW_TOKENS:-64}"
 BOXED_ON_FAIL="${BOXED_ON_FAIL:-keep}"
 FORCE_BOXED="${FORCE_BOXED:-0}"
 VERIFY_WITH_SFT="${VERIFY_WITH_SFT:-1}"
+ATTACH_SFT_ORIGINAL_RESPONSE="${ATTACH_SFT_ORIGINAL_RESPONSE:-1}"
+FORCE_ATTACH_SFT="${FORCE_ATTACH_SFT:-0}"
 SFT_DATA="${SFT_DATA:-$ASSET_ROOT/data/raw/openbmb_UltraInteract_sft}"
+SFT_SPLIT="${SFT_SPLIT:-train}"
 VERIFIED_OUTPUT_JSONL="${VERIFIED_OUTPUT_JSONL:-${BOXED_OUTPUT_JSONL%.jsonl}_verified.jsonl}"
 VERIFY_MULTI_GOLD_POLICY="${VERIFY_MULTI_GOLD_POLICY:-consensus}"
 VERIFY_WORKERS="${VERIFY_WORKERS:-8}"
@@ -68,9 +71,20 @@ if [[ "$ENSURE_MATH_BOXED" == 1 || "$DATA_SUBSET" == math_boxed ]]; then
     fi
 fi
 
+NEED_ATTACH_PREP=0
+if [[ "$ATTACH_SFT_ORIGINAL_RESPONSE" == 1 && ( "$ENSURE_MATH_BOXED" == 1 || "$DATA_SUBSET" == math_boxed ) ]]; then
+    if [[ "$NEED_BOXED_PREP" == 1 || "$FORCE_ATTACH_SFT" == 1 || "$FORCE_BOXED" == 1 || ! -f "$BOXED_OUTPUT_JSONL" ]]; then
+        NEED_ATTACH_PREP=1
+    elif ! python3 -c 'import sys; from tools.attach_sft_original_response import file_has_original_response; sys.exit(0 if file_has_original_response(sys.argv[1]) else 1)' "$BOXED_OUTPUT_JSONL"; then
+        NEED_ATTACH_PREP=1
+    fi
+fi
+
 NEED_VERIFY_PREP=0
 if [[ "$VERIFY_WITH_SFT" == 1 && ( "$ENSURE_MATH_BOXED" == 1 || "$DATA_SUBSET" == math_boxed ) ]]; then
-    if [[ ! -f "$VERIFIED_OUTPUT_JSONL" || "$FORCE_VERIFY" == 1 || "$FORCE_BOXED" == 1 ]]; then
+    if [[ ! -f "$VERIFIED_OUTPUT_JSONL" || "$FORCE_VERIFY" == 1 || "$FORCE_BOXED" == 1 || "$NEED_ATTACH_PREP" == 1 ]]; then
+        NEED_VERIFY_PREP=1
+    elif [[ "$ATTACH_SFT_ORIGINAL_RESPONSE" == 1 ]] && ! python3 -c 'import sys; from tools.attach_sft_original_response import file_has_original_response; sys.exit(0 if file_has_original_response(sys.argv[1]) else 1)' "$VERIFIED_OUTPUT_JSONL"; then
         NEED_VERIFY_PREP=1
     fi
 fi
@@ -93,6 +107,20 @@ if [[ "$NEED_BOXED_PREP" == 1 ]]; then
     fi
 fi
 
+ATTACH_CMD=()
+if [[ "$NEED_ATTACH_PREP" == 1 ]]; then
+    ATTACH_CMD=(
+        python tools/attach_sft_original_response.py
+        --input-jsonl "$BOXED_OUTPUT_JSONL"
+        --output-jsonl "$BOXED_OUTPUT_JSONL"
+        --sft-source "$SFT_DATA"
+        --sft-split "$SFT_SPLIT"
+    )
+    if [[ "$FORCE_ATTACH_SFT" == 1 || "$FORCE_BOXED" == 1 ]]; then
+        ATTACH_CMD+=(--force)
+    fi
+fi
+
 VERIFY_CMD=()
 if [[ "$NEED_VERIFY_PREP" == 1 ]]; then
     VERIFY_CMD=(
@@ -100,11 +128,12 @@ if [[ "$NEED_VERIFY_PREP" == 1 ]]; then
         --input-jsonl "$BOXED_OUTPUT_JSONL"
         --output-jsonl "$VERIFIED_OUTPUT_JSONL"
         --sft-source "$SFT_DATA"
+        --sft-split "$SFT_SPLIT"
         --multi-gold-policy "$VERIFY_MULTI_GOLD_POLICY"
         --num-workers "$VERIFY_WORKERS"
         --timeout "$VERIFY_TIMEOUT"
     )
-    if [[ "$FORCE_VERIFY" == 1 || "$FORCE_BOXED" == 1 ]]; then
+    if [[ "$FORCE_VERIFY" == 1 || "$FORCE_BOXED" == 1 || "$NEED_ATTACH_PREP" == 1 || "$ATTACH_SFT_ORIGINAL_RESPONSE" == 1 ]]; then
         VERIFY_CMD+=(--force)
     fi
 fi
@@ -134,10 +163,18 @@ if [[ "$ENSURE_MATH_BOXED" == 1 || "$DATA_SUBSET" == math_boxed ]]; then
         --boxed-max-new-tokens "$BOXED_MAX_NEW_TOKENS"
         --boxed-on-fail "$BOXED_ON_FAIL"
     )
+    if [[ "$ATTACH_SFT_ORIGINAL_RESPONSE" == 1 || "$VERIFY_WITH_SFT" == 1 ]]; then
+        CMD+=(
+            --sft-source "$SFT_DATA"
+            --sft-split "$SFT_SPLIT"
+        )
+    fi
+    if [[ "$ATTACH_SFT_ORIGINAL_RESPONSE" == 1 ]]; then
+        CMD+=(--attach-sft-original-response)
+    fi
     if [[ "$VERIFY_WITH_SFT" == 1 ]]; then
         CMD+=(
             --verify-with-sft
-            --sft-source "$SFT_DATA"
             --verified-output-jsonl "$VERIFIED_OUTPUT_JSONL"
             --verify-multi-gold-policy "$VERIFY_MULTI_GOLD_POLICY"
             --verify-workers "$VERIFY_WORKERS"
@@ -151,6 +188,9 @@ if [[ "${DRY_RUN:-0}" == 1 ]]; then
     if [[ "$NEED_BOXED_PREP" == 1 ]]; then
         printf 'Command: '; printf '%q ' "${BOXED_CMD[@]}"; printf '\n'
     fi
+    if [[ "$NEED_ATTACH_PREP" == 1 ]]; then
+        printf 'Command: '; printf '%q ' "${ATTACH_CMD[@]}"; printf '\n'
+    fi
     if [[ "$NEED_VERIFY_PREP" == 1 ]]; then
         printf 'Command: '; printf '%q ' "${VERIFY_CMD[@]}"; printf '\n'
     fi
@@ -159,6 +199,9 @@ if [[ "${DRY_RUN:-0}" == 1 ]]; then
 fi
 if [[ "$NEED_BOXED_PREP" == 1 ]]; then
     "${BOXED_CMD[@]}"
+fi
+if [[ "$NEED_ATTACH_PREP" == 1 ]]; then
+    "${ATTACH_CMD[@]}"
 fi
 if [[ "$NEED_VERIFY_PREP" == 1 ]]; then
     "${VERIFY_CMD[@]}"

@@ -117,6 +117,13 @@ def add_rivad_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
         type=str,
         default="\n\nAdditional context:\n{context}\n\n",
     )
+    group.add_argument(
+        "--self-distill-context-source",
+        type=str,
+        choices=["original_response", "output", "auto"],
+        default="original_response",
+        help="Field used to split self-distillation context steps ('original_response', 'output', or 'auto')",
+    )
 
     # Legacy on-policy verification flags (deprecated/unused; generation is unverified)
     group.add_argument(

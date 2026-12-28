@@ -6,6 +6,7 @@ import sys
 import random
 from pathlib import Path
 from data_utils.records import get_raw_prompt, get_response
+from tools.attach_sft_original_response import attach_sft_original_response
 from tools.ensure_math_boxed import extract_last_boxed, prepare_math_boxed_records
 from tools.verify_teacher_ultrainteract import prepare_verified_math_records
 
@@ -129,6 +130,11 @@ def processed_record(line, prompt, privileged_prompt):
         if not isinstance(line["context"], str) or not line["context"].strip():
             raise ValueError("Prepared raw rows must contain nonempty context")
         record["context"] = line["context"]
+    if "original_response" in line:
+        orig = line["original_response"]
+        if not isinstance(orig, str) or not orig.strip():
+            raise ValueError("Prepared raw rows with original_response must contain nonempty text")
+        record["original_response"] = orig
     if line.get("system_prompt"):
         record["system_prompt"] = line["system_prompt"]
     return record
@@ -287,6 +293,12 @@ def _parse_args():
         help="Local mirror path (.jsonl/.json/.parquet/.arrow/dir) or HF dataset ID for UltraInteract_sft",
     )
     verify_group.add_argument(
+        "--sft-split",
+        type=str,
+        default="train",
+        help="Split of openbmb/UltraInteract_sft to load",
+    )
+    verify_group.add_argument(
         "--verified-output-jsonl",
         type=str,
         default=None,
@@ -304,6 +316,22 @@ def _parse_args():
         "--force-verify",
         action="store_true",
         help="Rebuild --verified-output-jsonl even if it already exists",
+    )
+    ctx_group = parser.add_argument_group(
+        "sft_context", "Attach original SFT response from openbmb/UltraInteract_sft (Math_CoT)"
+    )
+    ctx_group.add_argument(
+        "--attach-sft-original-response",
+        action="store_true",
+        help=(
+            "Attach original_response from openbmb/UltraInteract_sft (task=Math_CoT) directly into "
+            "--boxed-output-jsonl and drop unmatched rows"
+        ),
+    )
+    ctx_group.add_argument(
+        "--force-attach-sft",
+        action="store_true",
+        help="Re-attach original_response into --boxed-output-jsonl even if already present",
     )
     args, unknown = parser.parse_known_args()
     assert all("--" not in x for x in unknown), unknown
@@ -356,6 +384,17 @@ def main():
             )
             if not subset_data:
                 raise ValueError("No math rows remain after ensure_math_boxed filtering")
+            if args.attach_sft_original_response:
+                sft_source = args.sft_source or "openbmb/UltraInteract_sft"
+                subset_data, _ = attach_sft_original_response(
+                    subset_data,
+                    boxed_jsonl,
+                    sft_source,
+                    sft_split=args.sft_split,
+                    force=args.force_attach_sft or args.force_boxed or args.force_process,
+                )
+                if not subset_data:
+                    raise ValueError("No math rows remain after attaching SFT original_response")
             if args.verify_with_sft:
                 sft_source = args.sft_source or "openbmb/UltraInteract_sft"
                 default_verified = (
@@ -368,6 +407,7 @@ def main():
                     subset_data,
                     verified_jsonl,
                     sft_source,
+                    sft_split=args.sft_split,
                     multi_gold_policy=args.verify_multi_gold_policy,
                     num_workers=args.verify_workers,
                     timeout=args.verify_timeout,
