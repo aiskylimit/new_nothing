@@ -1,4 +1,4 @@
-#2 -f-/mnt/local/aiskylimit_new_nothing/multi-mode-distill/results/rivad-2/qwen2.5-1.5B-Instruct/block50_wb4_g0.6_csd_TS_math_boxed_seed42/e2-bs8-lr2e-05-G4-N2-NN1-kd1.0-lora-16-128-0.05/log.txt +a
+#1 +10
 #log
 #v1
 
