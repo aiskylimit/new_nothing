@@ -1,4 +1,4 @@
-"""RIVAD-2: Symmetric-KD Online Influence Short-Block Distillation."""
+"""RIVAD-2: Canonical-CE Online Influence Short-Block Distillation."""
 
 from .arguments import MODES, add_rivad2_args, get_rivad2_args, validate_rivad2_args
 from .influence_scheduler import (

@@ -16,7 +16,7 @@ MODES = ("off_policy", "self_distill", "on_policy")
 
 def add_rivad2_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     group = parser.add_argument_group(
-        "rivad_2", "RIVAD-2 Symmetric-KD Online Influence Short-Block Distillation"
+        "rivad_2", "RIVAD-2 Canonical-CE Online Influence Short-Block Distillation"
     )
 
     # Short-block online influence scheduler
@@ -39,18 +39,6 @@ def add_rivad2_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
         help="Optional warmup fraction override (if set, overrides --warmup-blocks)",
     )
     group.add_argument(
-        "--influence-ema-gamma",
-        type=float,
-        default=0.6,
-        help="EMA smoothing factor gamma in [0, 1) for shared-scale normalized influence scores",
-    )
-    group.add_argument(
-        "--influence-hysteresis",
-        type=float,
-        default=0.0,
-        help="Minimum EMA score margin required to switch away from the current mode (0.0 disables hysteresis)",
-    )
-    group.add_argument(
         "--influence-probe-size",
         type=int,
         default=32,
@@ -60,19 +48,19 @@ def add_rivad2_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
         "--influence-val-canon-size",
         type=int,
         default=64,
-        help="Number of dev canonical samples (x, y+) in L_val^sym",
+        help="Number of dev canonical samples (x, y+) used for canonical CE validation L_val^ce",
     )
     group.add_argument(
         "--influence-val-roll-size",
         type=int,
         default=32,
-        help="Number of dev rollout samples (x, y_hat) in L_val^sym",
+        help="Deprecated/unused legacy flag kept for CLI compatibility (dev validation uses canonical CE only)",
     )
     group.add_argument(
         "--influence-val-roll-refresh-blocks",
         type=int,
         default=1,
-        help="Refresh greedy dev rollouts D_val^roll every R blocks (default: 1 = every block)",
+        help="Deprecated/unused legacy flag kept for CLI compatibility (dev validation uses canonical CE only)",
     )
     group.add_argument(
         "--influence-probe-batch-size",
@@ -84,7 +72,7 @@ def add_rivad2_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
         "--probe-skew-alpha",
         type=float,
         default=0.1,
-        help="Fixed SRKL skew_alpha used strictly for influence probing and L_val^sym",
+        help="Fixed SRKL skew_alpha used for off_policy and on_policy influence probing (self_distill probes with fkl; dev validation uses ce)",
     )
     group.add_argument(
         "--influence-adam-beta2",
@@ -97,12 +85,6 @@ def add_rivad2_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
         type=float,
         default=1e-8,
         help="AdamW epsilon in P_t = diag(1 / (sqrt(v_hat) + eps))",
-    )
-    group.add_argument(
-        "--scheduler-eps",
-        type=float,
-        default=1e-12,
-        help="Numerical stability epsilon for shared-scale normalization",
     )
     group.add_argument(
         "--fixed-mode",
@@ -134,13 +116,13 @@ def add_rivad2_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
         "--distill-loss-type",
         choices=list(DISTILL_LOSS_TYPES),
         default="srkl",
-        help="Training distillation loss operator (probe & L_val^sym always use SRKL)",
+        help="Training distillation loss operator for off_policy/on_policy (self_distill uses --self-distill-loss-type, default fkl)",
     )
     group.add_argument(
         "--self-distill-loss-type",
         choices=list(DISTILL_LOSS_TYPES),
-        default=None,
-        help="Optional override training loss operator for self_distill mode",
+        default="fkl",
+        help="Training distillation loss operator for self_distill mode (default: fkl, full-vocab Forward KL)",
     )
     group.add_argument("--amid-div-name", type=str, default="ab", choices=["fkl", "rkl", "ab"])
     group.add_argument("--amid-div-order", type=str, default="pr", choices=["pr", "qr", "rp", "rq"])
@@ -196,10 +178,6 @@ def validate_rivad2_args(args):
     ):
         raise ValueError("--off-policy-warmup-ratio must be finite and in [0, 1]")
 
-    if not math.isfinite(args.influence_ema_gamma) or not (0.0 <= args.influence_ema_gamma < 1.0):
-        raise ValueError("--influence-ema-gamma must be finite and in [0, 1)")
-    if not math.isfinite(args.influence_hysteresis) or args.influence_hysteresis < 0.0:
-        raise ValueError("--influence-hysteresis must be finite and >= 0")
     if args.influence_probe_size < 1:
         raise ValueError("--influence-probe-size must be >= 1")
     if args.influence_val_canon_size < 1:
@@ -216,8 +194,6 @@ def validate_rivad2_args(args):
         raise ValueError("--influence-adam-beta2 must be finite and in (0, 1)")
     if not math.isfinite(args.influence_adam_eps) or args.influence_adam_eps <= 0.0:
         raise ValueError("--influence-adam-eps must be finite and > 0")
-    if not math.isfinite(args.scheduler_eps) or args.scheduler_eps <= 0.0:
-        raise ValueError("--scheduler-eps must be finite and > 0")
 
     if not math.isfinite(args.self_distill_context_drop_ratio) or not (
         0.0 <= args.self_distill_context_drop_ratio <= 1.0

@@ -13,8 +13,7 @@ export CUDA_DEVICES="${CUDA_DEVICES:-0,1,2,3}"
 export SEED="${SEED:-42}"
 export BLOCK_SIZE="${BLOCK_SIZE:-50}"
 export WARMUP_BLOCKS="${WARMUP_BLOCKS:-4}"
-export INFLUENCE_EMA_GAMMA="${INFLUENCE_EMA_GAMMA:-0.6}"
-export SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/rivad-2/qwen2.5-1.5B-Instruct/block${BLOCK_SIZE}_g${INFLUENCE_EMA_GAMMA}_seed${SEED}}"
+export SAVE_PATH="${SAVE_PATH:-$BASE_PATH/results/rivad-2/qwen2.5-1.5B-Instruct/block${BLOCK_SIZE}_seed${SEED}}"
 
 RAW_DATA="${RAW_DATA:-$ASSET_ROOT/data/raw/Qwen/Qwen2.5-14B-Instruct/generated_train.jsonl}"
 export PYTHONPATH="$BASE_PATH${PYTHONPATH:+:$PYTHONPATH}"
@@ -35,8 +34,8 @@ trap 'rm -f -- "$CHECKPOINT_FILE"' EXIT
 TIMING_FILE="$SAVE_PATH/timing.log"
 TOTAL_START=$SECONDS
 
-printf '\n[train] RIVAD-2 (Qwen), subset=%s, block_size=%s, gamma=%s, seed=%s, output=%s\n' \
-    "$DATA_SUBSET" "$BLOCK_SIZE" "$INFLUENCE_EMA_GAMMA" "$SEED" "$SAVE_PATH"
+printf '\n[train] RIVAD-2 (Qwen), subset=%s, block_size=%s, seed=%s, output=%s\n' \
+    "$DATA_SUBSET" "$BLOCK_SIZE" "$SEED" "$SAVE_PATH"
 TRAIN_START=$SECONDS
 FINAL_CHECKPOINT_FILE="$CHECKPOINT_FILE" \
     bash "$BASE_PATH/scripts/rivad-2/qwen/train_qwen2.5_14b_to_1.5b.sh" \
