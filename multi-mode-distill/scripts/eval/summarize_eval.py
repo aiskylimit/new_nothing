@@ -36,7 +36,11 @@ def _fmt_pct(value: float | None) -> str:
     return f"{value * 100:.2f}%"
 
 
-def _load_math_results(eval_dir: Path, math_tasks: list[str]) -> dict[str, dict[str, Any]]:
+def _load_math_results(
+    eval_dir: Path,
+    math_tasks: list[str],
+    primary_metric: str | None = None,
+) -> dict[str, dict[str, Any]]:
     results_path = eval_dir / "math" / "results.json"
     if not results_path.is_file():
         return {}
@@ -57,10 +61,15 @@ def _load_math_results(eval_dir: Path, math_tasks: list[str]) -> dict[str, dict[
                     break
         avg_key = f"avg@{k}" if k is not None else None
         pass_k_key = f"pass@{k}" if k is not None else None
+        candidates = (
+            (primary_metric, "pass@8", pass_k_key, avg_key, "pass@1")
+            if primary_metric
+            else ("pass@8", pass_k_key, avg_key, "pass@1")
+        )
         primary_key = next(
             (
                 candidate
-                for candidate in ("pass@8", pass_k_key, avg_key, "pass@1")
+                for candidate in candidates
                 if candidate and candidate in metrics and metrics.get(candidate) is not None
             ),
             None,
@@ -192,10 +201,11 @@ def build_summary(
     math_tasks: list[str],
     lm_math_tasks: list[str],
     title: str | None = None,
+    primary_metric: str | None = None,
 ) -> tuple[dict[str, Any], str]:
     ordered_tasks = [*math_tasks, *lm_math_tasks]
-    math_entries = _load_math_results(eval_dir, math_tasks)
-    lm_entries = _load_lm_eval_results(eval_dir, lm_math_tasks)
+    math_entries = _load_math_results(eval_dir, math_tasks, primary_metric=primary_metric)
+    lm_entries = _load_lm_eval_results(eval_dir, lm_math_tasks) if lm_math_tasks else {}
     merged = {**lm_entries, **math_entries}
 
     rows: list[dict[str, Any]] = []
@@ -215,6 +225,7 @@ def build_summary(
                     "details": "missing",
                     "source": None,
                     "num_problems": None,
+                    "raw_metrics": {},
                 }
             )
         else:
@@ -231,25 +242,68 @@ def build_summary(
     )
 
     heading = title or (eval_dir.parent.name if eval_dir.name == "evaluation" else eval_dir.name)
-    lines = [
-        f"## Math Evaluation Summary: {heading}",
-        "",
-        "| Task | Metric | Score | Details |",
-        "| --- | --- | ---: | --- |",
-    ]
-    for row in rows:
-        if row["score"] is None:
-            score_str = "N/A"
-        elif row["stderr"] is not None:
-            score_str = f"{_fmt_pct(row['score'])} (±{_fmt_pct(row['stderr'])})"
-        else:
-            score_str = _fmt_pct(row["score"])
-        lines.append(f"| `{row['task']}` | {row['metric']} | {score_str} | {row['details']} |")
+    present_rows = [row for row in rows if row["score"] is not None]
+    all_have_p1_p5 = (
+        not lm_math_tasks
+        and bool(present_rows)
+        and all(
+            isinstance(row.get("raw_metrics", {}).get("pass@1"), (int, float))
+            and isinstance(row.get("raw_metrics", {}).get("pass@5"), (int, float))
+            for row in present_rows
+        )
+    )
 
-    lines.append(f"| **{avg_label}** | unweighted mean | **{_fmt_pct(macro_avg)}** | {completed_tasks}/{total_tasks} tasks |")
+    macro_p1: float | None = None
+    macro_p5: float | None = None
+    if all_have_p1_p5:
+        p1_vals = [float(row["raw_metrics"]["pass@1"]) for row in present_rows]
+        p5_vals = [float(row["raw_metrics"]["pass@5"]) for row in present_rows]
+        macro_p1 = sum(p1_vals) / len(p1_vals)
+        macro_p5 = sum(p5_vals) / len(p5_vals)
+        lines = [
+            f"## Math Evaluation Summary: {heading}",
+            "",
+            "| Task | pass@1 | pass@5 | Details |",
+            "| --- | ---: | ---: | --- |",
+        ]
+        for row in rows:
+            rm = row.get("raw_metrics", {})
+            if row["score"] is None:
+                lines.append(f"| `{row['task']}` | N/A | N/A | {row['details']} |")
+            else:
+                detail_bits: list[str] = []
+                for key, val in rm.items():
+                    if key.startswith(("maj@", "pass@")) and key not in ("pass@1", "pass@5") and isinstance(val, (int, float)):
+                        detail_bits.append(f"{key}={_fmt_pct(float(val))}")
+                n_val = row.get("num_problems")
+                if n_val is not None:
+                    detail_bits.append(f"N={int(n_val)}")
+                lines.append(
+                    f"| `{row['task']}` | {_fmt_pct(float(rm['pass@1']))} | {_fmt_pct(float(rm['pass@5']))} | {', '.join(detail_bits)} |"
+                )
+        lines.append(
+            f"| **{avg_label}** | **{_fmt_pct(macro_p1)}** | **{_fmt_pct(macro_p5)}** | {completed_tasks}/{total_tasks} tasks |"
+        )
+    else:
+        lines = [
+            f"## Math Evaluation Summary: {heading}",
+            "",
+            "| Task | Metric | Score | Details |",
+            "| --- | --- | ---: | --- |",
+        ]
+        for row in rows:
+            if row["score"] is None:
+                score_str = "N/A"
+            elif row["stderr"] is not None:
+                score_str = f"{_fmt_pct(row['score'])} (±{_fmt_pct(row['stderr'])})"
+            else:
+                score_str = _fmt_pct(row["score"])
+            lines.append(f"| `{row['task']}` | {row['metric']} | {score_str} | {row['details']} |")
+
+        lines.append(f"| **{avg_label}** | unweighted mean | **{_fmt_pct(macro_avg)}** | {completed_tasks}/{total_tasks} tasks |")
     markdown = "\n".join(lines) + "\n"
 
-    summary = {
+    summary: dict[str, Any] = {
         "title": heading,
         "eval_dir": str(eval_dir),
         "tasks": ordered_tasks,
@@ -259,14 +313,18 @@ def build_summary(
         "macro_average": macro_avg,
         "results": {row["task"]: row for row in rows},
     }
+    if macro_p1 is not None and macro_p5 is not None:
+        summary["macro_average_pass_at_1"] = macro_p1
+        summary["macro_average_pass_at_5"] = macro_p5
     return summary, markdown
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build a 5-task math evaluation summary table.")
+    parser = argparse.ArgumentParser(description="Build a math evaluation summary table.")
     parser.add_argument("--eval-dir", required=True, help="Evaluation output directory.")
     parser.add_argument("--math-tasks", default=",".join(DEFAULT_MATH_TASKS))
     parser.add_argument("--lm-math-tasks", default=",".join(DEFAULT_LM_MATH_TASKS))
+    parser.add_argument("--primary-metric", default=None, help="Optional primary metric (e.g. pass@5 or pass@1).")
     parser.add_argument("--title", default=None, help="Optional heading label for the summary table.")
     parser.add_argument("--no-save", action="store_true", help="Print table without writing summary files.")
     args = parser.parse_args()
@@ -274,7 +332,13 @@ def main() -> None:
     eval_dir = Path(args.eval_dir)
     math_tasks = _parse_csv_tasks(args.math_tasks)
     lm_math_tasks = _parse_csv_tasks(args.lm_math_tasks)
-    summary, markdown = build_summary(eval_dir, math_tasks, lm_math_tasks, title=args.title)
+    summary, markdown = build_summary(
+        eval_dir,
+        math_tasks,
+        lm_math_tasks,
+        title=args.title,
+        primary_metric=args.primary_metric,
+    )
 
     print()
     print(markdown, end="")

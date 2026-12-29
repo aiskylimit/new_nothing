@@ -1,9 +1,5 @@
-#d
-#datasets
---hf-dataset TIGER-Lab/TheoremQA /mnt/local/@PROJECT@/multi-mode-distill/data/eval/theoremqa
---hf-dataset ChilleD/SVAMP /mnt/local/@PROJECT@/multi-mode-distill/data/eval/svamp
---hf-dataset EleutherAI/asdiv /mnt/local/@PROJECT@/multi-mode-distill/data/eval/asdiv
-
+#1 +120
+#multi-eval
 #v2
 
 
@@ -33,8 +29,7 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 
 cd ./multi-mode-distill 
-tree results
-# bash ./project_command.sh
+bash ./project_command.sh
 
 # cd ./adfp-v2
 # python collect_eval_results.py

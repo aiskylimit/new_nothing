@@ -32,10 +32,16 @@ export LORA_ALPHA="${LORA_ALPHA:-128}"
 export LORA_DROPOUT="${LORA_DROPOUT:-0.05}"
 export SAVE_INTERVAL="${SAVE_INTERVAL:-0}"
 
-# Eval settings: 8 math tasks (math500, amc23, aime24, aime25, aime26, gsm8k, gsm_plus, minerva_math) + automatic summary table.
-export EVAL_TASK="${EVAL_TASK:-${RIVAD_EVAL_TASK:-math_all}}"
-export MATH_TASKS="${MATH_TASKS:-math500,amc23,aime24,aime25,aime26}"
-export MATH_EVAL_K="${MATH_EVAL_K:-8}"
+# Mode: eval_7task (default: re-eval existing checkpoints on 7-task pass@1/pass@5 suite) or train.
+export RUN_MODE="${RUN_MODE:-eval_7task}"
+export EVAL_DIR_NAME="${EVAL_DIR_NAME:-evaluation_7task_k5}"
+
+# Eval settings: 7 benchmarks (gsm_plus, math500, theoremqa, svamp, asdiv, amc23, mmlu_pro_math) with pass@1, pass@5.
+export EVAL_TASK="${EVAL_TASK:-${RIVAD_EVAL_TASK:-math}}"
+export MATH_TASKS="${MATH_TASKS:-gsm_plus,math500,theoremqa,svamp,asdiv,amc23,mmlu_pro_math}"
+export MATH_EVAL_K="${MATH_EVAL_K:-5}"
+export MATH_PASS_KS="${MATH_PASS_KS:-1,5}"
+export MATH_GRADE_WORKERS="${MATH_GRADE_WORKERS:-16}"
 
 export PYTHONPATH="$BASE_PATH${PYTHONPATH:+:$PYTHONPATH}"
 export CUDA_VISIBLE_DEVICES="$CUDA_DEVICES"
@@ -77,8 +83,10 @@ ensure_processed_data() {
     fi
 }
 
-ensure_processed_data "$CKPT_1_5B" "$DATA_DIR_1_5B"
-ensure_processed_data "$CKPT_0_5B" "$DATA_DIR_0_5B"
+if [[ "$RUN_MODE" == train ]]; then
+    ensure_processed_data "$CKPT_1_5B" "$DATA_DIR_1_5B"
+    ensure_processed_data "$CKPT_0_5B" "$DATA_DIR_0_5B"
+fi
 
 run_method() {
     local label="$1" ckpt_name="$2" ckpt="$3" data_dir="$4" train_script="$5" save_path="$6" eval_task="$7"
@@ -101,7 +109,7 @@ run_method() {
     printf '\n=== [%s] Eval (ckpt=%s, gpus=%s, task=%s) ===\n' \
         "$label" "$ckpt_name" "${CUDA_DEVICES:-${CUDA_VISIBLE_DEVICES:-}}" "$eval_task"
     LORA_PATH="$lora_path" MODEL_PATH="$ckpt" SAVE_PATH="$save_path" \
-        EVAL_OUTPUT_DIR="$lora_path/evaluation" \
+        EVAL_OUTPUT_DIR="$lora_path/${EVAL_DIR_NAME:-evaluation}" \
         EVAL_MAX_LORA_RANK="${EVAL_MAX_LORA_RANK:-${LORA_R:-16}}" \
         bash "$BASE_PATH/scripts/eval/eval.sh" "$eval_task"
 }
@@ -149,7 +157,7 @@ if matches:
     printf '\n=== [%s] Eval (gpus=%s, task=%s) ===\n' \
         "$label" "${CUDA_DEVICES:-${CUDA_VISIBLE_DEVICES:-}}" "$eval_task"
     LORA_PATH="$lora_path" MODEL_PATH="$ckpt" SAVE_PATH="$save_path" \
-        EVAL_OUTPUT_DIR="$lora_path/evaluation" \
+        EVAL_OUTPUT_DIR="$lora_path/${EVAL_DIR_NAME:-evaluation}" \
         EVAL_MAX_LORA_RANK="${EVAL_MAX_LORA_RANK:-${LORA_R:-16}}" \
         bash "$BASE_PATH/scripts/eval/eval.sh" "$eval_task"
 }
@@ -180,6 +188,45 @@ export SKEW_ALPHA="${SKEW_ALPHA:-0.1}"
 export USE_VLLM="${USE_VLLM:-1}"
 export VLLM_GPU_MEMORY_UTILIZATION="${VLLM_GPU_MEMORY_UTILIZATION:-0.20}"
 export EVAL_EXISTING_ON_ONLY="${EVAL_EXISTING_ON_ONLY:-1}"
+
+if [[ "$RUN_MODE" == eval_7task ]]; then
+    if [[ "${DRY_RUN:-0}" != 1 ]]; then
+        printf '\n=== [check] Validating 7-task eval datasets (%s) ===\n' "$MATH_TASKS"
+        bash "$BASE_PATH/scripts/eval/eval.sh" check math
+    fi
+
+    maybe_eval_existing() {
+        local label="$1" ckpt="$2" save_path="$3"
+        if [[ "${DRY_RUN:-0}" == 1 || -d "$save_path" ]]; then
+            eval_existing_method "$label" "$ckpt" "$save_path" "$EVAL_TASK"
+        else
+            printf '\n=== [%s] SKIP (missing %s) ===\n' "$label" "$save_path"
+        fi
+    }
+
+    # Qwen2.5 14B -> 1.5B (5 checkpoints)
+    maybe_eval_existing "1/9 [14B->1.5B] On-only" "$CKPT_1_5B" \
+        "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B}/ablation_on_only_b${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}"
+    maybe_eval_existing "2/9 [14B->1.5B] Off-only" "$CKPT_1_5B" \
+        "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B}/ablation_off_only_b${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}"
+    maybe_eval_existing "3/9 [14B->1.5B] Priv-Teacher-only" "$CKPT_1_5B" \
+        "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B}/ablation_priv_teacher_only_b${BLOCK_SIZE}_${SELF_DISTILL_LOSS_TYPE}_randctx_${DATA_SUBSET}_seed${SEED}"
+    maybe_eval_existing "4/9 [14B->1.5B] 3-Regime Instance" "$CKPT_1_5B" \
+        "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B}/inst3r_b${BLOCK_SIZE}_${INSTANCE_STUDENT_CRITERION}_${INSTANCE_PRIV_CONTEXT_MODE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}"
+    maybe_eval_existing "5/9 [14B->1.5B] 2-Regime Instance (no Priv)" "$CKPT_1_5B" \
+        "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B}/inst2r_b${BLOCK_SIZE}_${INSTANCE_STUDENT_CRITERION}_nopriv_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}"
+
+    # Qwen2.5 14B -> 0.5B (4 checkpoints)
+    maybe_eval_existing "6/9 [14B->0.5B] On-only" "$CKPT_0_5B" \
+        "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/ablation_on_only_b${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}"
+    maybe_eval_existing "7/9 [14B->0.5B] Priv-Teacher-only" "$CKPT_0_5B" \
+        "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/ablation_priv_teacher_only_b${BLOCK_SIZE}_${SELF_DISTILL_LOSS_TYPE}_randctx_${DATA_SUBSET}_seed${SEED}"
+    maybe_eval_existing "8/9 [14B->0.5B] 3-Regime Instance" "$CKPT_0_5B" \
+        "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/inst3r_b${BLOCK_SIZE}_${INSTANCE_STUDENT_CRITERION}_${INSTANCE_PRIV_CONTEXT_MODE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}"
+    maybe_eval_existing "9/9 [14B->0.5B] 2-Regime Instance (no Priv)" "$CKPT_0_5B" \
+        "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/inst2r_b${BLOCK_SIZE}_${INSTANCE_STUDENT_CRITERION}_nopriv_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}"
+    exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # Optional: Re-evaluate existing On-only checkpoints on the expanded hard suite
