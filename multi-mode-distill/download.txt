@@ -23,6 +23,7 @@
 --url https://raw.githubusercontent.com/huggingface/evaluate/v0.4.6/metrics/code_eval/code_eval.py /mnt/local/@PROJECT@/multi-mode-distill/data/eval/code_eval/
 --url https://raw.githubusercontent.com/huggingface/evaluate/v0.4.6/metrics/code_eval/execute.py /mnt/local/@PROJECT@/multi-mode-distill/data/eval/code_eval/
 #models
+--hf Qwen/Qwen2.5-1.5B /mnt/local/@PROJECT@/multi-mode-distill/models/Qwen2.5_1.5B
 --hf Qwen/Qwen2.5-1.5B-Instruct /mnt/local/@PROJECT@/multi-mode-distill/models/Qwen2.5_1.5B-Instruct
 --hf Qwen/Qwen2.5-14B-Instruct /mnt/local/@PROJECT@/multi-mode-distill/models/Qwen2.5_14B-Instruct
 --hf Qwen/Qwen2.5-0.5B-Instruct /mnt/local/@PROJECT@/multi-mode-distill/models/Qwen/Qwen2.5-0.5B-Instruct
