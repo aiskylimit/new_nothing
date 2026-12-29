@@ -64,10 +64,12 @@ RANDOM_MODE="${RANDOM_MODE:-0}"
 
 SELF_DISTILL_CONTEXT_DROP_RATIO="${SELF_DISTILL_CONTEXT_DROP_RATIO:-0.4}"
 SELF_DISTILL_CONTEXT_SOURCE="${SELF_DISTILL_CONTEXT_SOURCE:-original_response}"
+SELF_DISTILL_EMA_TAU="${SELF_DISTILL_EMA_TAU:-0.1}"
+SELF_DISTILL_KEEP_FINAL_STEP="${SELF_DISTILL_KEEP_FINAL_STEP:-0}"
 DISTILL_TOP_K="${DISTILL_TOP_K:-50}"
 DISTILL_TEMPERATURE="${DISTILL_TEMPERATURE:-2.0}"
 DISTILL_LOSS_TYPE="${DISTILL_LOSS_TYPE:-srkl}"
-SELF_DISTILL_LOSS_TYPE="${SELF_DISTILL_LOSS_TYPE:-fkl}"
+SELF_DISTILL_LOSS_TYPE="${SELF_DISTILL_LOSS_TYPE:-srkl}"
 STEP_SEPARATOR="${STEP_SEPARATOR:-$'\n'}"
 
 LORA_R="${LORA_R:-16}"
@@ -125,6 +127,7 @@ OPTS=(
     --self-distill-context-drop-ratio "$SELF_DISTILL_CONTEXT_DROP_RATIO"
     --self-distill-context-max-tokens "$SELF_DISTILL_CONTEXT_MAX_TOKENS"
     --self-distill-context-source "$SELF_DISTILL_CONTEXT_SOURCE"
+    --self-distill-ema-tau "$SELF_DISTILL_EMA_TAU"
     --distill-top-k "$DISTILL_TOP_K" --distill-temperature "$DISTILL_TEMPERATURE"
     --distill-loss-type "$DISTILL_LOSS_TYPE"
     --step-separator "$STEP_SEPARATOR"
@@ -164,6 +167,9 @@ if [[ "$VLLM_ENABLE_SLEEP_MODE" == 1 ]]; then
 fi
 if [[ -n "$SELF_DISTILL_LOSS_TYPE" ]]; then
     OPTS+=(--self-distill-loss-type "$SELF_DISTILL_LOSS_TYPE")
+fi
+if [[ "$SELF_DISTILL_KEEP_FINAL_STEP" == 1 ]]; then
+    OPTS+=(--self-distill-keep-final-step)
 fi
 if [[ "$DISTILL_LOSS_TYPE" == amid || "$SELF_DISTILL_LOSS_TYPE" == amid ]]; then
     OPTS+=(

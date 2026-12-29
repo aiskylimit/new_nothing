@@ -21,8 +21,8 @@ from data_utils.lm_datasets import _pack_example
 from methods.rivad.losses import align_response_logits
 from methods.rivad.on_policy import StudentGenBlockDataset, _extract_base_sample
 from methods.rivad.scheduler import teacher_batch_for_response
-from methods.rivad.self_distill import prepare_self_distill_batches
 from methods.rivad_3.arguments import MODES
+from methods.rivad_3.self_distill import prepare_self_distill_batches
 
 
 def _normalize_device(device: torch.device | int | str) -> torch.device:
@@ -278,10 +278,12 @@ class BridgeDevEvaluator:
         student_generator,
         device: torch.device | int | str,
         block_idx: int = 0,
+        reference_model: nn.Module | None = None,
     ) -> dict[str, Any]:
         del block_idx
         target_device = _normalize_device(device)
         raw_model = _unwrap_module(model)
+        ref_source = _unwrap_module(reference_model) if reference_model is not None else raw_model
         eval_bs = self._eval_batch_size()
         chunk_tokens = int(getattr(self.args, "bridge_eval_chunk_tokens", 512))
         eval_seed = int(getattr(self.args, "self_distill_eval_seed", 1234))
@@ -306,6 +308,16 @@ class BridgeDevEvaluator:
             if getattr(module, "gradient_checkpointing", False):
                 ckpt_flags.append((module, bool(module.gradient_checkpointing)))
                 module.gradient_checkpointing = False
+
+        ref_was_training = False
+        ref_ckpt_flags: list[tuple[nn.Module, bool]] = []
+        if ref_source is not raw_model:
+            ref_was_training = ref_source.training
+            ref_source.eval()
+            for module in ref_source.modules():
+                if getattr(module, "gradient_checkpointing", False):
+                    ref_ckpt_flags.append((module, bool(module.gradient_checkpointing)))
+                    module.gradient_checkpointing = False
 
         try:
             # Pass 1: Canonical dev (x, y+) -> D_off = KL(p_T || q_theta), val_canon_ce.
@@ -402,7 +414,7 @@ class BridgeDevEvaluator:
                     del t_out, t_logits_s
 
                     # Symmetric Oracle Privileged Teacher p_T^* = p_T(. | x, c, y_hat_<i).
-                    ref_out = raw_model(**ref_batch, use_cache=False, return_dict=True)
+                    ref_out = ref_source(**ref_batch, use_cache=False, return_dict=True)
                     t_ctx_batch = teacher_batch_for_response(self.args, ref_batch)
                     t_ctx_out = teacher_model(**t_ctx_batch, use_cache=False, return_dict=True)
                     s_logits_ctx, t_ctx_logits_s, _ = align_response_logits(
@@ -452,6 +464,10 @@ class BridgeDevEvaluator:
                         oracle_to_ref_per_tok,
                     )
         finally:
+            if ref_source is not raw_model:
+                for module, flag in ref_ckpt_flags:
+                    module.gradient_checkpointing = flag
+                ref_source.train(ref_was_training)
             for module, flag in ckpt_flags:
                 module.gradient_checkpointing = flag
             raw_model.train(was_training)
@@ -671,6 +687,7 @@ def run_bridge_block_decision(
     block_idx: int,
     block_steps: int,
     dp_rank: int = 0,
+    reference_model: nn.Module | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
     """Evaluate (D_off, D_roll, D_oracle_to_s, D_oracle_to_ref) on dev, allocate steps, broadcast plan."""
     decision_started = time.perf_counter()
@@ -681,6 +698,7 @@ def run_bridge_block_decision(
         student_generator=student_generator,
         device=device,
         block_idx=block_idx,
+        reference_model=reference_model,
     )
     step_plan, decision_log = scheduler.decide_block_allocation(metrics, block_steps=block_steps)
     step_plan = broadcast_step_plan(step_plan, device)

@@ -15,6 +15,8 @@ from .bridge_scheduler import (
     run_bridge_block_decision,
 )
 
+from .self_distill import ema_update_reference_model, select_context_step_indices
+
 __all__ = [
     "MODES",
     "add_rivad3_args",
@@ -26,4 +28,6 @@ __all__ = [
     "allocate_block_steps",
     "interleave_step_modes",
     "run_bridge_block_decision",
+    "ema_update_reference_model",
+    "select_context_step_indices",
 ]

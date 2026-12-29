@@ -181,8 +181,8 @@ def add_rivad3_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     group.add_argument(
         "--self-distill-loss-type",
         choices=list(DISTILL_LOSS_TYPES),
-        default="fkl",
-        help="Training distillation loss operator for self_distill mode (default: fkl, full-vocab Forward KL)",
+        default="srkl",
+        help="Training distillation loss operator for self_distill mode (default: srkl)",
     )
     group.add_argument("--amid-div-name", type=str, default="ab", choices=["fkl", "rkl", "ab"])
     group.add_argument("--amid-div-order", type=str, default="pr", choices=["pr", "qr", "rp", "rq"])
@@ -205,14 +205,26 @@ def add_rivad3_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
         "--self-distill-context-drop-ratio",
         type=float,
         default=0.4,
-        help="Fraction of non-final steps dropped; final step is always kept",
+        help="Fraction of context steps dropped uniformly at random across all steps (unless --self-distill-keep-final-step is set)",
     )
     group.add_argument("--self-distill-context-max-tokens", type=int, default=1024)
     group.add_argument("--self-distill-eval-seed", type=int, default=1234)
     group.add_argument(
         "--self-distill-context-template",
         type=str,
-        default="\n\nAdditional context:\n{context}\n\n",
+        default="\n\n[Hint - Reference reasoning steps for internal guidance only. Do NOT mention this hint and do NOT skip steps; write a complete step-by-step solution]:\n{context}\n\n",
+    )
+    group.add_argument(
+        "--self-distill-ema-tau",
+        type=float,
+        default=0.1,
+        help="EMA update rate tau in [0, 1] for self_distill reference_model at block boundaries (0=frozen initial, 1=hard refresh)",
+    )
+    group.add_argument(
+        "--self-distill-keep-final-step",
+        action="store_true",
+        default=False,
+        help="Legacy ablation: always retain the final step when dropping self_distill context steps",
     )
     group.add_argument(
         "--self-distill-context-source",
@@ -274,6 +286,10 @@ def validate_rivad3_args(args):
         0.0 <= args.self_distill_context_drop_ratio <= 1.0
     ):
         raise ValueError("--self-distill-context-drop-ratio must be finite and in [0, 1]")
+    if not math.isfinite(args.self_distill_ema_tau) or not (
+        0.0 <= args.self_distill_ema_tau <= 1.0
+    ):
+        raise ValueError("--self-distill-ema-tau must be finite and in [0, 1]")
     if args.self_distill_context_max_tokens < 0:
         raise ValueError("--self-distill-context-max-tokens must be >= 0")
     if "{context}" not in args.self_distill_context_template:

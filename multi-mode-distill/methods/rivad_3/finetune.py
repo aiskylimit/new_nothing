@@ -30,11 +30,6 @@ from methods.rivad.on_policy import (
     generate_student_block_dataset,
 )
 from methods.rivad.scheduler import teacher_batch_for_response
-from methods.rivad.self_distill import (
-    make_reference_model,
-    prepare_self_distill_batches,
-    refresh_reference_model,
-)
 from methods.rivad_3.arguments import MODES, get_rivad3_args
 from methods.rivad_3.bridge_scheduler import (
     BridgeDevEvaluator,
@@ -43,6 +38,12 @@ from methods.rivad_3.bridge_scheduler import (
     broadcast_mode,
     interleave_step_modes,
     run_bridge_block_decision,
+)
+from methods.rivad_3.self_distill import (
+    ema_update_reference_model,
+    make_reference_model,
+    prepare_self_distill_batches,
+    refresh_reference_model,
 )
 
 torch.set_num_threads(4)
@@ -278,25 +279,29 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         print_rank(
             f"Start Fine-tuning (RIVAD-3 mode-schedule baseline, total_iters={args.total_iters}, "
             f"block_size={args.block_size}, schedule={stage_desc}, "
-            f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type})"
+            f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type}, "
+            f"self_ema_tau={args.self_distill_ema_tau}, self_keep_final={args.self_distill_keep_final_step})"
         )
     elif args.uniform_mix:
         print_rank(
             f"Start Fine-tuning (RIVAD-3 uniform-mix baseline (1/3,1/3,1/3 interleaved), "
             f"total_iters={args.total_iters}, block_size={args.block_size}, "
-            f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type})"
+            f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type}, "
+            f"self_ema_tau={args.self_distill_ema_tau}, self_keep_final={args.self_distill_keep_final_step})"
         )
     elif args.random_mode:
         print_rank(
             f"Start Fine-tuning (RIVAD-3 random-mode baseline (1/3,1/3,1/3), "
             f"total_iters={args.total_iters}, block_size={args.block_size}, seed={args.seed}, "
-            f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type})"
+            f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type}, "
+            f"self_ema_tau={args.self_distill_ema_tau}, self_keep_final={args.self_distill_keep_final_step})"
         )
     elif args.fixed_mode is not None:
         print_rank(
             f"Start Fine-tuning (RIVAD-3 fixed-mode={args.fixed_mode}, "
             f"total_iters={args.total_iters}, block_size={args.block_size}, "
-            f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type})"
+            f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type}, "
+            f"self_ema_tau={args.self_distill_ema_tau}, self_keep_final={args.self_distill_keep_final_step})"
         )
     else:
         print_rank(
@@ -304,7 +309,8 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             f"warmup_steps={warmup_steps}, block_size={args.block_size}, "
             f"bridge_dev_size={args.bridge_dev_size}, ema={args.bridge_ema}, gamma={args.bridge_gamma}, "
             f"hard_switch={args.hard_switch}, disable_bridge_gate={args.disable_bridge_gate}, "
-            f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type})"
+            f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type}, "
+            f"self_ema_tau={args.self_distill_ema_tau}, self_keep_final={args.self_distill_keep_final_step})"
         )
 
     student_generator = SampleGenerator(args, tokenizer) if use_generator else None
@@ -369,11 +375,6 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         dominant_mode = decision_log.get("selected_mode") or max(
             MODES, key=lambda m: (step_alloc[m], -MODES.index(m))
         )
-
-        # Refresh frozen reference teacher once right before a block using self_distill.
-        if step_alloc["self_distill"] > 0 and reference_model is not None and completed_steps > 0:
-            refresh_reference_model(reference_model, model.module)
-            reference_eval_step = completed_steps
 
         # 1 single batched student generation call for all rollout steps (self_distill + on_policy).
         rollout_steps = step_alloc["self_distill"] + step_alloc["on_policy"]
@@ -625,9 +626,18 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                     "weights": {"off_policy": 1.0, "self_distill": 0.0, "on_policy": 0.0},
                 },
             )
+            if reference_model is not None:
+                refresh_reference_model(reference_model, model.module)
+                reference_eval_step = completed_steps
 
         # Phase 2: Block scheduling loop (adaptive bridge, uniform mix, stage schedule, random, or fixed).
         while completed_steps < args.total_iters:
+            if reference_model is not None and completed_steps > reference_eval_step:
+                ema_update_reference_model(
+                    reference_model, model.module, tau=args.self_distill_ema_tau
+                )
+                reference_eval_step = completed_steps
+
             if is_adaptive:
                 block_steps = min(args.block_size, args.total_iters - completed_steps)
                 eval_started = time.perf_counter()
@@ -643,6 +653,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                     block_idx=block_idx,
                     block_steps=block_steps,
                     dp_rank=dp_rank,
+                    reference_model=reference_model,
                 )
                 if args.do_eval and "test" in dataset:
                     evaluate_dev_loss(
@@ -857,6 +868,8 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "self_distill_loss_type": args.self_distill_loss_type,
             "self_distill_context_drop_ratio": args.self_distill_context_drop_ratio,
             "self_distill_context_source": args.self_distill_context_source,
+            "self_distill_ema_tau": float(args.self_distill_ema_tau),
+            "self_distill_keep_final_step": bool(args.self_distill_keep_final_step),
             "mode_step_counts": mode_step_counts,
             "block_counts": block_counts,
             "active_block_counts": active_block_counts,
