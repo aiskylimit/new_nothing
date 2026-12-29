@@ -67,9 +67,33 @@ def add_rivad3_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     )
     group.add_argument(
         "--instance-student-criterion",
-        choices=["valid_format", "correct_answer"],
-        default="valid_format",
+        choices=["teacher_nll", "valid_format", "correct_answer"],
+        default="teacher_nll",
         help="Criterion for classifying a student rollout as valid in instance_3regime routing",
+    )
+    group.add_argument(
+        "--instance-trust-kappa",
+        type=float,
+        default=2.0,
+        help="Std multiplier kappa in tau_trust = mu_T + kappa * sigma_T for teacher_nll trust-region screening",
+    )
+    group.add_argument(
+        "--instance-keep-student-rollout",
+        action="store_true",
+        default=False,
+        help="Ablation: keep 100%% student rollouts (disable Off-policy fallback and priv_on_sft)",
+    )
+    group.add_argument(
+        "--instance-allow-priv-sft-fallback",
+        action="store_true",
+        default=False,
+        help="Opt-in legacy fallback to original_response in Regime 3 when student_valid is False (default: 100%% priv_on_student)",
+    )
+    group.add_argument(
+        "--train-longest-k",
+        type=int,
+        default=0,
+        help="Deterministically keep only the K longest training examples by reference response length (0 keeps all)",
     )
     group.add_argument(
         "--instance-no-require-boxed",
@@ -349,6 +373,10 @@ def validate_rivad3_args(args):
         raise ValueError("--instance-teacher-verify-workers must be >= 1")
     if args.instance_verify_timeout < 1:
         raise ValueError("--instance-verify-timeout must be >= 1")
+    if not math.isfinite(args.instance_trust_kappa) or args.instance_trust_kappa < 0.0:
+        raise ValueError("--instance-trust-kappa must be finite and >= 0")
+    if args.train_longest_k < 0:
+        raise ValueError("--train-longest-k must be >= 0")
     if "{answer}" not in args.instance_answer_hint_template:
         raise ValueError("--instance-answer-hint-template must include {answer}")
     try:

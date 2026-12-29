@@ -47,12 +47,16 @@ SEED="${SEED:-42}"
 
 # RIVAD-3 bridge decomposition & instance_3regime routing scheduler
 ROUTING_STRATEGY="${ROUTING_STRATEGY:-bridge}"
-INSTANCE_STUDENT_CRITERION="${INSTANCE_STUDENT_CRITERION:-valid_format}"
+INSTANCE_STUDENT_CRITERION="${INSTANCE_STUDENT_CRITERION:-teacher_nll}"
+INSTANCE_TRUST_KAPPA="${INSTANCE_TRUST_KAPPA:-2.0}"
+INSTANCE_KEEP_STUDENT_ROLLOUT="${INSTANCE_KEEP_STUDENT_ROLLOUT:-0}"
+INSTANCE_ALLOW_PRIV_SFT_FALLBACK="${INSTANCE_ALLOW_PRIV_SFT_FALLBACK:-0}"
 INSTANCE_PRIV_CONTEXT_MODE="${INSTANCE_PRIV_CONTEXT_MODE:-answer_hint}"
 INSTANCE_DISABLE_PRIVILEGED="${INSTANCE_DISABLE_PRIVILEGED:-0}"
 INSTANCE_NO_REQUIRE_BOXED="${INSTANCE_NO_REQUIRE_BOXED:-0}"
 INSTANCE_TEACHER_VERIFY_WORKERS="${INSTANCE_TEACHER_VERIFY_WORKERS:-8}"
 INSTANCE_VERIFY_TIMEOUT="${INSTANCE_VERIFY_TIMEOUT:-2}"
+TRAIN_LONGEST_K="${TRAIN_LONGEST_K:-0}"
 BLOCK_SIZE="${BLOCK_SIZE:-50}"
 WARMUP_BLOCKS="${WARMUP_BLOCKS:-1}"
 OFF_POLICY_WARMUP_RATIO="${OFF_POLICY_WARMUP_RATIO:-}"
@@ -100,7 +104,9 @@ elif [[ "$RANDOM_MODE" == 1 ]]; then
 elif [[ "$UNIFORM_MIX" == 1 ]]; then
     MODE_TAG="uniform_b${BLOCK_SIZE}"
 elif [[ "$ROUTING_STRATEGY" == instance_3regime ]]; then
-    if [[ "$INSTANCE_DISABLE_PRIVILEGED" == 1 ]]; then
+    if [[ "$INSTANCE_KEEP_STUDENT_ROLLOUT" == 1 ]]; then
+        MODE_TAG="sel_onpriv_b${BLOCK_SIZE}_${INSTANCE_PRIV_CONTEXT_MODE}"
+    elif [[ "$INSTANCE_DISABLE_PRIVILEGED" == 1 ]]; then
         MODE_TAG="inst2r_b${BLOCK_SIZE}_nopriv"
     else
         MODE_TAG="inst3r_b${BLOCK_SIZE}_${INSTANCE_PRIV_CONTEXT_MODE}"
@@ -131,9 +137,11 @@ OPTS=(
     --type kd --do-sample
     --routing-strategy "$ROUTING_STRATEGY"
     --instance-student-criterion "$INSTANCE_STUDENT_CRITERION"
+    --instance-trust-kappa "$INSTANCE_TRUST_KAPPA"
     --instance-priv-context-mode "$INSTANCE_PRIV_CONTEXT_MODE"
     --instance-teacher-verify-workers "$INSTANCE_TEACHER_VERIFY_WORKERS"
     --instance-verify-timeout "$INSTANCE_VERIFY_TIMEOUT"
+    --train-longest-k "$TRAIN_LONGEST_K"
     --block-size "$BLOCK_SIZE"
     --warmup-blocks "$WARMUP_BLOCKS"
     --bridge-dev-size "$BRIDGE_DEV_SIZE"
@@ -184,6 +192,12 @@ if [[ "$INSTANCE_DISABLE_PRIVILEGED" == 1 ]]; then
 fi
 if [[ "$INSTANCE_NO_REQUIRE_BOXED" == 1 ]]; then
     OPTS+=(--instance-no-require-boxed)
+fi
+if [[ "$INSTANCE_KEEP_STUDENT_ROLLOUT" == 1 ]]; then
+    OPTS+=(--instance-keep-student-rollout)
+fi
+if [[ "$INSTANCE_ALLOW_PRIV_SFT_FALLBACK" == 1 ]]; then
+    OPTS+=(--instance-allow-priv-sft-fallback)
 fi
 if [[ "$USE_VLLM" == 1 ]]; then
     OPTS+=(--use-vllm --vllm-gpu-memory-utilization "$VLLM_GPU_MEMORY_UTILIZATION")

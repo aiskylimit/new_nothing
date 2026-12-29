@@ -42,7 +42,9 @@ from methods.rivad_3.bridge_scheduler import (
 from methods.rivad_3.instance_router import (
     Instance3RegimeBlockDataset,
     build_instance_3regime_block_dataset,
+    calibrate_teacher_trust_region,
     compute_mixed_regime_loss,
+    filter_train_dataset_longest_k,
     verify_dataset_teacher_correctness,
 )
 from methods.rivad_3.self_distill import (
@@ -164,8 +166,30 @@ def prepare_dataset(args, tokenizer, teacher_tokenizer=None):
             with_teacher=with_teacher,
             distill_mode=ds_mode,
         )
+        longest_k = int(getattr(args, "train_longest_k", 0) or 0)
+        if longest_k > 0:
+            data["train"], filter_stats = filter_train_dataset_longest_k(data["train"], longest_k)
+            if filter_stats.get("enabled"):
+                print_rank(
+                    f"train_filter_longest_k | kept={filter_stats['kept']}/{filter_stats['original_total']}"
+                    f" | dropped={filter_stats['dropped']}"
+                    f" | min_kept_chars={filter_stats['min_kept_chars']}"
+                    f" | max_dropped_chars={filter_stats['max_dropped_chars']}"
+                    f" | mean_kept_chars={filter_stats['mean_kept_chars']:.1f}"
+                )
         print_rank("train num", len(data["train"]))
-        if args.do_valid or (is_adaptive and args.routing_strategy == "bridge"):
+        needs_dev = args.do_valid or (
+            is_adaptive
+            and (
+                args.routing_strategy == "bridge"
+                or (
+                    args.routing_strategy == "instance_3regime"
+                    and args.instance_student_criterion == "teacher_nll"
+                    and not args.instance_keep_student_rollout
+                )
+            )
+        )
+        if needs_dev:
             dev_args = copy.copy(args)
             data["dev"] = LMTrainDataset(
                 dev_args,
@@ -240,6 +264,13 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         raise ValueError("RIVAD-3 adaptive training requires a teacher model")
     if is_bridge_adaptive and "dev" not in dataset:
         raise ValueError("RIVAD-3 adaptive bridge training requires a dev dataset")
+    needs_trust_calibration = (
+        is_instance_3regime
+        and args.instance_student_criterion == "teacher_nll"
+        and not args.instance_keep_student_rollout
+    )
+    if needs_trust_calibration and "dev" not in dataset:
+        raise ValueError("instance_3regime with teacher_nll criterion requires a dev dataset for trust-region calibration")
 
     use_on_policy = (
         is_adaptive
@@ -322,7 +353,11 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         print_rank(
             f"Start Fine-tuning (RIVAD-3 instance_3regime routing, total_iters={args.total_iters}, "
             f"warmup_steps={warmup_steps}, block_size={args.block_size}, "
+            f"train_num={len(dataset['train'])}, train_longest_k={args.train_longest_k}, "
             f"student_criterion={args.instance_student_criterion}, "
+            f"trust_kappa={args.instance_trust_kappa}, "
+            f"keep_student_rollout={args.instance_keep_student_rollout}, "
+            f"allow_priv_sft_fallback={args.instance_allow_priv_sft_fallback}, "
             f"require_boxed={not args.instance_no_require_boxed}, "
             f"priv_context_mode={args.instance_priv_context_mode}, "
             f"disable_privileged={args.instance_disable_privileged}, "
@@ -398,6 +433,9 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
     }
     teacher_correct_flags = None
     teacher_verify_stats = None
+    trust_threshold = None
+    trust_calibration_stats = None
+    train_filter_stats = getattr(dataset["train"], "filter_stats", None)
 
     if is_instance_3regime:
         train_raw = getattr(dataset["train"], "raw", None)
@@ -443,6 +481,32 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         if args.save and dp_rank == 0:
             save_rank(verify_line, os.path.join(args.save, "log.txt"))
             write_json(os.path.join(args.save, "teacher_verification.json"), teacher_verify_stats)
+
+        if needs_trust_calibration:
+            trust_threshold, trust_calibration_stats = calibrate_teacher_trust_region(
+                teacher_model=teacher_model,
+                args=args,
+                dev_dataset=dataset["dev"],
+                pad_id=pad_id,
+                device=device,
+                dp_rank=dp_rank,
+                dp_world_size=dp_world_size,
+            )
+            calib_line = (
+                f"trust_region_calib | dev_size={trust_calibration_stats['dev_size']}"
+                f" | mu_T={trust_calibration_stats['mu_t']:.4f}"
+                f" | sigma_T={trust_calibration_stats['sigma_t']:.4f}"
+                f" | kappa={trust_calibration_stats['kappa']:.2f}"
+                f" | tau_trust={trust_calibration_stats['trust_threshold']:.4f}"
+                f" | time={trust_calibration_stats['seconds']:.2f}s"
+            )
+            print_rank(calib_line)
+            if args.save and dp_rank == 0:
+                save_rank(calib_line, os.path.join(args.save, "log.txt"))
+                write_json(
+                    os.path.join(args.save, "trust_region_calibration.json"),
+                    trust_calibration_stats,
+                )
 
     completed_steps = 0
     block_idx = 0
@@ -728,6 +792,8 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             context_rng=context_rng,
             dp_rank=dp_rank,
             dp_world_size=dp_world_size,
+            teacher_model=teacher_model,
+            trust_threshold=trust_threshold,
         )
         seconds["student_gen"] += time.perf_counter() - gen_started
 
@@ -760,14 +826,24 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "avg_context_tokens": float(gen_stats["avg_context_tokens"]),
             "teacher_correct": int(gen_stats["teacher_correct"]),
             "teacher_wrong": int(gen_stats["teacher_wrong"]),
+            "avg_rollout_nll": gen_stats.get("avg_rollout_nll"),
+            "trust_threshold": gen_stats.get("trust_threshold"),
+            "out_of_trust_rate": gen_stats.get("out_of_trust_rate"),
             "gen_seconds": time.perf_counter() - gen_started,
         }
+        nll_part = ""
+        if gen_stats.get("avg_rollout_nll") is not None and gen_stats.get("trust_threshold") is not None:
+            nll_part = (
+                f" | nll={gen_stats['avg_rollout_nll']:.3f}/{gen_stats['trust_threshold']:.3f}"
+                f" (oot={100.0 * (gen_stats.get('out_of_trust_rate') or 0.0):.1f}%)"
+            )
         summary_line = (
             f"{gen_stats['mode']} | block: {block_idx} | step: {completed_steps}"
             f" | w=(off={rw['off_policy']:.3f}, priv={rw['self_distill']:.3f}, on={rw['on_policy']:.3f})"
             f" | n=(off={rc['off_policy']}, priv={rc['self_distill']}[stu={gen_stats['priv_on_student']},sft={gen_stats['priv_on_sft']}], on={rc['on_policy']})"
             f" | valid={100.0 * gen_stats['student_valid_rate']:.1f}%"
             f" | trunc={100.0 * gen_stats['truncation_rate']:.1f}%"
+            f"{nll_part}"
             f" | avg_tok={gen_stats['avg_response_tokens']:.1f}"
             f" | ctx_tok={gen_stats['avg_context_tokens']:.1f}"
         )
@@ -1226,12 +1302,18 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "bridge_gamma": float(args.bridge_gamma),
             "bridge_eps": float(args.bridge_eps),
             "instance_student_criterion": args.instance_student_criterion,
+            "instance_trust_kappa": float(args.instance_trust_kappa),
+            "instance_keep_student_rollout": bool(args.instance_keep_student_rollout),
+            "instance_allow_priv_sft_fallback": bool(args.instance_allow_priv_sft_fallback),
             "instance_no_require_boxed": bool(args.instance_no_require_boxed),
             "instance_priv_context_mode": args.instance_priv_context_mode,
             "instance_disable_privileged": bool(args.instance_disable_privileged),
             "instance_teacher_verify_workers": int(args.instance_teacher_verify_workers),
             "instance_verify_timeout": int(args.instance_verify_timeout),
+            "train_longest_k": int(args.train_longest_k),
+            "train_filter_stats": train_filter_stats,
             "teacher_verification": teacher_verify_stats,
+            "trust_region_calibration": trust_calibration_stats,
             "regime_sample_counts": regime_sample_counts if is_instance_3regime else None,
             "hard_switch": bool(args.hard_switch),
             "disable_bridge_gate": bool(args.disable_bridge_gate),

@@ -1,8 +1,5 @@
-#d
-#models
---hf Qwen/Qwen2.5-1.5B /mnt/local/@PROJECT@/multi-mode-distill/models/Qwen2.5_1.5B
-
-#multi-eval
+#1 +120
+#multi-5
 #v2
 
 

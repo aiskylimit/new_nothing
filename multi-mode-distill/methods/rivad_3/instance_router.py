@@ -10,6 +10,7 @@ Partitions every training prompt in a rollout block into three disjoint regimes:
 
 from __future__ import annotations
 
+import math
 import multiprocessing
 import os
 import random
@@ -18,6 +19,7 @@ from typing import Any
 
 import torch
 import torch.distributed as dist
+import torch.nn.functional as F
 from torch.utils.data import Dataset
 
 from common.batching import pack_trajectories
@@ -25,6 +27,7 @@ from common.checkpoints import append_json
 from data_utils.step_splitting import split_text_steps
 from methods.rivad.losses import get_distil_loss, resolve_loss_type
 from methods.rivad.on_policy import _clip_text, _extract_base_sample
+from methods.rivad.scheduler import teacher_batch_for_response
 from methods.rivad.self_distill import render_context_prompt
 from methods.rivad_3.arguments import DEFAULT_ANSWER_HINT_TEMPLATE, MODES
 from methods.rivad_3.self_distill import _fit_reference_prompt, select_context_step_indices
@@ -291,6 +294,180 @@ class Instance3RegimeBlockDataset(Dataset):
         return student_batch, student_meta, teacher_batch, teacher_meta, row_modes, context_tokens
 
 
+class FilteredLongestTrainDataset(Dataset):
+    """Deterministic wrapper keeping the K longest training examples by reference length."""
+
+    def __init__(self, base_dataset, indices: list[int], filter_stats: dict[str, Any]):
+        self.base_dataset = base_dataset
+        self._indices = list(indices)
+        self.filter_stats = dict(filter_stats)
+        self.samples = None  # Force _extract_base_sample to index through __getitem__.
+        base_raw = getattr(base_dataset, "raw", None)
+        self.raw = [base_raw[i] for i in self._indices] if base_raw is not None else None
+        self.max_length = getattr(base_dataset, "max_length", None)
+        self.max_prompt_length = getattr(base_dataset, "max_prompt_length", None)
+        self.collate = base_dataset.collate
+        if hasattr(base_dataset, "move_to_device"):
+            self.move_to_device = base_dataset.move_to_device
+
+    def __len__(self) -> int:
+        return len(self._indices)
+
+    def __getitem__(self, idx: int):
+        return self.base_dataset[self._indices[idx]]
+
+
+def filter_train_dataset_longest_k(base_dataset, k: int) -> tuple[Any, dict[str, Any]]:
+    """Select the top `k` longest examples by reference text length (tie-broken by index)."""
+    raw_list = getattr(base_dataset, "raw", None)
+    total = len(base_dataset)
+    if k <= 0 or k >= total or not raw_list or len(raw_list) != total:
+        return base_dataset, {
+            "enabled": False,
+            "original_total": int(total),
+            "kept": int(total),
+            "dropped": 0,
+        }
+
+    lengths: list[tuple[int, int]] = []
+    for idx, rec in enumerate(raw_list):
+        ref_text = (_get_original_response_text(rec) or _get_teacher_response_text(rec)).strip()
+        lengths.append((len(ref_text), idx))
+
+    ranked = sorted(lengths, key=lambda pair: (-pair[0], pair[1]))
+    kept_pairs = ranked[: int(k)]
+    dropped_pairs = ranked[int(k) :]
+    kept_indices = sorted(idx for _, idx in kept_pairs)
+
+    kept_lens = [length for length, _ in kept_pairs]
+    dropped_lens = [length for length, _ in dropped_pairs]
+    stats: dict[str, Any] = {
+        "enabled": True,
+        "original_total": int(total),
+        "kept": int(len(kept_indices)),
+        "dropped": int(len(dropped_pairs)),
+        "min_kept_chars": int(min(kept_lens)) if kept_lens else 0,
+        "max_dropped_chars": int(max(dropped_lens)) if dropped_lens else 0,
+        "mean_kept_chars": float(sum(kept_lens) / max(1, len(kept_lens))),
+    }
+    return FilteredLongestTrainDataset(base_dataset, kept_indices, stats), stats
+
+
+def compute_teacher_nll_per_sample(
+    teacher_model,
+    args,
+    prompts: list[list[int]],
+    responses: list[list[int]],
+    pad_id: int,
+    device,
+    batch_size: int = 8,
+) -> list[float]:
+    """Compute per-sample mean float32 NLL of `responses` under frozen `teacher_model`."""
+    if not prompts:
+        return []
+    if teacher_model is None:
+        raise ValueError("teacher_model is required for teacher_nll trust-region scoring")
+
+    bs = max(1, int(batch_size))
+    was_training = teacher_model.training
+    teacher_model.eval()
+    nlls: list[float] = []
+    try:
+        with torch.no_grad():
+            for start in range(0, len(prompts), bs):
+                b_prompts = prompts[start : start + bs]
+                b_responses = responses[start : start + bs]
+                t_batch, t_meta = pack_trajectories(
+                    b_prompts, b_responses, pad_id, args.teacher_model_type, args.t_max_length, device
+                )
+                t_batch = teacher_batch_for_response(args, t_batch)
+                logits = teacher_model(**t_batch, use_cache=False, return_dict=True).logits
+                labels = t_meta["label"]
+                for row in range(logits.shape[0]):
+                    mask = labels[row] != -100
+                    if not bool(mask.any()):
+                        nlls.append(float("inf"))
+                        continue
+                    row_nll = F.cross_entropy(
+                        logits[row, mask].float(),
+                        labels[row, mask],
+                        reduction="mean",
+                    ).item()
+                    nlls.append(float(row_nll) if math.isfinite(row_nll) else float("inf"))
+    finally:
+        if was_training:
+            teacher_model.train()
+    return nlls
+
+
+def calibrate_teacher_trust_region(
+    teacher_model,
+    args,
+    dev_dataset,
+    pad_id: int,
+    device,
+    dp_rank: int = 0,
+    dp_world_size: int = 1,
+) -> tuple[float, dict[str, Any]]:
+    """Estimate teacher canonical NLL (mu_T, sigma_T) on dev_dataset and set tau = mu_T + kappa * sigma_T."""
+    started = time.perf_counter()
+    dev_n = min(len(dev_dataset), max(1, int(getattr(args, "bridge_dev_size", 128))))
+    local_indices = list(range(dev_n))[dp_rank::dp_world_size]
+    eval_bs = int(getattr(args, "bridge_eval_batch_size", 0)) or int(
+        getattr(args, "eval_batch_size", 0) or args.batch_size
+    )
+    kappa = float(getattr(args, "instance_trust_kappa", 2.0))
+
+    prompts: list[list[int]] = []
+    responses: list[list[int]] = []
+    for idx in local_indices:
+        sample = _extract_base_sample(dev_dataset, idx)
+        p_ids = list(sample["prompt_ids"])[-int(args.max_prompt_length) :]
+        max_resp_len = max(1, min(int(args.max_length) - len(p_ids), int(args.t_max_length) - 1))
+        r_ids = [int(tok) for tok in sample["label"] if tok != -100][:max_resp_len]
+        if p_ids and r_ids:
+            prompts.append(p_ids)
+            responses.append(r_ids)
+
+    local_nlls = compute_teacher_nll_per_sample(
+        teacher_model=teacher_model,
+        args=args,
+        prompts=prompts,
+        responses=responses,
+        pad_id=pad_id,
+        device=device,
+        batch_size=eval_bs,
+    )
+    finite_nlls = [v for v in local_nlls if math.isfinite(v)]
+    local_stats = torch.tensor(
+        [
+            float(len(finite_nlls)),
+            float(sum(finite_nlls)),
+            float(sum(v * v for v in finite_nlls)),
+        ],
+        dtype=torch.float64,
+        device=device,
+    )
+    if dist.is_available() and dist.is_initialized() and dp_world_size > 1:
+        dist.all_reduce(local_stats, op=dist.ReduceOp.SUM)
+
+    count = max(1.0, float(local_stats[0].item()))
+    mu_t = float(local_stats[1].item()) / count
+    var_t = max(0.0, float(local_stats[2].item()) / count - mu_t * mu_t)
+    sigma_t = math.sqrt(var_t)
+    threshold = mu_t + kappa * sigma_t
+
+    stats: dict[str, Any] = {
+        "dev_size": int(local_stats[0].item()),
+        "mu_t": mu_t,
+        "sigma_t": sigma_t,
+        "kappa": kappa,
+        "trust_threshold": threshold,
+        "seconds": time.perf_counter() - started,
+    }
+    return threshold, stats
+
+
 def build_instance_3regime_block_dataset(
     args,
     model,
@@ -305,6 +482,8 @@ def build_instance_3regime_block_dataset(
     context_rng: random.Random,
     dp_rank: int = 0,
     dp_world_size: int = 1,
+    teacher_model=None,
+    trust_threshold: float | None = None,
 ) -> tuple[Instance3RegimeBlockDataset, dict[str, Any]]:
     """Run one batched student rollout and route every instance into 3 disjoint regimes."""
     samples_per_step = args.batch_size * args.gradient_accumulation_steps * dp_world_size
@@ -331,17 +510,69 @@ def build_instance_3regime_block_dataset(
         torch.cuda.empty_cache()
 
     eos_id = getattr(tokenizer, "eos_token_id", None)
+    pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else (eos_id or 0)
     max_new_tokens = int(args.max_length - args.max_prompt_length)
-    student_criterion = getattr(args, "instance_student_criterion", "valid_format")
+    student_criterion = getattr(args, "instance_student_criterion", "teacher_nll")
     require_boxed = not bool(getattr(args, "instance_no_require_boxed", False))
     verify_timeout = int(getattr(args, "instance_verify_timeout", 2))
     disable_privileged = bool(getattr(args, "instance_disable_privileged", False))
+    keep_student_rollout = bool(getattr(args, "instance_keep_student_rollout", False))
+    allow_priv_sft_fallback = bool(getattr(args, "instance_allow_priv_sft_fallback", False))
     raw_list = getattr(base_dataset, "raw", None)
 
     decoded_responses = tokenizer.batch_decode(
         [r_ids if r_ids else ([eos_id] if eos_id is not None else []) for _, r_ids in pairs],
         skip_special_tokens=True,
     )
+
+    prepared_rows: list[tuple[list[int], list[int], bool, bool, int]] = []
+    nll_positions: list[int] = []
+    nll_prompts: list[list[int]] = []
+    nll_responses: list[list[int]] = []
+    for row_idx, ((p_ids, r_ids), dataset_idx, base_sample) in enumerate(
+        zip(pairs, local_indices, base_samples)
+    ):
+        r_ids = list(r_ids) if r_ids else ([eos_id] if eos_id is not None else [])
+        is_truncated = (
+            eos_id is not None
+            and (not r_ids or r_ids[-1] != eos_id)
+            and len(r_ids) >= max_new_tokens
+        )
+        teacher_correct = True if disable_privileged else bool(teacher_correct_flags[dataset_idx])
+        student_prompt = list(p_ids)[-int(args.max_prompt_length) :]
+        if not student_prompt:
+            student_prompt = list(base_sample["prompt_ids"])[-int(args.max_prompt_length) :]
+        max_resp_len = max(1, min(int(args.max_length) - len(student_prompt), int(args.t_max_length) - 1))
+        prepared_rows.append((student_prompt, r_ids, is_truncated, teacher_correct, max_resp_len))
+
+        needs_nll = (
+            student_criterion == "teacher_nll"
+            and not keep_student_rollout
+            and (teacher_correct or allow_priv_sft_fallback)
+        )
+        if needs_nll:
+            nll_positions.append(row_idx)
+            nll_prompts.append(student_prompt)
+            nll_responses.append(r_ids[:max_resp_len])
+
+    row_nlls: dict[int, float] = {}
+    if nll_positions:
+        if teacher_model is None or trust_threshold is None:
+            raise ValueError("teacher_nll criterion requires teacher_model and calibrated trust_threshold")
+        eval_bs = int(getattr(args, "bridge_eval_batch_size", 0)) or int(
+            getattr(args, "eval_batch_size", 0) or args.batch_size
+        )
+        computed_nlls = compute_teacher_nll_per_sample(
+            teacher_model=teacher_model,
+            args=args,
+            prompts=nll_prompts,
+            responses=nll_responses,
+            pad_id=pad_id,
+            device=device,
+            batch_size=eval_bs,
+        )
+        for pos, val in zip(nll_positions, computed_nlls):
+            row_nlls[pos] = val
 
     items: list[dict[str, Any]] = []
     local_counts = {
@@ -357,19 +588,18 @@ def build_instance_3regime_block_dataset(
         "teacher_correct": 0,
         "teacher_wrong": 0,
         "context_tokens": 0,
+        "out_of_trust": 0,
+        "nll_count": 0,
     }
+    local_nll_sum = 0.0
     previews: list[dict[str, Any]] = []
 
-    for row_idx, ((p_ids, r_ids), decoded_text, dataset_idx, base_sample) in enumerate(
-        zip(pairs, decoded_responses, local_indices, base_samples)
-    ):
-        r_ids = list(r_ids) if r_ids else ([eos_id] if eos_id is not None else [])
-        is_truncated = (
-            eos_id is not None
-            and (not r_ids or r_ids[-1] != eos_id)
-            and len(r_ids) >= max_new_tokens
-        )
-
+    for row_idx, (
+        (student_prompt, r_ids, is_truncated, teacher_correct, max_resp_len),
+        decoded_text,
+        dataset_idx,
+        base_sample,
+    ) in enumerate(zip(prepared_rows, decoded_responses, local_indices, base_samples)):
         record = base_sample.get("self_distill_record")
         if record is None and raw_list is not None and dataset_idx < len(raw_list):
             record = raw_list[dataset_idx]
@@ -379,22 +609,35 @@ def build_instance_3regime_block_dataset(
         orig_text = _get_original_response_text(record)
         gold_boxed = extract_last_boxed(orig_text) if orig_text else None
         student_boxed = extract_last_boxed(decoded_text)
+        sample_nll = row_nlls.get(row_idx)
+        out_of_trust = False
 
-        student_valid = (not is_truncated) and (not require_boxed or student_boxed is not None)
-        if student_valid and student_criterion == "correct_answer" and gold_boxed is not None:
-            student_valid = _answers_match_fast_or_symbolic(
-                student_boxed,
-                gold_boxed,
-                timeout=verify_timeout,
-                allow_string_fallback=True,
-            )
-
-        teacher_correct = True if disable_privileged else bool(teacher_correct_flags[dataset_idx])
-
-        student_prompt = list(p_ids)[-int(args.max_prompt_length) :]
-        if not student_prompt:
-            student_prompt = list(base_sample["prompt_ids"])[-int(args.max_prompt_length) :]
-        max_resp_len = max(1, min(int(args.max_length) - len(student_prompt), int(args.t_max_length) - 1))
+        if keep_student_rollout:
+            student_valid = True
+        elif student_criterion == "teacher_nll":
+            if sample_nll is not None:
+                if math.isfinite(sample_nll):
+                    local_nll_sum += sample_nll
+                    local_counts["nll_count"] += 1
+                student_valid = (
+                    len(r_ids) > 0
+                    and math.isfinite(sample_nll)
+                    and sample_nll <= float(trust_threshold)
+                )
+                out_of_trust = not student_valid
+                if out_of_trust:
+                    local_counts["out_of_trust"] += 1
+            else:
+                student_valid = True
+        else:
+            student_valid = (not is_truncated) and (not require_boxed or student_boxed is not None)
+            if student_valid and student_criterion == "correct_answer" and gold_boxed is not None:
+                student_valid = _answers_match_fast_or_symbolic(
+                    student_boxed,
+                    gold_boxed,
+                    timeout=verify_timeout,
+                    allow_string_fallback=True,
+                )
 
         canonical_y = [int(tok) for tok in base_sample["label"] if tok != -100]
         if not canonical_y and eos_id is not None:
@@ -406,7 +649,7 @@ def build_instance_3regime_block_dataset(
 
         if teacher_correct:
             local_counts["teacher_correct"] += 1
-            if student_valid:
+            if keep_student_rollout or student_valid:
                 mode = "on_policy"
                 response_ids = r_ids[:max_resp_len]
             else:
@@ -415,7 +658,7 @@ def build_instance_3regime_block_dataset(
         else:
             local_counts["teacher_wrong"] += 1
             mode = "self_distill"
-            if student_valid:
+            if (not allow_priv_sft_fallback) or keep_student_rollout or student_valid:
                 priv_sub = "priv_on_student"
                 response_ids = r_ids[:max_resp_len]
             else:
@@ -478,11 +721,17 @@ def build_instance_3regime_block_dataset(
         if row_idx < 8 and dp_rank == 0:
             previews.append(
                 {
-                    "mode": "instance_3regime",
+                    "mode": "selective_on_priv" if keep_student_rollout else "instance_3regime",
                     "routed_mode": mode,
                     "priv_sub": priv_sub or None,
                     "teacher_correct": teacher_correct,
                     "student_valid": student_valid,
+                    "teacher_nll": (
+                        round(sample_nll, 4)
+                        if (sample_nll is not None and math.isfinite(sample_nll))
+                        else None
+                    ),
+                    "out_of_trust": out_of_trust,
                     "block_idx": int(block_idx),
                     "dataset_idx": int(dataset_idx),
                     "is_truncated": is_truncated,
@@ -511,18 +760,35 @@ def build_instance_3regime_block_dataset(
         "teacher_correct",
         "teacher_wrong",
         "context_tokens",
+        "out_of_trust",
+        "nll_count",
     ]
     totals = torch.tensor([local_counts[k] for k in stat_keys], dtype=torch.long, device=device)
+    nll_sum_t = torch.tensor([local_nll_sum], dtype=torch.float64, device=device)
     if dist.is_available() and dist.is_initialized() and dp_world_size > 1:
         dist.all_reduce(totals, op=dist.ReduceOp.SUM)
+        dist.all_reduce(nll_sum_t, op=dist.ReduceOp.SUM)
     reduced = {k: int(totals[i].item()) for i, k in enumerate(stat_keys)}
     denom = max(1, reduced["generated"])
 
     regime_counts = {m: reduced[m] for m in MODES}
     regime_weights = {m: reduced[m] / denom for m in MODES}
+    if keep_student_rollout:
+        mode_label = "selective_on_priv"
+    elif disable_privileged:
+        mode_label = "instance_2regime"
+    else:
+        mode_label = "instance_3regime"
+
+    out_of_trust_rate = None
+    if student_criterion == "teacher_nll" and not keep_student_rollout:
+        nll_checked = reduced["teacher_correct"] + (
+            reduced["teacher_wrong"] if allow_priv_sft_fallback else 0
+        )
+        out_of_trust_rate = reduced["out_of_trust"] / max(1, nll_checked)
 
     stats: dict[str, Any] = {
-        "mode": "instance_2regime" if disable_privileged else "instance_3regime",
+        "mode": mode_label,
         "block_idx": int(block_idx),
         "block_steps": int(block_steps),
         "needed": int(needed),
@@ -539,6 +805,11 @@ def build_instance_3regime_block_dataset(
         "priv_on_student": reduced["priv_on_student"],
         "priv_on_sft": reduced["priv_on_sft"],
         "avg_context_tokens": reduced["context_tokens"] / max(1, reduced["self_distill"]),
+        "avg_rollout_nll": (
+            float(nll_sum_t.item()) / reduced["nll_count"] if reduced["nll_count"] > 0 else None
+        ),
+        "trust_threshold": float(trust_threshold) if trust_threshold is not None else None,
+        "out_of_trust_rate": out_of_trust_rate,
     }
 
     if args.save and dp_rank == 0:
