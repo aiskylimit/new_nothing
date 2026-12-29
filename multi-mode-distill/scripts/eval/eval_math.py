@@ -9,8 +9,10 @@ import json
 import math
 import multiprocessing
 import os
+import random
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -393,13 +395,31 @@ def _visible_gpu_ids() -> list[str]:
     return [str(idx) for idx in range(count)] if count > 0 else [""]
 
 
+_TRANSIENT_VLLM_INIT_MARKERS = (
+    "engine core initialization failed",
+    "eaddrinuse",
+    "address already in use",
+    "distnetworkerror",
+    "tcpstore",
+)
+
+
+def _is_transient_vllm_init_error(exc: BaseException) -> bool:
+    message = str(exc).lower()
+    return any(marker in message for marker in _TRANSIENT_VLLM_INIT_MARKERS)
+
+
 def _generate_on_single_gpu(
     gpu_id: str,
     prompts: list[str],
     config: dict[str, Any],
+    worker_idx: int = 0,
 ) -> list[list[str]]:
     if gpu_id:
         os.environ["CUDA_VISIBLE_DEVICES"] = gpu_id
+
+    if worker_idx > 0:
+        time.sleep(worker_idx * 1.0)
 
     from vllm import LLM, SamplingParams
 
@@ -421,7 +441,24 @@ def _generate_on_single_gpu(
         llm_kwargs["max_lora_rank"] = config["max_lora_rank"]
         lora_request = LoRARequest("eval_adapter", 1, lora_path)
 
-    llm = LLM(**llm_kwargs)
+    max_attempts = 4
+    llm = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            llm = LLM(**llm_kwargs)
+            break
+        except (RuntimeError, OSError) as exc:
+            if not _is_transient_vllm_init_error(exc) or attempt >= max_attempts:
+                raise
+            delay = 1.5 * attempt + random.uniform(0.2, 1.2)
+            print(
+                f"[eval_math] Transient vLLM init error on GPU {gpu_id} "
+                f"(attempt {attempt}/{max_attempts}): {exc}. Retrying in {delay:.1f}s...",
+                file=sys.stderr,
+                flush=True,
+            )
+            time.sleep(delay)
+    assert llm is not None
     sampling_params = SamplingParams(
         n=config["k"],
         temperature=config["temperature"],
@@ -438,10 +475,11 @@ def _gpu_worker(
     indexed_prompts: list[tuple[int, str]],
     config: dict[str, Any],
     out_path: str,
+    worker_idx: int = 0,
 ) -> None:
     indices = [idx for idx, _ in indexed_prompts]
     prompts = [prompt for _, prompt in indexed_prompts]
-    generations = _generate_on_single_gpu(gpu_id, prompts, config)
+    generations = _generate_on_single_gpu(gpu_id, prompts, config, worker_idx=worker_idx)
     with open(out_path, "w", encoding="utf-8") as handle:
         json.dump(list(zip(indices, generations)), handle, ensure_ascii=False)
 
@@ -464,7 +502,10 @@ def generate_all(prompts: list[str], config: dict[str, Any]) -> list[list[str]]:
             if not shard:
                 continue
             out_path = Path(tmpdir) / f"worker_{worker_idx}.json"
-            proc = ctx.Process(target=_gpu_worker, args=(gpu_id, shard, config, str(out_path)))
+            proc = ctx.Process(
+                target=_gpu_worker,
+                args=(gpu_id, shard, config, str(out_path), worker_idx),
+            )
             proc.start()
             jobs.append((proc, out_path))
 

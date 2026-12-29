@@ -91,6 +91,54 @@ run_method() {
         bash "$BASE_PATH/scripts/eval/eval.sh" "$eval_task"
 }
 
+eval_existing_method() {
+    local label="$1" save_path="$2" eval_task="$3"
+    local lora_path="${LORA_PATH:-}"
+
+    if [[ -z "$lora_path" ]]; then
+        local args_json=""
+        if [[ -f "$save_path/args.json" ]]; then
+            args_json="$save_path/args.json"
+        elif [[ -d "$save_path" ]]; then
+            args_json="$(python3 -c '
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+matches = [
+    p for p in root.rglob("args.json")
+    if len(p.relative_to(root).parts) <= 3
+]
+if matches:
+    matches.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    print(matches[0])
+' "$save_path")"
+        fi
+
+        if [[ -n "$args_json" ]]; then
+            local total_iters
+            total_iters="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["total_iters"])' "$args_json")"
+            lora_path="$(dirname -- "$args_json")/$total_iters"
+        elif [[ "${DRY_RUN:-0}" == 1 ]]; then
+            lora_path="$save_path/<final_step>"
+        else
+            printf 'ERROR: Could not find args.json under %s\n' "$save_path" >&2
+            exit 1
+        fi
+    fi
+
+    if [[ "${DRY_RUN:-0}" != 1 && ! -d "$lora_path" ]]; then
+        printf 'ERROR: Checkpoint directory not found: %s\n' "$lora_path" >&2
+        exit 1
+    fi
+
+    printf '\n=== [%s] Eval (gpus=%s, task=%s) ===\n' \
+        "$label" "${CUDA_DEVICES:-${CUDA_VISIBLE_DEVICES:-}}" "$eval_task"
+    LORA_PATH="$lora_path" MODEL_PATH="$CKPT" SAVE_PATH="$save_path" \
+        EVAL_OUTPUT_DIR="$lora_path/evaluation" \
+        EVAL_MAX_LORA_RANK="${EVAL_MAX_LORA_RANK:-${LORA_R:-16}}" \
+        bash "$BASE_PATH/scripts/eval/eval.sh" "$eval_task"
+}
+
 # RIVAD-3 (bridge decomposition + soft mode mixing) settings.
 export BLOCK_SIZE="${BLOCK_SIZE:-50}"
 export WARMUP_BLOCKS="${WARMUP_BLOCKS:-4}"
@@ -110,32 +158,33 @@ export VLLM_GPU_MEMORY_UTILIZATION="${VLLM_GPU_MEMORY_UTILIZATION:-0.20}"
 
 TRAIN_SCRIPT="$BASE_PATH/scripts/rivad-3/qwen/train_qwen2.5_14b_to_1.5b.sh"
 
-# 1/6: RIVAD-3 (Full: Bridge Decomposition + Soft Mode Mixing)
-RIVAD3_SAVE_PATH="${RIVAD3_SAVE_PATH:-$BASE_PATH/results/rivad-3/${CKPT_NAME}/bridge_b${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_dev${BRIDGE_DEV_SIZE}_ema${BRIDGE_EMA}_g${BRIDGE_GAMMA}_${DISTILL_LOSS_TYPE}_self_${SELF_DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
-FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-    run_method "1/6 RIVAD-3 (Full: bridge + soft mix)" "$TRAIN_SCRIPT" "$RIVAD3_SAVE_PATH" "$EVAL_TASK" "$@"
+# # 1/6: RIVAD-3 (Full: Bridge Decomposition + Soft Mode Mixing)
+# RIVAD3_SAVE_PATH="${RIVAD3_SAVE_PATH:-$BASE_PATH/results/rivad-3/${CKPT_NAME}/bridge_b${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_dev${BRIDGE_DEV_SIZE}_ema${BRIDGE_EMA}_g${BRIDGE_GAMMA}_${DISTILL_LOSS_TYPE}_self_${SELF_DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
+# FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
+#     run_method "1/6 RIVAD-3 (Full: bridge + soft mix)" "$TRAIN_SCRIPT" "$RIVAD3_SAVE_PATH" "$EVAL_TASK" "$@"
 
-# 2/6: Ablation — Off-only
-OFF_SAVE_PATH="${OFF_SAVE_PATH:-$BASE_PATH/results/rivad-3/${CKPT_NAME}/ablation_off_only_b${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
-FIXED_MODE="off_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-    run_method "2/6 Ablation: Off-only" "$TRAIN_SCRIPT" "$OFF_SAVE_PATH" "$EVAL_TASK" "$@"
+# # 2/6: Ablation — Off-only
+# OFF_SAVE_PATH="${OFF_SAVE_PATH:-$BASE_PATH/results/rivad-3/${CKPT_NAME}/ablation_off_only_b${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
+# FIXED_MODE="off_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
+#     run_method "2/6 Ablation: Off-only" "$TRAIN_SCRIPT" "$OFF_SAVE_PATH" "$EVAL_TASK" "$@"
 
-# 3/6: Ablation — On-only
-ON_SAVE_PATH="${ON_SAVE_PATH:-$BASE_PATH/results/rivad-3/${CKPT_NAME}/ablation_on_only_b${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
-FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-    run_method "3/6 Ablation: On-only" "$TRAIN_SCRIPT" "$ON_SAVE_PATH" "$EVAL_TASK" "$@"
+# # 3/6: Ablation — On-only
+# ON_SAVE_PATH="${ON_SAVE_PATH:-$BASE_PATH/results/rivad-3/${CKPT_NAME}/ablation_on_only_b${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
+# FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
+#     run_method "3/6 Ablation: On-only" "$TRAIN_SCRIPT" "$ON_SAVE_PATH" "$EVAL_TASK" "$@"
 
-# 4/6: Ablation — Self-only
-SELF_SAVE_PATH="${SELF_SAVE_PATH:-$BASE_PATH/results/rivad-3/${CKPT_NAME}/ablation_self_only_b${BLOCK_SIZE}_self_${SELF_DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
-FIXED_MODE="self_distill" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-    run_method "4/6 Ablation: Self-only" "$TRAIN_SCRIPT" "$SELF_SAVE_PATH" "$EVAL_TASK" "$@"
+# # 4/6: Ablation — Self-only
+# SELF_SAVE_PATH="${SELF_SAVE_PATH:-$BASE_PATH/results/rivad-3/${CKPT_NAME}/ablation_self_only_b${BLOCK_SIZE}_self_${SELF_DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
+# FIXED_MODE="self_distill" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
+#     run_method "4/6 Ablation: Self-only" "$TRAIN_SCRIPT" "$SELF_SAVE_PATH" "$EVAL_TASK" "$@"
 
-# 5/6: Ablation — Without Bridge Gate (rho_bridge = 0.5)
-NOGATE_SAVE_PATH="${NOGATE_SAVE_PATH:-$BASE_PATH/results/rivad-3/${CKPT_NAME}/ablation_no_bridge_gate_b${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_dev${BRIDGE_DEV_SIZE}_ema${BRIDGE_EMA}_g${BRIDGE_GAMMA}_${DISTILL_LOSS_TYPE}_self_${SELF_DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
-FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=1 \
-    run_method "5/6 Ablation: Without Bridge Gate" "$TRAIN_SCRIPT" "$NOGATE_SAVE_PATH" "$EVAL_TASK" "$@"
+# # 5/6: Ablation — Without Bridge Gate (rho_bridge = 0.5)
+# NOGATE_SAVE_PATH="${NOGATE_SAVE_PATH:-$BASE_PATH/results/rivad-3/${CKPT_NAME}/ablation_no_bridge_gate_b${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_dev${BRIDGE_DEV_SIZE}_ema${BRIDGE_EMA}_g${BRIDGE_GAMMA}_${DISTILL_LOSS_TYPE}_self_${SELF_DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
+# FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=1 \
+#     run_method "5/6 Ablation: Without Bridge Gate" "$TRAIN_SCRIPT" "$NOGATE_SAVE_PATH" "$EVAL_TASK" "$@"
 
-# 6/6: Ablation — Hard Switching (argmax per block)
+# 6/6: Ablation — Hard Switching (argmax per block) — eval only
 HARD_SAVE_PATH="${HARD_SAVE_PATH:-$BASE_PATH/results/rivad-3/${CKPT_NAME}/ablation_hard_switch_b${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_dev${BRIDGE_DEV_SIZE}_ema${BRIDGE_EMA}_g${BRIDGE_GAMMA}_${DISTILL_LOSS_TYPE}_self_${SELF_DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
-FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=1 DISABLE_BRIDGE_GATE=0 \
-    run_method "6/6 Ablation: Hard Switching" "$TRAIN_SCRIPT" "$HARD_SAVE_PATH" "$EVAL_TASK" "$@"
+# FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=1 DISABLE_BRIDGE_GATE=0 \
+#     run_method "6/6 Ablation: Hard Switching" "$TRAIN_SCRIPT" "$HARD_SAVE_PATH" "$EVAL_TASK" "$@"
+eval_existing_method "6/6 Ablation: Hard Switching" "$HARD_SAVE_PATH" "$EVAL_TASK"
