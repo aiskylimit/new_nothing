@@ -38,10 +38,13 @@ TASK_GPQA_MAIN="${TASK_GPQA_MAIN:-gpqa_main_cot_zeroshot}"
 TASK_GPQA_DIAMOND="${TASK_GPQA_DIAMOND:-gpqa_diamond_cot_zeroshot}"
 GPQA_TASKS="$TASK_GPQA_MAIN,$TASK_GPQA_DIAMOND"
 MATH_EVAL_K="${MATH_EVAL_K:-8}"
+MATH_PASS_KS="${MATH_PASS_KS:-}"
+MATH_GRADE_WORKERS="${MATH_GRADE_WORKERS:-16}"
 MATH_EVAL_TEMPERATURE="${MATH_EVAL_TEMPERATURE:-0.6}"
 MATH_EVAL_TOP_P="${MATH_EVAL_TOP_P:-0.95}"
 MATH_EVAL_SEED="${MATH_EVAL_SEED:-42}"
 MATH_PROMPT_STYLE="${MATH_PROMPT_STYLE:-ultrainteract}"
+LM_MATH_TASKS="${LM_MATH_TASKS-$TASK_GSM8K,$TASK_GSM_PLUS,$TASK_MINERVA}"
 EVAL_TASK="${1:-${EVAL_TASK:-run}}"
 
 IFS=',' read -r -a GPU_LIST <<< "$CUDA_VISIBLE_DEVICES"
@@ -229,11 +232,15 @@ run_math_eval() {
         --max-model-len "$MAX_MODEL_LENGTH"
         --max-gen-toks "$MAX_GEN_TOKS"
         --k "$MATH_EVAL_K"
+        --grade-workers "$MATH_GRADE_WORKERS"
         --temperature "$MATH_EVAL_TEMPERATURE"
         --top-p "$MATH_EVAL_TOP_P"
         --seed "$MATH_EVAL_SEED"
         --prompt-style "$MATH_PROMPT_STYLE"
     )
+    if [[ -n "$MATH_PASS_KS" ]]; then
+        cmd+=(--pass-ks "$MATH_PASS_KS")
+    fi
     if [[ "${DRY_RUN:-0}" == 1 ]]; then
         printf 'Command: '; printf '%q ' "${cmd[@]}"; printf '\n'
     else
@@ -266,6 +273,7 @@ case "$EVAL_TASK" in
         ;;
     math)
         run_math_eval
+        LM_MATH_TASKS="" run_summary
         ;;
     math_lm)
         run_lm_math_eval

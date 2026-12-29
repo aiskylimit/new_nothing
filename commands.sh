@@ -1,5 +1,9 @@
-#1 +10
-#log
+#d
+#datasets
+--hf-dataset TIGER-Lab/TheoremQA /mnt/local/@PROJECT@/multi-mode-distill/data/eval/theoremqa
+--hf-dataset ChilleD/SVAMP /mnt/local/@PROJECT@/multi-mode-distill/data/eval/svamp
+--hf-dataset EleutherAI/asdiv /mnt/local/@PROJECT@/multi-mode-distill/data/eval/asdiv
+
 #v2
 
 
