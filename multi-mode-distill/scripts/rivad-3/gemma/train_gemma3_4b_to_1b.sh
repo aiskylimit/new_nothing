@@ -45,7 +45,14 @@ NUM_WORKERS="${NUM_WORKERS:-4}"
 DEV_NUM="${DEV_NUM:-512}"
 SEED="${SEED:-42}"
 
-# RIVAD-3 bridge decomposition & soft mode mixing scheduler
+# RIVAD-3 bridge decomposition & instance_3regime routing scheduler
+ROUTING_STRATEGY="${ROUTING_STRATEGY:-bridge}"
+INSTANCE_STUDENT_CRITERION="${INSTANCE_STUDENT_CRITERION:-valid_format}"
+INSTANCE_PRIV_CONTEXT_MODE="${INSTANCE_PRIV_CONTEXT_MODE:-answer_hint}"
+INSTANCE_DISABLE_PRIVILEGED="${INSTANCE_DISABLE_PRIVILEGED:-0}"
+INSTANCE_NO_REQUIRE_BOXED="${INSTANCE_NO_REQUIRE_BOXED:-0}"
+INSTANCE_TEACHER_VERIFY_WORKERS="${INSTANCE_TEACHER_VERIFY_WORKERS:-8}"
+INSTANCE_VERIFY_TIMEOUT="${INSTANCE_VERIFY_TIMEOUT:-2}"
 BLOCK_SIZE="${BLOCK_SIZE:-50}"
 WARMUP_BLOCKS="${WARMUP_BLOCKS:-1}"
 OFF_POLICY_WARMUP_RATIO="${OFF_POLICY_WARMUP_RATIO:-}"
@@ -92,6 +99,12 @@ elif [[ "$RANDOM_MODE" == 1 ]]; then
     MODE_TAG="random_b${BLOCK_SIZE}"
 elif [[ "$UNIFORM_MIX" == 1 ]]; then
     MODE_TAG="uniform_b${BLOCK_SIZE}"
+elif [[ "$ROUTING_STRATEGY" == instance_3regime ]]; then
+    if [[ "$INSTANCE_DISABLE_PRIVILEGED" == 1 ]]; then
+        MODE_TAG="inst2r_b${BLOCK_SIZE}_nopriv"
+    else
+        MODE_TAG="inst3r_b${BLOCK_SIZE}_${INSTANCE_PRIV_CONTEXT_MODE}"
+    fi
 else
     MODE_TAG="bridge_b${BLOCK_SIZE}"
     if [[ "$HARD_SWITCH" == 1 ]]; then
@@ -116,6 +129,11 @@ OPTS=(
     --max-length "$MAX_LENGTH" --max-prompt-length "$MAX_PROMPT_LENGTH"
     --t-max-length "$T_MAX_LENGTH" --t-max-prompt-length "$T_MAX_PROMPT_LENGTH"
     --type kd --do-sample
+    --routing-strategy "$ROUTING_STRATEGY"
+    --instance-student-criterion "$INSTANCE_STUDENT_CRITERION"
+    --instance-priv-context-mode "$INSTANCE_PRIV_CONTEXT_MODE"
+    --instance-teacher-verify-workers "$INSTANCE_TEACHER_VERIFY_WORKERS"
+    --instance-verify-timeout "$INSTANCE_VERIFY_TIMEOUT"
     --block-size "$BLOCK_SIZE"
     --warmup-blocks "$WARMUP_BLOCKS"
     --bridge-dev-size "$BRIDGE_DEV_SIZE"
@@ -160,6 +178,12 @@ if [[ -n "$MODE_SCHEDULE" ]]; then
 fi
 if [[ "$RANDOM_MODE" == 1 ]]; then
     OPTS+=(--random-mode)
+fi
+if [[ "$INSTANCE_DISABLE_PRIVILEGED" == 1 ]]; then
+    OPTS+=(--instance-disable-privileged)
+fi
+if [[ "$INSTANCE_NO_REQUIRE_BOXED" == 1 ]]; then
+    OPTS+=(--instance-no-require-boxed)
 fi
 if [[ "$USE_VLLM" == 1 ]]; then
     OPTS+=(--use-vllm --vllm-gpu-memory-utilization "$VLLM_GPU_MEMORY_UTILIZATION")

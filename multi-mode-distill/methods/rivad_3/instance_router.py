@@ -1,0 +1,632 @@
+"""3-Regime Teacher x Student Instance Routing for RIVAD-3.
+
+Partitions every training prompt in a rollout block into three disjoint regimes:
+  1. `on_policy`:    teacher_correct=True,  student_valid=True  -> p_T(. | x, y_hat)
+  2. `off_policy`:   teacher_correct=True,  student_valid=False -> p_T(. | x, y_teacher)
+  3. `self_distill`: teacher_correct=False -> Privileged teacher p_T*(. | x, hint, r)
+     - sub-regime `priv_on_student`: r = y_hat   when student_valid=True
+     - sub-regime `priv_on_sft`:     r = y_sft   when student_valid=False
+"""
+
+from __future__ import annotations
+
+import multiprocessing
+import os
+import random
+import time
+from typing import Any
+
+import torch
+import torch.distributed as dist
+from torch.utils.data import Dataset
+
+from common.batching import pack_trajectories
+from common.checkpoints import append_json
+from data_utils.step_splitting import split_text_steps
+from methods.rivad.losses import get_distil_loss, resolve_loss_type
+from methods.rivad.on_policy import _clip_text, _extract_base_sample
+from methods.rivad.self_distill import render_context_prompt
+from methods.rivad_3.arguments import DEFAULT_ANSWER_HINT_TEMPLATE, MODES
+from methods.rivad_3.self_distill import _fit_reference_prompt, select_context_step_indices
+from tools.ensure_math_boxed import extract_last_boxed
+from tools.verify_teacher_ultrainteract import (
+    _load_math_verify,
+    _normalize_boxed,
+    _parse_boxed,
+    _safe_verify,
+)
+
+
+def _get_teacher_response_text(record: dict[str, Any]) -> str:
+    val = record.get("output") or record.get("response") or record.get("generated_text") or ""
+    if isinstance(val, list):
+        val = val[0] if val else ""
+    return val if isinstance(val, str) else ""
+
+
+def _get_original_response_text(record: dict[str, Any]) -> str:
+    val = record.get("original_response") or ""
+    return val if isinstance(val, str) else ""
+
+
+def _verify_pair_worker(
+    task: tuple[int, str, str, int, bool]
+) -> tuple[int, bool]:
+    """Picklable worker checking symbolic equivalence of two extracted \\boxed{} strings."""
+    idx, pred_boxed, gold_boxed, timeout, allow_string_fallback = task
+    if _normalize_boxed(pred_boxed) == _normalize_boxed(gold_boxed):
+        return idx, True
+    parse_fn, verify_fn, gold_config, pred_config, _ = _load_math_verify(
+        allow_string_fallback=allow_string_fallback
+    )
+    if parse_fn is None or verify_fn is None:
+        return idx, False
+    gold_parsed = _parse_boxed(gold_boxed, parse_fn, gold_config, timeout, is_gold=True)
+    pred_parsed = _parse_boxed(pred_boxed, parse_fn, pred_config, timeout, is_gold=False)
+    return idx, _safe_verify(verify_fn, gold_parsed, pred_parsed, timeout)
+
+
+def verify_dataset_teacher_correctness(
+    raw_records: list[dict[str, Any]],
+    dp_rank: int,
+    dp_world_size: int,
+    device,
+    num_workers: int = 8,
+    timeout: int = 2,
+    allow_string_fallback: bool = True,
+) -> tuple[list[bool], dict[str, Any]]:
+    """Grade teacher canonical outputs against SFT gold answers on \\boxed{...}.
+
+    Runs once on rank 0 at startup and broadcasts a uint8 flag tensor to all ranks.
+    """
+    started = time.perf_counter()
+    total = len(raw_records)
+    flags: list[bool] = [True] * total
+    stats: dict[str, Any] = {
+        "disabled": False,
+        "total": total,
+        "teacher_correct": 0,
+        "teacher_wrong": 0,
+        "teacher_no_boxed": 0,
+        "gold_no_boxed": 0,
+        "fast_matched": 0,
+        "symbolic_checked": 0,
+        "symbolic_matched": 0,
+        "teacher_accuracy": 1.0,
+        "regime3_ratio": 0.0,
+        "verifier_backend": "none",
+        "seconds": 0.0,
+    }
+
+    if total == 0:
+        return flags, stats
+
+    if dp_rank == 0:
+        symbolic_tasks: list[tuple[int, str, str, int, bool]] = []
+        gold_no_boxed = 0
+        teacher_no_boxed = 0
+        fast_matched = 0
+
+        for idx, record in enumerate(raw_records):
+            gold_boxed = extract_last_boxed(_get_original_response_text(record))
+            if gold_boxed is None:
+                # Non-math or unboxed gold: conservatively keep as teacher_correct=True.
+                flags[idx] = True
+                gold_no_boxed += 1
+                continue
+            teacher_boxed = extract_last_boxed(_get_teacher_response_text(record))
+            if teacher_boxed is None:
+                flags[idx] = False
+                teacher_no_boxed += 1
+                continue
+            if _normalize_boxed(teacher_boxed) == _normalize_boxed(gold_boxed):
+                flags[idx] = True
+                fast_matched += 1
+                continue
+            flags[idx] = False
+            symbolic_tasks.append((idx, teacher_boxed, gold_boxed, int(timeout), allow_string_fallback))
+
+        symbolic_matched = 0
+        backend = "fast_string_only"
+        if symbolic_tasks:
+            _, _, _, _, backend = _load_math_verify(allow_string_fallback=allow_string_fallback)
+            if num_workers > 1 and len(symbolic_tasks) >= 32:
+                ctx = multiprocessing.get_context("spawn")
+                with ctx.Pool(processes=int(num_workers)) as pool:
+                    results = pool.imap_unordered(_verify_pair_worker, symbolic_tasks, chunksize=16)
+                    for idx, ok in results:
+                        flags[idx] = bool(ok)
+                        if ok:
+                            symbolic_matched += 1
+            else:
+                for task in symbolic_tasks:
+                    idx, ok = _verify_pair_worker(task)
+                    flags[idx] = bool(ok)
+                    if ok:
+                        symbolic_matched += 1
+
+        correct_count = sum(1 for flag in flags if flag)
+        wrong_count = total - correct_count
+        stats.update(
+            {
+                "teacher_correct": int(correct_count),
+                "teacher_wrong": int(wrong_count),
+                "teacher_no_boxed": int(teacher_no_boxed),
+                "gold_no_boxed": int(gold_no_boxed),
+                "fast_matched": int(fast_matched),
+                "symbolic_checked": int(len(symbolic_tasks)),
+                "symbolic_matched": int(symbolic_matched),
+                "teacher_accuracy": correct_count / max(1, total),
+                "regime3_ratio": wrong_count / max(1, total),
+                "verifier_backend": backend,
+                "seconds": time.perf_counter() - started,
+            }
+        )
+
+    if dist.is_available() and dist.is_initialized() and dp_world_size > 1:
+        flag_tensor = torch.tensor(
+            [1 if f else 0 for f in flags], dtype=torch.uint8, device=device
+        )
+        dist.broadcast(flag_tensor, src=0)
+        flags = [bool(x) for x in flag_tensor.cpu().tolist()]
+
+    return flags, stats
+
+
+def _answers_match_fast_or_symbolic(
+    pred_boxed: str,
+    gold_boxed: str,
+    timeout: int = 2,
+    allow_string_fallback: bool = True,
+) -> bool:
+    if _normalize_boxed(pred_boxed) == _normalize_boxed(gold_boxed):
+        return True
+    parse_fn, verify_fn, gold_config, pred_config, _ = _load_math_verify(
+        allow_string_fallback=allow_string_fallback
+    )
+    if parse_fn is None or verify_fn is None:
+        return False
+    gold_parsed = _parse_boxed(gold_boxed, parse_fn, gold_config, timeout, is_gold=True)
+    pred_parsed = _parse_boxed(pred_boxed, parse_fn, pred_config, timeout, is_gold=False)
+    return _safe_verify(verify_fn, gold_parsed, pred_parsed, timeout)
+
+
+def _build_privileged_prompt(
+    args,
+    tokenizer,
+    record: dict[str, Any],
+    steps: list[str],
+    gold_boxed: str | None,
+    student_prompt: list[int],
+    response_len: int,
+    rng: random.Random,
+) -> tuple[list[int], int]:
+    """Construct privileged teacher prompt IDs within teacher token budget.
+
+    Falls back cleanly to `(list(student_prompt), 0)` if hint/steps cannot fit.
+    """
+    budget = min(int(args.t_max_prompt_length), int(args.t_max_length) - int(response_len))
+    if budget <= 0:
+        return list(student_prompt), 0
+
+    context_mode = getattr(args, "instance_priv_context_mode", "answer_hint")
+    keep_final_step = bool(getattr(args, "self_distill_keep_final_step", False))
+    hint_template = getattr(args, "instance_answer_hint_template", DEFAULT_ANSWER_HINT_TEMPLATE)
+
+    if context_mode == "answer_hint" and gold_boxed is not None:
+        hint_text = hint_template.format(answer=gold_boxed)
+        hint_tokens = len(tokenizer.encode(hint_text, add_special_tokens=False))
+        rendered = render_context_prompt(record, tokenizer, hint_text, template="{context}")
+        ref_ids = tokenizer.encode(rendered, add_special_tokens=False)
+        if len(ref_ids) <= budget:
+            return ref_ids, hint_tokens
+        return list(student_prompt), 0
+
+    # `sft_steps`, `answer_plus_steps`, or fallback from `answer_hint` when gold_boxed is None.
+    selected_indices = select_context_step_indices(
+        steps,
+        float(getattr(args, "self_distill_context_drop_ratio", 0.4)),
+        rng,
+        keep_final_step=keep_final_step,
+    )
+    context_steps = [steps[i] for i in selected_indices]
+    if context_mode == "answer_plus_steps" and gold_boxed is not None:
+        context_steps = [f"Verified final answer: \\boxed{{{gold_boxed}}}"] + context_steps
+
+    if not context_steps:
+        return list(student_prompt), 0
+
+    ref_ids, _, context_tokens = _fit_reference_prompt(
+        record,
+        tokenizer,
+        context_steps,
+        args.self_distill_context_template,
+        args.step_separator,
+        budget,
+        int(args.self_distill_context_max_tokens),
+        keep_final_step=keep_final_step,
+    )
+    if not ref_ids or len(ref_ids) > budget:
+        return list(student_prompt), 0
+    return ref_ids, int(context_tokens)
+
+
+class Instance3RegimeBlockDataset(Dataset):
+    """Rank-local dataset holding uniformly-shaped routed trajectories for one block."""
+
+    def __init__(self, items: list[dict[str, Any]]):
+        self.items = list(items)
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def __getitem__(self, idx: int) -> dict[str, Any]:
+        return self.items[idx]
+
+    @staticmethod
+    def collate(
+        items: list[dict[str, Any]],
+        pad_id: int,
+        model_type: str,
+        max_length: int,
+        t_max_length: int,
+        device,
+    ):
+        student_prompts = [item["student_prompt_ids"] for item in items]
+        teacher_prompts = [item["teacher_prompt_ids"] for item in items]
+        responses = [item["response_ids"] for item in items]
+        row_modes = [item["mode"] for item in items]
+        context_tokens = torch.tensor(
+            [int(item["context_tokens"]) for item in items],
+            dtype=torch.long,
+            device=device,
+        )
+        student_batch, student_meta = pack_trajectories(
+            student_prompts, responses, pad_id, model_type, max_length, device
+        )
+        teacher_batch, teacher_meta = pack_trajectories(
+            teacher_prompts, responses, pad_id, model_type, t_max_length, device
+        )
+        student_meta["self_distill_context_tokens"] = context_tokens
+        return student_batch, student_meta, teacher_batch, teacher_meta, row_modes, context_tokens
+
+
+def build_instance_3regime_block_dataset(
+    args,
+    model,
+    student_generator,
+    tokenizer,
+    base_dataset,
+    teacher_correct_flags: list[bool],
+    device,
+    block_idx: int,
+    block_steps: int,
+    prompt_cursor,
+    context_rng: random.Random,
+    dp_rank: int = 0,
+    dp_world_size: int = 1,
+) -> tuple[Instance3RegimeBlockDataset, dict[str, Any]]:
+    """Run one batched student rollout and route every instance into 3 disjoint regimes."""
+    samples_per_step = args.batch_size * args.gradient_accumulation_steps * dp_world_size
+    needed = block_steps * samples_per_step
+    if needed < 1:
+        raise ValueError("Block must require at least one generated sample")
+
+    all_indices = prompt_cursor.take(needed)
+    local_indices = all_indices[dp_rank::dp_world_size]
+
+    base_samples: list[dict[str, Any]] = []
+    prompt_id_lists: list[list[int]] = []
+    for idx in local_indices:
+        base_sample = _extract_base_sample(base_dataset, idx)
+        base_samples.append(base_sample)
+        prompt_id_lists.append(list(base_sample["prompt_ids"]))
+
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    pairs = student_generator.run_sample_prompts(
+        model, prompt_id_lists, device, do_sample=True
+    )
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    eos_id = getattr(tokenizer, "eos_token_id", None)
+    max_new_tokens = int(args.max_length - args.max_prompt_length)
+    student_criterion = getattr(args, "instance_student_criterion", "valid_format")
+    require_boxed = not bool(getattr(args, "instance_no_require_boxed", False))
+    verify_timeout = int(getattr(args, "instance_verify_timeout", 2))
+    disable_privileged = bool(getattr(args, "instance_disable_privileged", False))
+    raw_list = getattr(base_dataset, "raw", None)
+
+    decoded_responses = tokenizer.batch_decode(
+        [r_ids if r_ids else ([eos_id] if eos_id is not None else []) for _, r_ids in pairs],
+        skip_special_tokens=True,
+    )
+
+    items: list[dict[str, Any]] = []
+    local_counts = {
+        "generated": 0,
+        "truncated": 0,
+        "response_tokens": 0,
+        "student_valid": 0,
+        "on_policy": 0,
+        "off_policy": 0,
+        "self_distill": 0,
+        "priv_on_student": 0,
+        "priv_on_sft": 0,
+        "teacher_correct": 0,
+        "teacher_wrong": 0,
+        "context_tokens": 0,
+    }
+    previews: list[dict[str, Any]] = []
+
+    for row_idx, ((p_ids, r_ids), decoded_text, dataset_idx, base_sample) in enumerate(
+        zip(pairs, decoded_responses, local_indices, base_samples)
+    ):
+        r_ids = list(r_ids) if r_ids else ([eos_id] if eos_id is not None else [])
+        is_truncated = (
+            eos_id is not None
+            and (not r_ids or r_ids[-1] != eos_id)
+            and len(r_ids) >= max_new_tokens
+        )
+
+        record = base_sample.get("self_distill_record")
+        if record is None and raw_list is not None and dataset_idx < len(raw_list):
+            record = raw_list[dataset_idx]
+        if record is None:
+            record = {}
+
+        orig_text = _get_original_response_text(record)
+        gold_boxed = extract_last_boxed(orig_text) if orig_text else None
+        student_boxed = extract_last_boxed(decoded_text)
+
+        student_valid = (not is_truncated) and (not require_boxed or student_boxed is not None)
+        if student_valid and student_criterion == "correct_answer" and gold_boxed is not None:
+            student_valid = _answers_match_fast_or_symbolic(
+                student_boxed,
+                gold_boxed,
+                timeout=verify_timeout,
+                allow_string_fallback=True,
+            )
+
+        teacher_correct = True if disable_privileged else bool(teacher_correct_flags[dataset_idx])
+
+        student_prompt = list(p_ids)[-int(args.max_prompt_length) :]
+        if not student_prompt:
+            student_prompt = list(base_sample["prompt_ids"])[-int(args.max_prompt_length) :]
+        max_resp_len = max(1, min(int(args.max_length) - len(student_prompt), int(args.t_max_length) - 1))
+
+        canonical_y = [int(tok) for tok in base_sample["label"] if tok != -100]
+        if not canonical_y and eos_id is not None:
+            canonical_y = [int(eos_id)]
+
+        priv_sub = ""
+        context_tokens = 0
+        teacher_prompt = list(student_prompt)
+
+        if teacher_correct:
+            local_counts["teacher_correct"] += 1
+            if student_valid:
+                mode = "on_policy"
+                response_ids = r_ids[:max_resp_len]
+            else:
+                mode = "off_policy"
+                response_ids = canonical_y[:max_resp_len]
+        else:
+            local_counts["teacher_wrong"] += 1
+            mode = "self_distill"
+            if student_valid:
+                priv_sub = "priv_on_student"
+                response_ids = r_ids[:max_resp_len]
+            else:
+                priv_sub = "priv_on_sft"
+                if orig_text:
+                    sft_ids = tokenizer.encode(orig_text, add_special_tokens=False)
+                    if eos_id is not None:
+                        sft_ids = sft_ids + [int(eos_id)]
+                else:
+                    sft_ids = []
+                if sft_ids:
+                    response_ids = sft_ids[:max_resp_len]
+                elif r_ids:
+                    response_ids = r_ids[:max_resp_len]
+                else:
+                    response_ids = canonical_y[:max_resp_len]
+
+            steps = base_sample.get("self_distill_steps")
+            if steps is None:
+                steps = split_text_steps(orig_text, args.step_separator) if orig_text else []
+            teacher_prompt, context_tokens = _build_privileged_prompt(
+                args=args,
+                tokenizer=tokenizer,
+                record=record,
+                steps=steps,
+                gold_boxed=gold_boxed,
+                student_prompt=student_prompt,
+                response_len=len(response_ids),
+                rng=context_rng,
+            )
+
+        if not response_ids:
+            fallback_tok = eos_id if eos_id is not None else 0
+            response_ids = [int(fallback_tok)]
+
+        if len(teacher_prompt) + len(response_ids) > int(args.t_max_length):
+            teacher_prompt = list(student_prompt)
+            context_tokens = 0
+
+        local_counts["generated"] += 1
+        local_counts["truncated"] += int(is_truncated)
+        local_counts["response_tokens"] += len(r_ids)
+        local_counts["student_valid"] += int(student_valid)
+        local_counts[mode] += 1
+        if priv_sub:
+            local_counts[priv_sub] += 1
+        local_counts["context_tokens"] += int(context_tokens)
+
+        items.append(
+            {
+                "student_prompt_ids": student_prompt,
+                "teacher_prompt_ids": teacher_prompt,
+                "response_ids": response_ids,
+                "mode": mode,
+                "context_tokens": int(context_tokens),
+                "priv_sub": priv_sub,
+            }
+        )
+
+        if row_idx < 8 and dp_rank == 0:
+            previews.append(
+                {
+                    "mode": "instance_3regime",
+                    "routed_mode": mode,
+                    "priv_sub": priv_sub or None,
+                    "teacher_correct": teacher_correct,
+                    "student_valid": student_valid,
+                    "block_idx": int(block_idx),
+                    "dataset_idx": int(dataset_idx),
+                    "is_truncated": is_truncated,
+                    "student_boxed": student_boxed,
+                    "gold_boxed": gold_boxed,
+                    "response_tokens": len(r_ids),
+                    "context_tokens": int(context_tokens),
+                    "student_response": _clip_text(decoded_text, head=400, tail=400),
+                }
+            )
+
+    # Deterministic rank-local shuffle so every optimizer step sees a smooth i.i.d. regime mix.
+    shuffle_rng = random.Random(int(args.seed) + int(block_idx) * 9973 + int(dp_rank))
+    shuffle_rng.shuffle(items)
+
+    stat_keys = [
+        "generated",
+        "truncated",
+        "response_tokens",
+        "student_valid",
+        "on_policy",
+        "off_policy",
+        "self_distill",
+        "priv_on_student",
+        "priv_on_sft",
+        "teacher_correct",
+        "teacher_wrong",
+        "context_tokens",
+    ]
+    totals = torch.tensor([local_counts[k] for k in stat_keys], dtype=torch.long, device=device)
+    if dist.is_available() and dist.is_initialized() and dp_world_size > 1:
+        dist.all_reduce(totals, op=dist.ReduceOp.SUM)
+    reduced = {k: int(totals[i].item()) for i, k in enumerate(stat_keys)}
+    denom = max(1, reduced["generated"])
+
+    regime_counts = {m: reduced[m] for m in MODES}
+    regime_weights = {m: reduced[m] / denom for m in MODES}
+
+    stats: dict[str, Any] = {
+        "mode": "instance_2regime" if disable_privileged else "instance_3regime",
+        "block_idx": int(block_idx),
+        "block_steps": int(block_steps),
+        "needed": int(needed),
+        "generated": reduced["generated"],
+        "truncated": reduced["truncated"],
+        "truncation_rate": reduced["truncated"] / denom,
+        "avg_response_tokens": reduced["response_tokens"] / denom,
+        "student_valid": reduced["student_valid"],
+        "student_valid_rate": reduced["student_valid"] / denom,
+        "teacher_correct": reduced["teacher_correct"],
+        "teacher_wrong": reduced["teacher_wrong"],
+        "regime_counts": regime_counts,
+        "regime_weights": regime_weights,
+        "priv_on_student": reduced["priv_on_student"],
+        "priv_on_sft": reduced["priv_on_sft"],
+        "avg_context_tokens": reduced["context_tokens"] / max(1, reduced["self_distill"]),
+    }
+
+    if args.save and dp_rank == 0:
+        os.makedirs(args.save, exist_ok=True)
+        append_json(os.path.join(args.save, "student_gen_block_stats.jsonl"), stats)
+        samples_path = os.path.join(args.save, "student_gen_block_samples.jsonl")
+        for preview in previews:
+            append_json(samples_path, preview)
+
+    return Instance3RegimeBlockDataset(items), stats
+
+
+def compute_mixed_regime_loss(
+    args,
+    student_logits: torch.Tensor,
+    teacher_logits: torch.Tensor,
+    response_labels: torch.Tensor,
+    student_meta_label: torch.Tensor,
+    row_modes: list[str],
+    epoch: int = 0,
+) -> torch.Tensor:
+    """Compute exact KD loss for a mixed-regime microbatch.
+
+    Uses a single vectorized `get_distil_loss` call when `self_distill` shares the
+    same loss type as `on_policy`/`off_policy`; otherwise computes the exact
+    token-weighted average across subsets.
+    """
+    base_loss_type = resolve_loss_type(args, mode="on_policy")
+    priv_loss_type = resolve_loss_type(args, mode="self_distill")
+    if priv_loss_type == base_loss_type:
+        return get_distil_loss(
+            args,
+            teacher_logits,
+            {"label": response_labels},
+            student_logits,
+            mode="on_policy",
+            epoch=epoch,
+        )
+
+    supervised = student_meta_label != -100
+    row_is_priv = torch.tensor(
+        [m == "self_distill" for m in row_modes],
+        dtype=torch.bool,
+        device=student_meta_label.device,
+    )
+    tok_is_priv = row_is_priv.unsqueeze(1).expand_as(student_meta_label)[supervised]
+    if tok_is_priv.numel() != response_labels.numel():
+        raise ValueError(
+            f"Mixed-regime token mask mismatch: {tok_is_priv.numel()} vs {response_labels.numel()}"
+        )
+
+    n_priv = int(tok_is_priv.sum().item())
+    n_base = int(tok_is_priv.numel()) - n_priv
+    if n_priv == 0:
+        return get_distil_loss(
+            args,
+            teacher_logits,
+            {"label": response_labels},
+            student_logits,
+            mode="on_policy",
+            epoch=epoch,
+        )
+    if n_base == 0:
+        return get_distil_loss(
+            args,
+            teacher_logits,
+            {"label": response_labels},
+            student_logits,
+            mode="self_distill",
+            epoch=epoch,
+        )
+
+    priv_loss = get_distil_loss(
+        args,
+        teacher_logits[tok_is_priv],
+        {"label": response_labels[tok_is_priv]},
+        student_logits[tok_is_priv],
+        mode="self_distill",
+        epoch=epoch,
+    )
+    tok_is_base = ~tok_is_priv
+    base_loss = get_distil_loss(
+        args,
+        teacher_logits[tok_is_base],
+        {"label": response_labels[tok_is_base]},
+        student_logits[tok_is_base],
+        mode="on_policy",
+        epoch=epoch,
+    )
+    total = float(n_priv + n_base)
+    return (priv_loss * n_priv + base_loss * n_base) / total

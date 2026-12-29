@@ -32,9 +32,9 @@ export LORA_ALPHA="${LORA_ALPHA:-128}"
 export LORA_DROPOUT="${LORA_DROPOUT:-0.05}"
 export SAVE_INTERVAL="${SAVE_INTERVAL:-0}"
 
-# Eval settings: 5 math tasks (math500, aime24, gsm8k, gsm_plus, minerva_math) + automatic summary table.
+# Eval settings: 8 math tasks (math500, amc23, aime24, aime25, aime26, gsm8k, gsm_plus, minerva_math) + automatic summary table.
 export EVAL_TASK="${EVAL_TASK:-${RIVAD_EVAL_TASK:-math_all}}"
-export MATH_TASKS="${MATH_TASKS:-math500,aime24}"
+export MATH_TASKS="${MATH_TASKS:-math500,amc23,aime24,aime25,aime26}"
 export MATH_EVAL_K="${MATH_EVAL_K:-8}"
 
 export PYTHONPATH="$BASE_PATH${PYTHONPATH:+:$PYTHONPATH}"
@@ -154,10 +154,16 @@ if matches:
         bash "$BASE_PATH/scripts/eval/eval.sh" "$eval_task"
 }
 
-# RIVAD-3 (privileged/hindsight teacher + reduced off_policy floor + soft mode mixing) settings.
+# RIVAD-3 3-Regime Instance Routing settings.
+export ROUTING_STRATEGY="${ROUTING_STRATEGY:-instance_3regime}"
 export BLOCK_SIZE="${BLOCK_SIZE:-50}"
-export WARMUP_BLOCKS="${WARMUP_BLOCKS:-1}"
+export WARMUP_BLOCKS="${WARMUP_BLOCKS:-0}"
 export OFF_POLICY_WARMUP_RATIO="${OFF_POLICY_WARMUP_RATIO:-}"
+export INSTANCE_STUDENT_CRITERION="${INSTANCE_STUDENT_CRITERION:-valid_format}"
+export INSTANCE_PRIV_CONTEXT_MODE="${INSTANCE_PRIV_CONTEXT_MODE:-answer_hint}"
+export INSTANCE_NO_REQUIRE_BOXED="${INSTANCE_NO_REQUIRE_BOXED:-0}"
+export INSTANCE_TEACHER_VERIFY_WORKERS="${INSTANCE_TEACHER_VERIFY_WORKERS:-8}"
+export INSTANCE_VERIFY_TIMEOUT="${INSTANCE_VERIFY_TIMEOUT:-2}"
 export BRIDGE_DEV_SIZE="${BRIDGE_DEV_SIZE:-128}"
 export BRIDGE_EVAL_BATCH_SIZE="${BRIDGE_EVAL_BATCH_SIZE:-0}"
 export BRIDGE_EVAL_CHUNK_TOKENS="${BRIDGE_EVAL_CHUNK_TOKENS:-512}"
@@ -173,35 +179,54 @@ export SELF_DISTILL_LOSS_TYPE="${SELF_DISTILL_LOSS_TYPE:-srkl}"
 export SKEW_ALPHA="${SKEW_ALPHA:-0.1}"
 export USE_VLLM="${USE_VLLM:-1}"
 export VLLM_GPU_MEMORY_UTILIZATION="${VLLM_GPU_MEMORY_UTILIZATION:-0.20}"
+export EVAL_EXISTING_ON_ONLY="${EVAL_EXISTING_ON_ONLY:-1}"
 
 # ---------------------------------------------------------------------------
-# Qwen2.5 14B -> 1.5B (Privileged Hindsight Teacher p_T(.|x,c,y_hat))
+# Optional: Re-evaluate existing On-only checkpoints on the expanded hard suite
 # ---------------------------------------------------------------------------
 
-# 1/4: [14B->1.5B] Privileged-Teacher-only
-PRIV_1_5B_SAVE="${PRIV_1_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B}/ablation_priv_teacher_only_b${BLOCK_SIZE}_${SELF_DISTILL_LOSS_TYPE}_randctx_${DATA_SUBSET}_seed${SEED}}"
-FIXED_MODE="self_distill" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-    run_method "1/4 [14B->1.5B] Privileged-Teacher-only" "$CKPT_NAME_1_5B" "$CKPT_1_5B" "$DATA_DIR_1_5B" \
-    "$TRAIN_SCRIPT_1_5B" "$PRIV_1_5B_SAVE" "$EVAL_TASK" "$@"
+ON_ONLY_1_5B_SAVE="${ON_ONLY_1_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B}/ablation_on_only_b${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
+if [[ "$EVAL_EXISTING_ON_ONLY" == 1 && ( "${DRY_RUN:-0}" == 1 || -d "$ON_ONLY_1_5B_SAVE" ) ]]; then
+    eval_existing_method "0a [14B->1.5B] On-only (re-eval hard suite)" "$CKPT_1_5B" "$ON_ONLY_1_5B_SAVE" "$EVAL_TASK"
+fi
 
-# 2/4: [14B->1.5B] RIVAD-3 (PrivTeacher, g=3, wb=1)
-RIVAD3_1_5B_SAVE="${RIVAD3_1_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B}/bridge_privteacher_b${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_dev${BRIDGE_DEV_SIZE}_ema${BRIDGE_EMA}_g${BRIDGE_GAMMA}_${DISTILL_LOSS_TYPE}_priv_${SELF_DISTILL_LOSS_TYPE}_randctx_${DATA_SUBSET}_seed${SEED}}"
+ON_ONLY_0_5B_SAVE="${ON_ONLY_0_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/ablation_on_only_b${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
+if [[ "$EVAL_EXISTING_ON_ONLY" == 1 && ( "${DRY_RUN:-0}" == 1 || -d "$ON_ONLY_0_5B_SAVE" ) ]]; then
+    eval_existing_method "0b [14B->0.5B] On-only (re-eval hard suite)" "$CKPT_0_5B" "$ON_ONLY_0_5B_SAVE" "$EVAL_TASK"
+fi
+
+# ---------------------------------------------------------------------------
+# Qwen2.5 14B -> 1.5B (3-Regime vs 2-Regime Instance Routing)
+# ---------------------------------------------------------------------------
+
+# 1/4: [14B->1.5B] 3-Regime Instance Routing (On + Off + Privileged-Teacher)
+INST3R_1_5B_SAVE="${INST3R_1_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B}/inst3r_b${BLOCK_SIZE}_${INSTANCE_STUDENT_CRITERION}_${INSTANCE_PRIV_CONTEXT_MODE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
 FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-    run_method "2/4 [14B->1.5B] RIVAD-3 (PrivTeacher, g=${BRIDGE_GAMMA}, wb=${WARMUP_BLOCKS})" "$CKPT_NAME_1_5B" "$CKPT_1_5B" "$DATA_DIR_1_5B" \
-    "$TRAIN_SCRIPT_1_5B" "$RIVAD3_1_5B_SAVE" "$EVAL_TASK" "$@"
+    INSTANCE_DISABLE_PRIVILEGED=0 \
+    run_method "1/4 [14B->1.5B] 3-Regime Instance Routing" "$CKPT_NAME_1_5B" "$CKPT_1_5B" "$DATA_DIR_1_5B" \
+    "$TRAIN_SCRIPT_1_5B" "$INST3R_1_5B_SAVE" "$EVAL_TASK" "$@"
 
-# ---------------------------------------------------------------------------
-# Qwen2.5 14B -> 0.5B (Privileged Hindsight Teacher p_T(.|x,c,y_hat))
-# ---------------------------------------------------------------------------
-
-# 3/4: [14B->0.5B] Privileged-Teacher-only
-PRIV_0_5B_SAVE="${PRIV_0_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/ablation_priv_teacher_only_b${BLOCK_SIZE}_${SELF_DISTILL_LOSS_TYPE}_randctx_${DATA_SUBSET}_seed${SEED}}"
-FIXED_MODE="self_distill" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-    run_method "3/4 [14B->0.5B] Privileged-Teacher-only" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
-    "$TRAIN_SCRIPT_0_5B" "$PRIV_0_5B_SAVE" "$EVAL_TASK" "$@"
-
-# 4/4: [14B->0.5B] RIVAD-3 (PrivTeacher, g=3, wb=1)
-RIVAD3_0_5B_SAVE="${RIVAD3_0_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/bridge_privteacher_b${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_dev${BRIDGE_DEV_SIZE}_ema${BRIDGE_EMA}_g${BRIDGE_GAMMA}_${DISTILL_LOSS_TYPE}_priv_${SELF_DISTILL_LOSS_TYPE}_randctx_${DATA_SUBSET}_seed${SEED}}"
+# 2/4: [14B->1.5B] 2-Regime Instance Routing (On <-> Off, no Privileged)
+INST2R_1_5B_SAVE="${INST2R_1_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B}/inst2r_b${BLOCK_SIZE}_${INSTANCE_STUDENT_CRITERION}_nopriv_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
 FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-    run_method "4/4 [14B->0.5B] RIVAD-3 (PrivTeacher, g=${BRIDGE_GAMMA}, wb=${WARMUP_BLOCKS})" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
-    "$TRAIN_SCRIPT_0_5B" "$RIVAD3_0_5B_SAVE" "$EVAL_TASK" "$@"
+    INSTANCE_DISABLE_PRIVILEGED=1 \
+    run_method "2/4 [14B->1.5B] 2-Regime Instance Routing (no Priv)" "$CKPT_NAME_1_5B" "$CKPT_1_5B" "$DATA_DIR_1_5B" \
+    "$TRAIN_SCRIPT_1_5B" "$INST2R_1_5B_SAVE" "$EVAL_TASK" "$@"
+
+# ---------------------------------------------------------------------------
+# Qwen2.5 14B -> 0.5B (3-Regime vs 2-Regime Instance Routing)
+# ---------------------------------------------------------------------------
+
+# 3/4: [14B->0.5B] 3-Regime Instance Routing (On + Off + Privileged-Teacher)
+INST3R_0_5B_SAVE="${INST3R_0_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/inst3r_b${BLOCK_SIZE}_${INSTANCE_STUDENT_CRITERION}_${INSTANCE_PRIV_CONTEXT_MODE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
+FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
+    INSTANCE_DISABLE_PRIVILEGED=0 \
+    run_method "3/4 [14B->0.5B] 3-Regime Instance Routing" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
+    "$TRAIN_SCRIPT_0_5B" "$INST3R_0_5B_SAVE" "$EVAL_TASK" "$@"
+
+# 4/4: [14B->0.5B] 2-Regime Instance Routing (On <-> Off, no Privileged)
+INST2R_0_5B_SAVE="${INST2R_0_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/inst2r_b${BLOCK_SIZE}_${INSTANCE_STUDENT_CRITERION}_nopriv_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
+FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
+    INSTANCE_DISABLE_PRIVILEGED=1 \
+    run_method "4/4 [14B->0.5B] 2-Regime Instance Routing (no Priv)" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
+    "$TRAIN_SCRIPT_0_5B" "$INST2R_0_5B_SAVE" "$EVAL_TASK" "$@"

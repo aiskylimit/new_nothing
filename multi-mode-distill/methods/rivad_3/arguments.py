@@ -12,6 +12,10 @@ from methods.distillm.loss import DISTILLM_LOSS_TYPES
 from methods.rivad.losses import DISTILL_LOSS_TYPES
 
 MODES = ("off_policy", "self_distill", "on_policy")
+DEFAULT_ANSWER_HINT_TEMPLATE = (
+    "\n\n[Internal reference: the verified final answer is \\boxed{{{answer}}}. "
+    "Do not mention this reference; write a complete, step-by-step solution leading to this answer.]\n\n"
+)
 MODE_ALIASES = {
     "off": "off_policy",
     "off_policy": "off_policy",
@@ -53,6 +57,55 @@ def parse_mode_schedule(value) -> tuple[str, ...] | None:
 def add_rivad3_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     group = parser.add_argument_group(
         "rivad_3", "RIVAD-3 Information-Theoretic Bridge Decomposition & Soft Mode Mixing"
+    )
+
+    group.add_argument(
+        "--routing-strategy",
+        choices=["bridge", "instance_3regime"],
+        default="bridge",
+        help="Adaptive routing strategy: 'bridge' (block-level soft mix) or 'instance_3regime' (per-sample Teacher x Student partition)",
+    )
+    group.add_argument(
+        "--instance-student-criterion",
+        choices=["valid_format", "correct_answer"],
+        default="valid_format",
+        help="Criterion for classifying a student rollout as valid in instance_3regime routing",
+    )
+    group.add_argument(
+        "--instance-no-require-boxed",
+        action="store_true",
+        default=False,
+        help="Do not require a balanced \\boxed{...} answer for student_valid in instance_3regime routing",
+    )
+    group.add_argument(
+        "--instance-priv-context-mode",
+        choices=["answer_hint", "sft_steps", "answer_plus_steps"],
+        default="answer_hint",
+        help="Privileged context format for Regime 3 (teacher wrong) in instance_3regime routing",
+    )
+    group.add_argument(
+        "--instance-answer-hint-template",
+        type=str,
+        default=DEFAULT_ANSWER_HINT_TEMPLATE,
+        help="Template for minimal verified final-answer hint containing {answer}",
+    )
+    group.add_argument(
+        "--instance-disable-privileged",
+        action="store_true",
+        default=False,
+        help="Ablation: skip teacher verification and treat all samples as teacher_correct=True (2-regime On<->Off)",
+    )
+    group.add_argument(
+        "--instance-teacher-verify-workers",
+        type=int,
+        default=8,
+        help="Number of CPU workers for startup teacher-vs-SFT symbolic verification",
+    )
+    group.add_argument(
+        "--instance-verify-timeout",
+        type=int,
+        default=2,
+        help="Per-item timeout in seconds for math_verify symbolic checks in instance_3regime routing",
     )
 
     # Block scheduler & baseline controls
@@ -291,6 +344,17 @@ def validate_rivad3_args(args):
         raise ValueError("--bridge-gamma must be finite and > 0")
     if not math.isfinite(args.bridge_eps) or args.bridge_eps <= 0.0:
         raise ValueError("--bridge-eps must be finite and > 0")
+
+    if args.instance_teacher_verify_workers < 1:
+        raise ValueError("--instance-teacher-verify-workers must be >= 1")
+    if args.instance_verify_timeout < 1:
+        raise ValueError("--instance-verify-timeout must be >= 1")
+    if "{answer}" not in args.instance_answer_hint_template:
+        raise ValueError("--instance-answer-hint-template must include {answer}")
+    try:
+        args.instance_answer_hint_template.format(answer="0")
+    except (KeyError, ValueError) as error:
+        raise ValueError("Invalid --instance-answer-hint-template") from error
 
     if not math.isfinite(args.self_distill_context_drop_ratio) or not (
         0.0 <= args.self_distill_context_drop_ratio <= 1.0

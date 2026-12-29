@@ -39,6 +39,12 @@ from methods.rivad_3.bridge_scheduler import (
     interleave_step_modes,
     run_bridge_block_decision,
 )
+from methods.rivad_3.instance_router import (
+    Instance3RegimeBlockDataset,
+    build_instance_3regime_block_dataset,
+    compute_mixed_regime_loss,
+    verify_dataset_teacher_correctness,
+)
 from methods.rivad_3.self_distill import (
     ema_update_reference_model,
     make_reference_model,
@@ -159,7 +165,7 @@ def prepare_dataset(args, tokenizer, teacher_tokenizer=None):
             distill_mode=ds_mode,
         )
         print_rank("train num", len(data["train"]))
-        if args.do_valid or is_adaptive:
+        if args.do_valid or (is_adaptive and args.routing_strategy == "bridge"):
             dev_args = copy.copy(args)
             data["dev"] = LMTrainDataset(
                 dev_args,
@@ -220,6 +226,8 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
     dp_world_size = dist.get_world_size()
     dp_rank = dist.get_rank()
     is_adaptive = _is_adaptive(args)
+    is_instance_3regime = is_adaptive and args.routing_strategy == "instance_3regime"
+    is_bridge_adaptive = is_adaptive and args.routing_strategy == "bridge"
     stage_plan = (
         _build_stage_plan(args.total_iters, args.mode_schedule)
         if args.mode_schedule is not None
@@ -228,8 +236,10 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
     scheduled_modes = set(args.mode_schedule or ())
     random_mode_rng = random.Random(int(args.seed) + 104729) if args.random_mode else None
 
-    if is_adaptive and (teacher_model is None or "dev" not in dataset):
-        raise ValueError("RIVAD-3 adaptive bridge training requires a teacher model and dev dataset")
+    if is_adaptive and teacher_model is None:
+        raise ValueError("RIVAD-3 adaptive training requires a teacher model")
+    if is_bridge_adaptive and "dev" not in dataset:
+        raise ValueError("RIVAD-3 adaptive bridge training requires a dev dataset")
 
     use_on_policy = (
         is_adaptive
@@ -256,7 +266,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             disable_bridge_gate=args.disable_bridge_gate,
             privileged_source=args.privileged_source,
         )
-        if is_adaptive
+        if is_bridge_adaptive
         else None
     )
     dev_evaluator = (
@@ -267,7 +277,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             dp_rank=dp_rank,
             dp_world_size=dp_world_size,
         )
-        if is_adaptive
+        if is_bridge_adaptive
         else None
     )
 
@@ -304,6 +314,18 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         print_rank(
             f"Start Fine-tuning (RIVAD-3 fixed-mode={args.fixed_mode}, "
             f"total_iters={args.total_iters}, block_size={args.block_size}, "
+            f"privileged_source={args.privileged_source}, "
+            f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type}, "
+            f"self_ema_tau={args.self_distill_ema_tau}, self_keep_final={args.self_distill_keep_final_step})"
+        )
+    elif is_instance_3regime:
+        print_rank(
+            f"Start Fine-tuning (RIVAD-3 instance_3regime routing, total_iters={args.total_iters}, "
+            f"warmup_steps={warmup_steps}, block_size={args.block_size}, "
+            f"student_criterion={args.instance_student_criterion}, "
+            f"require_boxed={not args.instance_no_require_boxed}, "
+            f"priv_context_mode={args.instance_priv_context_mode}, "
+            f"disable_privileged={args.instance_disable_privileged}, "
             f"privileged_source={args.privileged_source}, "
             f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type}, "
             f"self_ema_tau={args.self_distill_ema_tau}, self_keep_final={args.self_distill_keep_final_step})"
@@ -367,6 +389,60 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
     mode_step_counts = dict.fromkeys(MODES, 0)
     block_counts = dict.fromkeys(MODES, 0)
     active_block_counts = dict.fromkeys(MODES, 0)
+    regime_sample_counts = {
+        "on_policy": 0,
+        "off_policy": 0,
+        "self_distill": 0,
+        "priv_on_student": 0,
+        "priv_on_sft": 0,
+    }
+    teacher_correct_flags = None
+    teacher_verify_stats = None
+
+    if is_instance_3regime:
+        train_raw = getattr(dataset["train"], "raw", None)
+        if args.instance_disable_privileged:
+            teacher_correct_flags = [True] * len(dataset["train"])
+            teacher_verify_stats = {
+                "disabled": True,
+                "total": int(len(dataset["train"])),
+                "teacher_correct": int(len(dataset["train"])),
+                "teacher_wrong": 0,
+                "regime3_ratio": 0.0,
+            }
+            verify_line = (
+                f"teacher_verify | disabled=True (2-regime On<->Off) | total={len(dataset['train'])}"
+            )
+        else:
+            if not train_raw or len(train_raw) != len(dataset["train"]):
+                raise ValueError(
+                    "instance_3regime routing requires JSONL metadata (`dataset['train'].raw`) "
+                    "aligned with training examples"
+                )
+            teacher_correct_flags, teacher_verify_stats = verify_dataset_teacher_correctness(
+                raw_records=train_raw,
+                dp_rank=dp_rank,
+                dp_world_size=dp_world_size,
+                device=device,
+                num_workers=args.instance_teacher_verify_workers,
+                timeout=args.instance_verify_timeout,
+                allow_string_fallback=True,
+            )
+            verify_line = (
+                f"teacher_verify | total={teacher_verify_stats['total']}"
+                f" | correct={teacher_verify_stats['teacher_correct']} ({100.0 * teacher_verify_stats['teacher_accuracy']:.2f}%)"
+                f" | wrong_regime3={teacher_verify_stats['teacher_wrong']} ({100.0 * teacher_verify_stats['regime3_ratio']:.2f}%)"
+                f" | no_boxed_t={teacher_verify_stats['teacher_no_boxed']}"
+                f" | no_boxed_g={teacher_verify_stats['gold_no_boxed']}"
+                f" | fast={teacher_verify_stats['fast_matched']}"
+                f" | sym={teacher_verify_stats['symbolic_matched']}/{teacher_verify_stats['symbolic_checked']}"
+                f" | backend={teacher_verify_stats['verifier_backend']}"
+                f" | time={teacher_verify_stats['seconds']:.2f}s"
+            )
+        print_rank(verify_line)
+        if args.save and dp_rank == 0:
+            save_rank(verify_line, os.path.join(args.save, "log.txt"))
+            write_json(os.path.join(args.save, "teacher_verification.json"), teacher_verify_stats)
 
     completed_steps = 0
     block_idx = 0
@@ -630,10 +706,269 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             append_json(os.path.join(args.save, "block_history.jsonl"), block_summary)
         block_idx += 1
 
+    def _run_instance_3regime_block(block_steps: int):
+        nonlocal completed_steps, block_idx, log_loss_sum, log_micro_count, log_time
+
+        if block_steps <= 0:
+            return
+        block_started = time.perf_counter()
+
+        gen_started = time.perf_counter()
+        block_ds, gen_stats = build_instance_3regime_block_dataset(
+            args=args,
+            model=model,
+            student_generator=student_generator,
+            tokenizer=tokenizer,
+            base_dataset=dataset["train"],
+            teacher_correct_flags=teacher_correct_flags,
+            device=device,
+            block_idx=block_idx,
+            block_steps=block_steps,
+            prompt_cursor=prompt_cursor,
+            context_rng=context_rng,
+            dp_rank=dp_rank,
+            dp_world_size=dp_world_size,
+        )
+        seconds["student_gen"] += time.perf_counter() - gen_started
+
+        rc = gen_stats["regime_counts"]
+        rw = gen_stats["regime_weights"]
+        for m in MODES:
+            regime_sample_counts[m] += int(rc[m])
+        regime_sample_counts["priv_on_student"] += int(gen_stats["priv_on_student"])
+        regime_sample_counts["priv_on_sft"] += int(gen_stats["priv_on_sft"])
+
+        dominant_mode = max(MODES, key=lambda m: (rc[m], -MODES.index(m)))
+        block_counts[dominant_mode] += 1
+        for m in MODES:
+            if rc[m] > 0:
+                active_block_counts[m] += 1
+
+        decision_log = {
+            "selected_mode": dominant_mode,
+            "reason": gen_stats["mode"],
+            "block_idx": int(block_idx),
+            "block_steps": int(block_steps),
+            "global_step": int(completed_steps),
+            "weights": rw,
+            "regime_counts": rc,
+            "priv_on_student": int(gen_stats["priv_on_student"]),
+            "priv_on_sft": int(gen_stats["priv_on_sft"]),
+            "student_valid_rate": float(gen_stats["student_valid_rate"]),
+            "truncation_rate": float(gen_stats["truncation_rate"]),
+            "avg_response_tokens": float(gen_stats["avg_response_tokens"]),
+            "avg_context_tokens": float(gen_stats["avg_context_tokens"]),
+            "teacher_correct": int(gen_stats["teacher_correct"]),
+            "teacher_wrong": int(gen_stats["teacher_wrong"]),
+            "gen_seconds": time.perf_counter() - gen_started,
+        }
+        summary_line = (
+            f"{gen_stats['mode']} | block: {block_idx} | step: {completed_steps}"
+            f" | w=(off={rw['off_policy']:.3f}, priv={rw['self_distill']:.3f}, on={rw['on_policy']:.3f})"
+            f" | n=(off={rc['off_policy']}, priv={rc['self_distill']}[stu={gen_stats['priv_on_student']},sft={gen_stats['priv_on_sft']}], on={rc['on_policy']})"
+            f" | valid={100.0 * gen_stats['student_valid_rate']:.1f}%"
+            f" | trunc={100.0 * gen_stats['truncation_rate']:.1f}%"
+            f" | avg_tok={gen_stats['avg_response_tokens']:.1f}"
+            f" | ctx_tok={gen_stats['avg_context_tokens']:.1f}"
+        )
+        sched_log = "scheduler | " + json.dumps(decision_log, sort_keys=True, allow_nan=False)
+        print_rank(summary_line)
+        print_rank(sched_log)
+        if args.save and dp_rank == 0:
+            save_rank(summary_line, os.path.join(args.save, "log.txt"))
+            save_rank(sched_log, os.path.join(args.save, "log.txt"))
+            append_json(os.path.join(args.save, "scheduler.jsonl"), decision_log)
+
+        block_micro_target = block_steps * args.gradient_accumulation_steps
+        block_loss_sum = torch.zeros(2, dtype=torch.float64, device=device)
+        block_mode_loss_sum = {m: torch.zeros(1, dtype=torch.float64, device=device) for m in MODES}
+        block_mode_micro = dict.fromkeys(MODES, 0)
+        cursor = 0
+        micro_step_modes: list[str] = []
+
+        model.train()
+        for _ in range(block_steps):
+            micro_step_modes.clear()
+            for _ in range(args.gradient_accumulation_steps):
+                if torch.cuda.is_available():
+                    torch.cuda.synchronize()
+                micro_start = time.time()
+
+                batch_items = block_ds.items[cursor : cursor + args.batch_size]
+                cursor += args.batch_size
+                (
+                    model_batch,
+                    no_model_batch,
+                    t_model_batch,
+                    t_no_model_batch,
+                    row_modes,
+                    context_tokens,
+                ) = Instance3RegimeBlockDataset.collate(
+                    batch_items,
+                    pad_id=pad_id,
+                    model_type=args.model_type,
+                    max_length=args.max_length,
+                    t_max_length=args.t_max_length,
+                    device=device,
+                )
+                micro_step_modes.extend(row_modes)
+                t_model_batch = teacher_batch_for_response(args, t_model_batch)
+
+                outputs = model(**model_batch, use_cache=False, return_dict=True)
+                with torch.no_grad():
+                    if args.privileged_source == "student" and reference_model is not None:
+                        priv_idx = [i for i, m in enumerate(row_modes) if m == "self_distill"]
+                        base_idx = [i for i, m in enumerate(row_modes) if m != "self_distill"]
+                        if not priv_idx:
+                            teacher_logits_full = teacher_model(
+                                **t_model_batch, use_cache=False, return_dict=True
+                            ).logits
+                        elif not base_idx:
+                            teacher_logits_full = reference_model(
+                                **t_model_batch, use_cache=False, return_dict=True
+                            ).logits
+                        else:
+                            t_sub_priv = {k: v[priv_idx] for k, v in t_model_batch.items()}
+                            t_sub_base = {k: v[base_idx] for k, v in t_model_batch.items()}
+                            ref_out = reference_model(
+                                **t_sub_priv, use_cache=False, return_dict=True
+                            ).logits
+                            tea_out = teacher_model(
+                                **t_sub_base, use_cache=False, return_dict=True
+                            ).logits
+                            vocab_size = min(ref_out.shape[-1], tea_out.shape[-1])
+                            teacher_logits_full = tea_out.new_empty(
+                                (len(row_modes), ref_out.shape[1], vocab_size)
+                            )
+                            teacher_logits_full[priv_idx] = ref_out[..., :vocab_size].to(
+                                dtype=teacher_logits_full.dtype
+                            )
+                            teacher_logits_full[base_idx] = tea_out[..., :vocab_size]
+                    else:
+                        teacher_logits_full = teacher_model(
+                            **t_model_batch, use_cache=False, return_dict=True
+                        ).logits
+
+                student_logits, teacher_logits, response_labels = align_response_logits(
+                    outputs.logits,
+                    no_model_batch["label"],
+                    teacher_logits_full,
+                    t_no_model_batch["label"],
+                )
+                loss = compute_mixed_regime_loss(
+                    args,
+                    student_logits,
+                    teacher_logits,
+                    response_labels,
+                    no_model_batch["label"],
+                    row_modes,
+                    epoch=canonical_stream.epoch,
+                )
+
+                finite = torch.isfinite(loss).long()
+                dist.all_reduce(finite, op=dist.ReduceOp.MIN)
+                if not bool(finite):
+                    raise FloatingPointError(
+                        f"Non-finite loss in instance_3regime at step {completed_steps + 1}"
+                    )
+
+                model.backward(loss)
+                boundary = model.is_gradient_accumulation_boundary()
+                model.step()
+
+                context_sum = context_tokens.sum()
+                reduced = torch.stack((loss.detach().double(), context_sum.detach().double()))
+                dist.all_reduce(reduced, op=dist.ReduceOp.SUM)
+                reduced[0] /= dp_world_size
+
+                log_loss_sum += reduced
+                block_loss_sum += reduced
+                step_micro_dom = max(
+                    MODES, key=lambda m: (row_modes.count(m), -MODES.index(m))
+                )
+                block_mode_loss_sum[step_micro_dom] += reduced[0]
+                block_mode_micro[step_micro_dom] += 1
+                log_micro_count += 1
+
+                if torch.cuda.is_available():
+                    torch.cuda.synchronize()
+                elapsed = time.time() - micro_start
+                log_time += elapsed
+                seconds["optimization"] += elapsed
+
+                if boundary:
+                    completed_steps += 1
+                    global_step = completed_steps
+                    step_dom_mode = max(
+                        MODES, key=lambda m: (micro_step_modes.count(m), -MODES.index(m))
+                    )
+                    mode_step_counts[step_dom_mode] += 1
+                    if student_generator is not None:
+                        student_generator.mark_weights_dirty()
+
+                    if global_step % args.log_interval == 0 or global_step == args.total_iters:
+                        avg_loss = (log_loss_sum[0] / max(1, log_micro_count)).item()
+                        avg_ctx = (log_loss_sum[1] / max(1, log_micro_count)).item()
+                        log_str = (
+                            f"train | epoch {canonical_stream.epoch:3d} | block {block_idx:3d}"
+                            f" | global iter: {global_step:6d}/{args.total_iters:6d}"
+                            f" | mode: {gen_stats['mode']} | loss: {avg_loss:.6f}"
+                            f" | lr: {lr_scheduler.get_last_lr()[0]:.4e}"
+                            f" | ctx_tok: {avg_ctx:.1f} | step time: {log_time:.2f}s"
+                        )
+                        print_rank("*" * 100)
+                        print_rank(log_str)
+                        print_rank("*" * 100)
+                        save_rank(log_str, os.path.join(args.save, "log.txt"))
+                        log_loss_sum.zero_()
+                        log_micro_count = 0
+                        log_time = 0.0
+
+                    if args.save and (
+                        (args.save_interval and global_step % args.save_interval == 0)
+                        or global_step in milestone_steps
+                        or global_step == args.total_iters
+                    ):
+                        ckpt_started = time.perf_counter()
+                        save_checkpoint(args, tokenizer, model, global_step, extra_save_fn=save_ref_fn)
+                        seconds["checkpoint"] += time.perf_counter() - ckpt_started
+
+        per_mode_mean_loss = {
+            m: (
+                (block_mode_loss_sum[m] / block_mode_micro[m]).item()
+                if block_mode_micro[m] > 0
+                else None
+            )
+            for m in MODES
+        }
+        block_summary = {
+            "block_idx": int(block_idx),
+            "mode": dominant_mode,
+            "reason": gen_stats["mode"],
+            "block_steps": int(block_steps),
+            "regime_counts": rc,
+            "weights": rw,
+            "priv_on_student": int(gen_stats["priv_on_student"]),
+            "priv_on_sft": int(gen_stats["priv_on_sft"]),
+            "student_valid_rate": float(gen_stats["student_valid_rate"]),
+            "truncation_rate": float(gen_stats["truncation_rate"]),
+            "end_global_step": int(completed_steps),
+            "epoch": int(canonical_stream.epoch),
+            "mean_loss": (block_loss_sum[0] / max(1, block_micro_target)).item(),
+            "per_mode_mean_loss": per_mode_mean_loss,
+            "mean_context_tokens": (block_loss_sum[1] / max(1, block_micro_target)).item(),
+            "seconds": time.perf_counter() - block_started,
+            "student_gen_stats": gen_stats,
+        }
+        if args.save and dp_rank == 0:
+            append_json(os.path.join(args.save, "block_history.jsonl"), block_summary)
+        block_idx += 1
+
     try:
         # Phase 1: Initial off_policy warmup for adaptive RIVAD-3.
         if warmup_steps > 0:
-            scheduler.record_warmup_block()
+            if scheduler is not None:
+                scheduler.record_warmup_block()
             _run_mixed_block(
                 step_plan=["off_policy"] * warmup_steps,
                 decision_log={
@@ -646,7 +981,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 refresh_reference_model(reference_model, model.module)
                 reference_eval_step = completed_steps
 
-        # Phase 2: Block scheduling loop (adaptive bridge, uniform mix, stage schedule, random, or fixed).
+        # Phase 2: Block scheduling loop (instance_3regime, adaptive bridge, uniform mix, stage schedule, random, or fixed).
         while completed_steps < args.total_iters:
             if reference_model is not None and completed_steps > reference_eval_step:
                 ema_update_reference_model(
@@ -654,7 +989,35 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 )
                 reference_eval_step = completed_steps
 
-            if is_adaptive:
+            if is_instance_3regime:
+                block_steps = min(args.block_size, args.total_iters - completed_steps)
+                if completed_steps > 0:
+                    eval_started = time.perf_counter()
+                    if "dev" in dataset:
+                        evaluate_dev_loss(
+                            args,
+                            model,
+                            dataset["dev"],
+                            "dev",
+                            canonical_stream.epoch,
+                            device,
+                            global_step=completed_steps,
+                        )
+                    if args.do_eval and "test" in dataset:
+                        evaluate_dev_loss(
+                            args,
+                            model,
+                            dataset["test"],
+                            "test",
+                            canonical_stream.epoch,
+                            device,
+                            global_step=completed_steps,
+                        )
+                    seconds["bridge_eval"] += time.perf_counter() - eval_started
+                _run_instance_3regime_block(block_steps=block_steps)
+                continue
+
+            if is_bridge_adaptive:
                 block_steps = min(args.block_size, args.total_iters - completed_steps)
                 eval_started = time.perf_counter()
                 step_plan, decision_log = run_bridge_block_decision(
@@ -850,6 +1213,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
 
         summary = {
             "method": "rivad-3",
+            "routing_strategy": args.routing_strategy,
             "total_steps": int(completed_steps),
             "warmup_steps": int(warmup_steps),
             "warmup_blocks": int(args.warmup_blocks),
@@ -861,6 +1225,14 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "bridge_ema": float(args.bridge_ema),
             "bridge_gamma": float(args.bridge_gamma),
             "bridge_eps": float(args.bridge_eps),
+            "instance_student_criterion": args.instance_student_criterion,
+            "instance_no_require_boxed": bool(args.instance_no_require_boxed),
+            "instance_priv_context_mode": args.instance_priv_context_mode,
+            "instance_disable_privileged": bool(args.instance_disable_privileged),
+            "instance_teacher_verify_workers": int(args.instance_teacher_verify_workers),
+            "instance_verify_timeout": int(args.instance_verify_timeout),
+            "teacher_verification": teacher_verify_stats,
+            "regime_sample_counts": regime_sample_counts if is_instance_3regime else None,
             "hard_switch": bool(args.hard_switch),
             "disable_bridge_gate": bool(args.disable_bridge_gate),
             "uniform_mix": bool(args.uniform_mix),
