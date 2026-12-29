@@ -1,5 +1,5 @@
-#2 +a
-#multi-3
+#1 +10
+#log
 #v2
 
 
@@ -29,7 +29,8 @@ export NCCL_DEBUG=WARN
 # bash ./project_commands.sh
 
 cd ./multi-mode-distill 
-bash ./project_command.sh
+tree results
+# bash ./project_command.sh
 
 # cd ./adfp-v2
 # python collect_eval_results.py
