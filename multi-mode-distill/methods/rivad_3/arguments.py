@@ -65,8 +65,8 @@ def add_rivad3_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     group.add_argument(
         "--warmup-blocks",
         type=int,
-        default=4,
-        help="Initial off_policy warmup blocks before adaptive bridge scheduling (default: 4 blocks = 200 steps)",
+        default=1,
+        help="Initial off_policy warmup blocks before adaptive bridge scheduling (default: 1 block = 50 steps)",
     )
     group.add_argument(
         "--off-policy-warmup-ratio",
@@ -101,7 +101,7 @@ def add_rivad3_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     group.add_argument(
         "--bridge-gamma",
         type=float,
-        default=1.0,
+        default=3.0,
         help="Exponent gamma > 0 in support weighting w_off = d_off^gamma / (d_off^gamma + d_roll^gamma)",
     )
     group.add_argument(
@@ -200,6 +200,16 @@ def add_rivad3_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     group.add_argument("--skew-alpha", type=float, default=0.1)
     group.add_argument("--jsd-lam", type=float, default=0.5)
 
+    group.add_argument(
+        "--privileged-source",
+        type=str,
+        choices=["teacher", "student"],
+        default="teacher",
+        help=(
+            "Source model for privileged hindsight distillation ('self_distill' mode): "
+            "'teacher' uses external teacher p_T(.|x,c,y_hat); 'student' uses EMA student reference_model"
+        ),
+    )
     # Self-distillation privileged context (kept identical to RIVAD-2 for clean A/B comparison)
     group.add_argument(
         "--self-distill-context-drop-ratio",
@@ -346,12 +356,13 @@ def validate_rivad3_args(args):
 
     if getattr(args, "do_train", False):
         if args.mode_schedule is not None:
-            needs_teacher = any(mode != "self_distill" for mode in args.mode_schedule)
+            only_self = all(mode == "self_distill" for mode in args.mode_schedule)
         else:
-            needs_teacher = args.fixed_mode != "self_distill"
+            only_self = args.fixed_mode == "self_distill"
+        needs_teacher = not (only_self and args.privileged_source == "student")
         if needs_teacher and not getattr(args, "teacher_model_path", None):
             raise ValueError(
-                "Training requires --teacher-model-path unless only self_distill mode is active"
+                "Training requires --teacher-model-path unless --privileged-source student with only self_distill mode active"
             )
         if args.batch_size < 1 or args.gradient_accumulation_steps < 1 or args.log_interval < 1:
             raise ValueError("Batch size, gradient accumulation and log interval must be positive")

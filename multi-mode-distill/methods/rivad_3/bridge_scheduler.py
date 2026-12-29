@@ -283,7 +283,13 @@ class BridgeDevEvaluator:
         del block_idx
         target_device = _normalize_device(device)
         raw_model = _unwrap_module(model)
-        ref_source = _unwrap_module(reference_model) if reference_model is not None else raw_model
+        privileged_source = str(getattr(self.args, "privileged_source", "teacher"))
+        use_priv_teacher = privileged_source == "teacher"
+        ref_source = (
+            None
+            if use_priv_teacher
+            else (_unwrap_module(reference_model) if reference_model is not None else raw_model)
+        )
         eval_bs = self._eval_batch_size()
         chunk_tokens = int(getattr(self.args, "bridge_eval_chunk_tokens", 512))
         eval_seed = int(getattr(self.args, "self_distill_eval_seed", 1234))
@@ -294,6 +300,7 @@ class BridgeDevEvaluator:
         roll_kl_sum = 0.0
         oracle_to_s_kl_sum = 0.0
         oracle_to_ref_kl_sum = 0.0
+        ctx_gain_kl_sum = 0.0
         roll_tokens = 0.0
         pos_bridge_samples = 0.0
         eval_samples = 0.0
@@ -311,7 +318,7 @@ class BridgeDevEvaluator:
 
         ref_was_training = False
         ref_ckpt_flags: list[tuple[nn.Module, bool]] = []
-        if ref_source is not raw_model:
+        if ref_source is not None and ref_source is not raw_model:
             ref_was_training = ref_source.training
             ref_source.eval()
             for module in ref_source.modules():
@@ -403,68 +410,132 @@ class BridgeDevEvaluator:
                     s_batch, s_meta, ref_batch, ref_meta = prepare_self_distill_batches(
                         self.args, self.tokenizer, model_batch, no_model_batch, row_rngs
                     )
-                    # Order forwards so t_out and t_ctx_out are never simultaneously in GPU memory.
-                    s_out = raw_model(**s_batch, use_cache=False, return_dict=True)
-                    t_batch = teacher_batch_for_response(self.args, s_batch)
-                    t_out = teacher_model(**t_batch, use_cache=False, return_dict=True)
-                    s_logits, t_logits_s, _ = align_response_logits(
-                        s_out.logits, s_meta["label"], t_out.logits, s_meta["label"]
-                    )
-                    roll_per_tok = _chunked_fkl_per_token(s_logits, t_logits_s, chunk_tokens)
-                    del t_out, t_logits_s
+                    if use_priv_teacher:
+                        # Privileged Hindsight Teacher p_T^* = p_T(. | x, c, y_hat_<i).
+                        # Order forwards so t_out and t_ctx_out are never simultaneously in VRAM.
+                        s_out = raw_model(**s_batch, use_cache=False, return_dict=True)
+                        t_out = teacher_model(
+                            **teacher_batch_for_response(self.args, s_batch),
+                            use_cache=False,
+                            return_dict=True,
+                        )
+                        s_logits, t_logits_s, s_resp_labels = align_response_logits(
+                            s_out.logits, s_meta["label"], t_out.logits, s_meta["label"]
+                        )
+                        del s_out, t_out
+                        roll_per_tok = _chunked_fkl_per_token(s_logits, t_logits_s, chunk_tokens)
 
-                    # Symmetric Oracle Privileged Teacher p_T^* = p_T(. | x, c, y_hat_<i).
-                    ref_out = ref_source(**ref_batch, use_cache=False, return_dict=True)
-                    t_ctx_batch = teacher_batch_for_response(self.args, ref_batch)
-                    t_ctx_out = teacher_model(**t_ctx_batch, use_cache=False, return_dict=True)
-                    s_logits_ctx, t_ctx_logits_s, _ = align_response_logits(
-                        s_out.logits, s_meta["label"], t_ctx_out.logits, ref_meta["label"]
-                    )
-                    ref_logits_ctx, t_ctx_logits_r, _ = align_response_logits(
-                        ref_out.logits, ref_meta["label"], t_ctx_out.logits, ref_meta["label"]
-                    )
-                    oracle_to_s_per_tok = _chunked_fkl_per_token(
-                        s_logits_ctx, t_ctx_logits_s, chunk_tokens
-                    )
-                    oracle_to_ref_per_tok = _chunked_fkl_per_token(
-                        ref_logits_ctx, t_ctx_logits_r, chunk_tokens
-                    )
-
-                    roll_kl_sum += float(roll_per_tok.sum().item())
-                    oracle_to_s_kl_sum += float(oracle_to_s_per_tok.sum().item())
-                    oracle_to_ref_kl_sum += float(oracle_to_ref_per_tok.sum().item())
-                    roll_tokens += float(roll_per_tok.numel())
-
-                    row_lengths = (s_meta["label"] != -100).sum(dim=-1).tolist()
-                    cursor = 0
-                    for length in row_lengths:
-                        length_int = int(length)
-                        if length_int > 0:
-                            sample_o2s_kl = float(
-                                oracle_to_s_per_tok[cursor : cursor + length_int].mean().item()
+                        t_ctx_out = teacher_model(
+                            **teacher_batch_for_response(self.args, ref_batch),
+                            use_cache=False,
+                            return_dict=True,
+                        )
+                        t_ctx_mask = ref_meta["label"] != -100
+                        if not torch.equal(s_resp_labels, ref_meta["label"][t_ctx_mask]):
+                            raise ValueError(
+                                "Student and privileged teacher response token IDs differ"
                             )
-                            sample_o2r_kl = float(
-                                oracle_to_ref_per_tok[cursor : cursor + length_int].mean().item()
-                            )
-                            if sample_o2s_kl > sample_o2r_kl:
-                                pos_bridge_samples += 1.0
-                            eval_samples += 1.0
-                            cursor += length_int
-                    del (
-                        s_out,
-                        ref_out,
-                        t_ctx_out,
-                        s_logits,
-                        s_logits_ctx,
-                        t_ctx_logits_s,
-                        ref_logits_ctx,
-                        t_ctx_logits_r,
-                        roll_per_tok,
-                        oracle_to_s_per_tok,
-                        oracle_to_ref_per_tok,
-                    )
+                        t_ctx_logits = t_ctx_out.logits[t_ctx_mask]
+                        del t_ctx_out
+
+                        priv_per_tok = _chunked_fkl_per_token(
+                            s_logits, t_ctx_logits, chunk_tokens
+                        )
+                        ctx_gain_per_tok = _chunked_fkl_per_token(
+                            t_logits_s, t_ctx_logits, chunk_tokens
+                        )
+
+                        roll_kl_sum += float(roll_per_tok.sum().item())
+                        oracle_to_s_kl_sum += float(priv_per_tok.sum().item())
+                        ctx_gain_kl_sum += float(ctx_gain_per_tok.sum().item())
+                        roll_tokens += float(roll_per_tok.numel())
+
+                        row_lengths = (s_meta["label"] != -100).sum(dim=-1).tolist()
+                        cursor = 0
+                        for length in row_lengths:
+                            length_int = int(length)
+                            if length_int > 0:
+                                sample_priv_kl = float(
+                                    priv_per_tok[cursor : cursor + length_int].mean().item()
+                                )
+                                sample_roll_kl = float(
+                                    roll_per_tok[cursor : cursor + length_int].mean().item()
+                                )
+                                if sample_priv_kl > sample_roll_kl:
+                                    pos_bridge_samples += 1.0
+                                eval_samples += 1.0
+                                cursor += length_int
+                        del (
+                            s_logits,
+                            t_logits_s,
+                            t_ctx_logits,
+                            roll_per_tok,
+                            priv_per_tok,
+                            ctx_gain_per_tok,
+                        )
+                    else:
+                        # Order forwards so t_out and t_ctx_out are never simultaneously in GPU memory.
+                        s_out = raw_model(**s_batch, use_cache=False, return_dict=True)
+                        t_batch = teacher_batch_for_response(self.args, s_batch)
+                        t_out = teacher_model(**t_batch, use_cache=False, return_dict=True)
+                        s_logits, t_logits_s, _ = align_response_logits(
+                            s_out.logits, s_meta["label"], t_out.logits, s_meta["label"]
+                        )
+                        roll_per_tok = _chunked_fkl_per_token(s_logits, t_logits_s, chunk_tokens)
+                        del t_out, t_logits_s
+
+                        # Symmetric Oracle Privileged Teacher p_T^* = p_T(. | x, c, y_hat_<i).
+                        ref_out = ref_source(**ref_batch, use_cache=False, return_dict=True)
+                        t_ctx_batch = teacher_batch_for_response(self.args, ref_batch)
+                        t_ctx_out = teacher_model(**t_ctx_batch, use_cache=False, return_dict=True)
+                        s_logits_ctx, t_ctx_logits_s, _ = align_response_logits(
+                            s_out.logits, s_meta["label"], t_ctx_out.logits, ref_meta["label"]
+                        )
+                        ref_logits_ctx, t_ctx_logits_r, _ = align_response_logits(
+                            ref_out.logits, ref_meta["label"], t_ctx_out.logits, ref_meta["label"]
+                        )
+                        oracle_to_s_per_tok = _chunked_fkl_per_token(
+                            s_logits_ctx, t_ctx_logits_s, chunk_tokens
+                        )
+                        oracle_to_ref_per_tok = _chunked_fkl_per_token(
+                            ref_logits_ctx, t_ctx_logits_r, chunk_tokens
+                        )
+
+                        roll_kl_sum += float(roll_per_tok.sum().item())
+                        oracle_to_s_kl_sum += float(oracle_to_s_per_tok.sum().item())
+                        oracle_to_ref_kl_sum += float(oracle_to_ref_per_tok.sum().item())
+                        roll_tokens += float(roll_per_tok.numel())
+
+                        row_lengths = (s_meta["label"] != -100).sum(dim=-1).tolist()
+                        cursor = 0
+                        for length in row_lengths:
+                            length_int = int(length)
+                            if length_int > 0:
+                                sample_o2s_kl = float(
+                                    oracle_to_s_per_tok[cursor : cursor + length_int].mean().item()
+                                )
+                                sample_o2r_kl = float(
+                                    oracle_to_ref_per_tok[cursor : cursor + length_int].mean().item()
+                                )
+                                if sample_o2s_kl > sample_o2r_kl:
+                                    pos_bridge_samples += 1.0
+                                eval_samples += 1.0
+                                cursor += length_int
+                        del (
+                            s_out,
+                            ref_out,
+                            t_ctx_out,
+                            s_logits,
+                            s_logits_ctx,
+                            t_ctx_logits_s,
+                            ref_logits_ctx,
+                            t_ctx_logits_r,
+                            roll_per_tok,
+                            oracle_to_s_per_tok,
+                            oracle_to_ref_per_tok,
+                        )
         finally:
-            if ref_source is not raw_model:
+            if ref_source is not None and ref_source is not raw_model:
                 for module, flag in ref_ckpt_flags:
                     module.gradient_checkpointing = flag
                 ref_source.train(ref_was_training)
@@ -482,6 +553,7 @@ class BridgeDevEvaluator:
                 roll_kl_sum,
                 oracle_to_s_kl_sum,
                 oracle_to_ref_kl_sum,
+                ctx_gain_kl_sum,
                 roll_tokens,
                 pos_bridge_samples,
                 eval_samples,
@@ -501,6 +573,7 @@ class BridgeDevEvaluator:
             g_roll_kl_sum,
             g_oracle_to_s_kl_sum,
             g_oracle_to_ref_kl_sum,
+            g_ctx_gain_kl_sum,
             g_roll_tokens,
             g_pos_bridge_samples,
             g_eval_samples,
@@ -517,17 +590,20 @@ class BridgeDevEvaluator:
         val_canon_ce = g_canon_ce_sum / g_canon_tokens
         d_roll = g_roll_kl_sum / g_roll_tokens
         d_oracle_to_s = g_oracle_to_s_kl_sum / g_roll_tokens
-        d_oracle_to_ref = g_oracle_to_ref_kl_sum / g_roll_tokens
+        d_oracle_to_ref = 0.0 if use_priv_teacher else g_oracle_to_ref_kl_sum / g_roll_tokens
+        d_ctx_gain = g_ctx_gain_kl_sum / g_roll_tokens if use_priv_teacher else 0.0
         for name, val in (
             ("d_off", d_off),
             ("val_canon_ce", val_canon_ce),
             ("d_roll", d_roll),
             ("d_oracle_to_s", d_oracle_to_s),
             ("d_oracle_to_ref", d_oracle_to_ref),
+            ("d_ctx_gain", d_ctx_gain),
         ):
             if not math.isfinite(val):
                 raise FloatingPointError(f"Non-finite bridge metric {name}={val}")
 
+        delta_bridge = d_ctx_gain if use_priv_teacher else (d_oracle_to_s - d_oracle_to_ref)
         denom_samples = max(1.0, g_eval_samples)
         dev_total = float(len(self.dev_indices))
         return {
@@ -536,7 +612,9 @@ class BridgeDevEvaluator:
             "d_roll": d_roll,
             "d_oracle_to_s": d_oracle_to_s,
             "d_oracle_to_ref": d_oracle_to_ref,
-            "delta_bridge": d_oracle_to_s - d_oracle_to_ref,
+            "d_ctx_gain": d_ctx_gain,
+            "delta_bridge": delta_bridge,
+            "privileged_source": privileged_source,
             "bridge_positive_sample_ratio": g_pos_bridge_samples / denom_samples,
             "dev_truncation_rate": g_truncated / max(1.0, dev_total),
             "dev_avg_resp_tokens": g_resp_tokens / max(1.0, dev_total),
@@ -553,10 +631,11 @@ class BridgeSoftScheduler:
     def __init__(
         self,
         ema_lambda: float = 0.6,
-        gamma: float = 1.0,
+        gamma: float = 3.0,
         eps: float = 1e-8,
         hard_switch: bool = False,
         disable_bridge_gate: bool = False,
+        privileged_source: str = "teacher",
     ):
         if not math.isfinite(ema_lambda) or not (0.0 < ema_lambda <= 1.0):
             raise ValueError("ema_lambda must be finite and in (0, 1]")
@@ -564,12 +643,15 @@ class BridgeSoftScheduler:
             raise ValueError("gamma must be finite and > 0")
         if not math.isfinite(eps) or eps <= 0.0:
             raise ValueError("eps must be finite and > 0")
+        if privileged_source not in ("teacher", "student"):
+            raise ValueError(f"privileged_source must be 'teacher' or 'student', got {privileged_source!r}")
 
         self.ema_lambda = float(ema_lambda)
         self.gamma = float(gamma)
         self.eps = float(eps)
         self.hard_switch = bool(hard_switch)
         self.disable_bridge_gate = bool(disable_bridge_gate)
+        self.privileged_source = privileged_source
 
         self.weights: dict[str, float] = {
             "off_policy": 1.0,
@@ -597,7 +679,12 @@ class BridgeSoftScheduler:
     ) -> tuple[list[str], dict[str, Any]]:
         if int(block_steps) < 1:
             raise ValueError(f"block_steps must be >= 1, got {block_steps}")
-        for key in ("d_off", "d_roll", "d_oracle_to_s", "d_oracle_to_ref"):
+        required = (
+            ("d_off", "d_roll", "d_oracle_to_s", "d_ctx_gain")
+            if self.privileged_source == "teacher"
+            else ("d_off", "d_roll", "d_oracle_to_s", "d_oracle_to_ref")
+        )
+        for key in required:
             if key not in metrics:
                 raise ValueError(f"Missing bridge metric {key!r}")
             if not math.isfinite(float(metrics[key])):
@@ -606,7 +693,6 @@ class BridgeSoftScheduler:
         d_off = float(metrics["d_off"])
         d_roll = float(metrics["d_roll"])
         d_oracle_to_s = float(metrics["d_oracle_to_s"])
-        d_oracle_to_ref = float(metrics["d_oracle_to_ref"])
 
         # Tier 1: Direct support discrepancy weighting across canonical vs rollout support.
         a_off = max(d_off, 0.0) ** self.gamma
@@ -617,12 +703,23 @@ class BridgeSoftScheduler:
             raw_w_off = a_off / (a_off + a_roll)
         raw_w_roll = 1.0 - raw_w_off
 
-        # Tier 2: Symmetric oracle privileged bridge decomposition on shared rollouts.
-        delta_bridge = d_oracle_to_s - d_oracle_to_ref
-        if self.disable_bridge_gate:
-            rho_bridge = 0.5
+        # Tier 2: Hindsight information gain (teacher) or symmetric oracle bridge (student).
+        if self.privileged_source == "teacher":
+            d_ctx_gain = float(metrics["d_ctx_gain"])
+            delta_bridge = d_ctx_gain
+            rho_bridge = (
+                0.5
+                if self.disable_bridge_gate
+                else min(1.0, max(0.0, d_ctx_gain / (d_oracle_to_s + self.eps)))
+            )
         else:
-            rho_bridge = min(1.0, max(0.0, delta_bridge / (d_oracle_to_s + self.eps)))
+            d_oracle_to_ref = float(metrics["d_oracle_to_ref"])
+            delta_bridge = d_oracle_to_s - d_oracle_to_ref
+            rho_bridge = (
+                0.5
+                if self.disable_bridge_gate
+                else min(1.0, max(0.0, delta_bridge / (d_oracle_to_s + self.eps)))
+            )
 
         raw_weights = {
             "off_policy": raw_w_off,
@@ -716,12 +813,20 @@ def run_bridge_block_decision(
     decision_log.update(metrics)
 
     w = decision_log["weights"]
+    if metrics.get("privileged_source", scheduler.privileged_source) == "teacher":
+        priv_str = (
+            f"d_priv={metrics['d_oracle_to_s']:.4f} | d_ctx={metrics['d_ctx_gain']:.4f}"
+        )
+    else:
+        priv_str = (
+            f"d_o2s={metrics['d_oracle_to_s']:.4f} | d_o2r={metrics['d_oracle_to_ref']:.4f}"
+        )
     summary_line = (
         f"bridge | block: {block_idx} | step: {global_step}"
         f" | w=(off={w['off_policy']:.3f}, self={w['self_distill']:.3f}, on={w['on_policy']:.3f})"
         f" | alloc=(off={step_allocation['off_policy']}, self={step_allocation['self_distill']}, on={step_allocation['on_policy']})"
         f" | d_off={metrics['d_off']:.4f} | d_roll={metrics['d_roll']:.4f}"
-        f" | d_o2s={metrics['d_oracle_to_s']:.4f} | d_o2r={metrics['d_oracle_to_ref']:.4f}"
+        f" | {priv_str}"
         f" | rho={decision_log['rho_bridge']:.3f} | pos_frac={metrics['bridge_positive_sample_ratio']:.3f}"
         f" | val_ce={metrics['val_canon_ce']:.4f} | time={decision_log['decision_seconds']:.2f}s"
     )

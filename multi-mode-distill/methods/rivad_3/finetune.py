@@ -254,6 +254,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             eps=args.bridge_eps,
             hard_switch=args.hard_switch,
             disable_bridge_gate=args.disable_bridge_gate,
+            privileged_source=args.privileged_source,
         )
         if is_adaptive
         else None
@@ -279,6 +280,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         print_rank(
             f"Start Fine-tuning (RIVAD-3 mode-schedule baseline, total_iters={args.total_iters}, "
             f"block_size={args.block_size}, schedule={stage_desc}, "
+            f"privileged_source={args.privileged_source}, "
             f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type}, "
             f"self_ema_tau={args.self_distill_ema_tau}, self_keep_final={args.self_distill_keep_final_step})"
         )
@@ -286,6 +288,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         print_rank(
             f"Start Fine-tuning (RIVAD-3 uniform-mix baseline (1/3,1/3,1/3 interleaved), "
             f"total_iters={args.total_iters}, block_size={args.block_size}, "
+            f"privileged_source={args.privileged_source}, "
             f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type}, "
             f"self_ema_tau={args.self_distill_ema_tau}, self_keep_final={args.self_distill_keep_final_step})"
         )
@@ -293,6 +296,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         print_rank(
             f"Start Fine-tuning (RIVAD-3 random-mode baseline (1/3,1/3,1/3), "
             f"total_iters={args.total_iters}, block_size={args.block_size}, seed={args.seed}, "
+            f"privileged_source={args.privileged_source}, "
             f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type}, "
             f"self_ema_tau={args.self_distill_ema_tau}, self_keep_final={args.self_distill_keep_final_step})"
         )
@@ -300,6 +304,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         print_rank(
             f"Start Fine-tuning (RIVAD-3 fixed-mode={args.fixed_mode}, "
             f"total_iters={args.total_iters}, block_size={args.block_size}, "
+            f"privileged_source={args.privileged_source}, "
             f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type}, "
             f"self_ema_tau={args.self_distill_ema_tau}, self_keep_final={args.self_distill_keep_final_step})"
         )
@@ -308,6 +313,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             f"Start Fine-tuning (RIVAD-3 bridge decomposition + soft mix, total_iters={args.total_iters}, "
             f"warmup_steps={warmup_steps}, block_size={args.block_size}, "
             f"bridge_dev_size={args.bridge_dev_size}, ema={args.bridge_ema}, gamma={args.bridge_gamma}, "
+            f"privileged_source={args.privileged_source}, "
             f"hard_switch={args.hard_switch}, disable_bridge_gate={args.disable_bridge_gate}, "
             f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type}, "
             f"self_ema_tau={args.self_distill_ema_tau}, self_keep_final={args.self_distill_keep_final_step})"
@@ -320,7 +326,11 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         teacher_model.requires_grad_(False)
         teacher_model.eval()
 
-    reference_model = make_reference_model(model.module) if use_self_distill else None
+    reference_model = (
+        make_reference_model(model.module)
+        if (use_self_distill and args.privileged_source == "student")
+        else None
+    )
     reference_eval_step = 0
     save_ref_fn = _make_ref_saver(reference_model, lambda: reference_eval_step)
     context_rng = random.Random(args.seed + dp_rank)
@@ -464,7 +474,11 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
 
         model.train()
         for step_mode in step_plan:
-            source_model = reference_model if step_mode == "self_distill" else teacher_model
+            source_model = (
+                reference_model
+                if (step_mode == "self_distill" and args.privileged_source == "student")
+                else teacher_model
+            )
             for _ in range(args.gradient_accumulation_steps):
                 if torch.cuda.is_available():
                     torch.cuda.synchronize()
@@ -489,6 +503,8 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                             args, tokenizer, model_batch, no_model_batch, context_rng
                         )
                     )
+                    if args.privileged_source == "teacher":
+                        t_model_batch = teacher_batch_for_response(args, t_model_batch)
                 else:
                     t_model_batch = teacher_batch_for_response(args, model_batch)
                     t_no_model_batch = no_model_batch
@@ -866,6 +882,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             ),
             "distill_loss_type": args.distill_loss_type,
             "self_distill_loss_type": args.self_distill_loss_type,
+            "privileged_source": args.privileged_source,
             "self_distill_context_drop_ratio": args.self_distill_context_drop_ratio,
             "self_distill_context_source": args.self_distill_context_source,
             "self_distill_ema_tau": float(args.self_distill_ema_tau),

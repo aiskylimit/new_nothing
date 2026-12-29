@@ -154,16 +154,17 @@ if matches:
         bash "$BASE_PATH/scripts/eval/eval.sh" "$eval_task"
 }
 
-# RIVAD-3 (symmetric oracle bridge + soft mode mixing + random-drop EMA self_distill) settings.
+# RIVAD-3 (privileged/hindsight teacher + reduced off_policy floor + soft mode mixing) settings.
 export BLOCK_SIZE="${BLOCK_SIZE:-50}"
-export WARMUP_BLOCKS="${WARMUP_BLOCKS:-2}"
+export WARMUP_BLOCKS="${WARMUP_BLOCKS:-1}"
 export OFF_POLICY_WARMUP_RATIO="${OFF_POLICY_WARMUP_RATIO:-}"
 export BRIDGE_DEV_SIZE="${BRIDGE_DEV_SIZE:-128}"
 export BRIDGE_EVAL_BATCH_SIZE="${BRIDGE_EVAL_BATCH_SIZE:-0}"
 export BRIDGE_EVAL_CHUNK_TOKENS="${BRIDGE_EVAL_CHUNK_TOKENS:-512}"
 export BRIDGE_EMA="${BRIDGE_EMA:-0.6}"
-export BRIDGE_GAMMA="${BRIDGE_GAMMA:-1.0}"
+export BRIDGE_GAMMA="${BRIDGE_GAMMA:-3.0}"
 export BRIDGE_EPS="${BRIDGE_EPS:-1e-8}"
+export PRIVILEGED_SOURCE="${PRIVILEGED_SOURCE:-teacher}"
 export SELF_DISTILL_CONTEXT_DROP_RATIO="${SELF_DISTILL_CONTEXT_DROP_RATIO:-0.4}"
 export SELF_DISTILL_EMA_TAU="${SELF_DISTILL_EMA_TAU:-0.1}"
 export SELF_DISTILL_KEEP_FINAL_STEP="${SELF_DISTILL_KEEP_FINAL_STEP:-0}"
@@ -174,39 +175,33 @@ export USE_VLLM="${USE_VLLM:-1}"
 export VLLM_GPU_MEMORY_UTILIZATION="${VLLM_GPU_MEMORY_UTILIZATION:-0.20}"
 
 # ---------------------------------------------------------------------------
-# Qwen2.5 14B -> 1.5B (updated self_distill: random drop + EMA + srkl)
+# Qwen2.5 14B -> 1.5B (Privileged Hindsight Teacher p_T(.|x,c,y_hat))
 # ---------------------------------------------------------------------------
 
-# 1/5: [14B->1.5B] Self-only
-SELF_1_5B_SAVE="${SELF_1_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B}/ablation_self_only_b${BLOCK_SIZE}_self_${SELF_DISTILL_LOSS_TYPE}_ema${SELF_DISTILL_EMA_TAU}_randctx_${DATA_SUBSET}_seed${SEED}}"
+# 1/4: [14B->1.5B] Privileged-Teacher-only
+PRIV_1_5B_SAVE="${PRIV_1_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B}/ablation_priv_teacher_only_b${BLOCK_SIZE}_${SELF_DISTILL_LOSS_TYPE}_randctx_${DATA_SUBSET}_seed${SEED}}"
 FIXED_MODE="self_distill" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-    run_method "1/5 [14B->1.5B] Self-only" "$CKPT_NAME_1_5B" "$CKPT_1_5B" "$DATA_DIR_1_5B" \
-    "$TRAIN_SCRIPT_1_5B" "$SELF_1_5B_SAVE" "$EVAL_TASK" "$@"
+    run_method "1/4 [14B->1.5B] Privileged-Teacher-only" "$CKPT_NAME_1_5B" "$CKPT_1_5B" "$DATA_DIR_1_5B" \
+    "$TRAIN_SCRIPT_1_5B" "$PRIV_1_5B_SAVE" "$EVAL_TASK" "$@"
 
-# 2/5: [14B->1.5B] RIVAD-3 (Oracle Bridge + Soft Mode Mixing)
-RIVAD3_1_5B_SAVE="${RIVAD3_1_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B}/bridge_oracle_b${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_dev${BRIDGE_DEV_SIZE}_ema${BRIDGE_EMA}_g${BRIDGE_GAMMA}_${DISTILL_LOSS_TYPE}_self_${SELF_DISTILL_LOSS_TYPE}_tau${SELF_DISTILL_EMA_TAU}_randctx_${DATA_SUBSET}_seed${SEED}}"
+# 2/4: [14B->1.5B] RIVAD-3 (PrivTeacher, g=3, wb=1)
+RIVAD3_1_5B_SAVE="${RIVAD3_1_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B}/bridge_privteacher_b${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_dev${BRIDGE_DEV_SIZE}_ema${BRIDGE_EMA}_g${BRIDGE_GAMMA}_${DISTILL_LOSS_TYPE}_priv_${SELF_DISTILL_LOSS_TYPE}_randctx_${DATA_SUBSET}_seed${SEED}}"
 FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-    run_method "2/5 [14B->1.5B] RIVAD-3" "$CKPT_NAME_1_5B" "$CKPT_1_5B" "$DATA_DIR_1_5B" \
+    run_method "2/4 [14B->1.5B] RIVAD-3 (PrivTeacher, g=${BRIDGE_GAMMA}, wb=${WARMUP_BLOCKS})" "$CKPT_NAME_1_5B" "$CKPT_1_5B" "$DATA_DIR_1_5B" \
     "$TRAIN_SCRIPT_1_5B" "$RIVAD3_1_5B_SAVE" "$EVAL_TASK" "$@"
 
 # ---------------------------------------------------------------------------
-# Qwen2.5 14B -> 0.5B
+# Qwen2.5 14B -> 0.5B (Privileged Hindsight Teacher p_T(.|x,c,y_hat))
 # ---------------------------------------------------------------------------
 
-# 3/5: [14B->0.5B] On-only
-ON_0_5B_SAVE="${ON_0_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/ablation_on_only_b${BLOCK_SIZE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}}"
-FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-    run_method "3/5 [14B->0.5B] On-only" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
-    "$TRAIN_SCRIPT_0_5B" "$ON_0_5B_SAVE" "$EVAL_TASK" "$@"
-
-# 4/5: [14B->0.5B] Self-only
-SELF_0_5B_SAVE="${SELF_0_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/ablation_self_only_b${BLOCK_SIZE}_self_${SELF_DISTILL_LOSS_TYPE}_ema${SELF_DISTILL_EMA_TAU}_randctx_${DATA_SUBSET}_seed${SEED}}"
+# 3/4: [14B->0.5B] Privileged-Teacher-only
+PRIV_0_5B_SAVE="${PRIV_0_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/ablation_priv_teacher_only_b${BLOCK_SIZE}_${SELF_DISTILL_LOSS_TYPE}_randctx_${DATA_SUBSET}_seed${SEED}}"
 FIXED_MODE="self_distill" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-    run_method "4/5 [14B->0.5B] Self-only" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
-    "$TRAIN_SCRIPT_0_5B" "$SELF_0_5B_SAVE" "$EVAL_TASK" "$@"
+    run_method "3/4 [14B->0.5B] Privileged-Teacher-only" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
+    "$TRAIN_SCRIPT_0_5B" "$PRIV_0_5B_SAVE" "$EVAL_TASK" "$@"
 
-# 5/5: [14B->0.5B] RIVAD-3 (Oracle Bridge + Soft Mode Mixing)
-RIVAD3_0_5B_SAVE="${RIVAD3_0_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/bridge_oracle_b${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_dev${BRIDGE_DEV_SIZE}_ema${BRIDGE_EMA}_g${BRIDGE_GAMMA}_${DISTILL_LOSS_TYPE}_self_${SELF_DISTILL_LOSS_TYPE}_tau${SELF_DISTILL_EMA_TAU}_randctx_${DATA_SUBSET}_seed${SEED}}"
+# 4/4: [14B->0.5B] RIVAD-3 (PrivTeacher, g=3, wb=1)
+RIVAD3_0_5B_SAVE="${RIVAD3_0_5B_SAVE:-$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/bridge_privteacher_b${BLOCK_SIZE}_wb${WARMUP_BLOCKS}_dev${BRIDGE_DEV_SIZE}_ema${BRIDGE_EMA}_g${BRIDGE_GAMMA}_${DISTILL_LOSS_TYPE}_priv_${SELF_DISTILL_LOSS_TYPE}_randctx_${DATA_SUBSET}_seed${SEED}}"
 FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-    run_method "5/5 [14B->0.5B] RIVAD-3" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
+    run_method "4/4 [14B->0.5B] RIVAD-3 (PrivTeacher, g=${BRIDGE_GAMMA}, wb=${WARMUP_BLOCKS})" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
     "$TRAIN_SCRIPT_0_5B" "$RIVAD3_0_5B_SAVE" "$EVAL_TASK" "$@"
