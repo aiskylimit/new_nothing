@@ -1,4 +1,9 @@
-#2 -1
+#d
+#datasets
+--url https://huggingface.co/datasets/VoCuc/UltraInteract-Infer/resolve/main/Qwen/Qwen3-4B-Instruct-2507/generated_train.jsonl /mnt/local/@PROJECT@/multi-mode-distill/data/raw/Qwen/Qwen3-4B-Instruct-2507/
+--url https://huggingface.co/datasets/VoCuc/UltraInteract-Infer/resolve/main/google/gemma-3-4b-it/generated_train.jsonl /mnt/local/@PROJECT@/multi-mode-distill/data/raw/google/gemma-3-4b-it/
+--url https://huggingface.co/datasets/VoCuc/UltraInteract-Infer/resolve/main/deepseek-ai/DeepSeek-R1-Distill-Llama-8B/generated_train.jsonl /mnt/local/@PROJECT@/multi-mode-distill/data/raw/deepseek-ai/DeepSeek-R1-Distill-Llama-8B/
+
 #multi-log
 #v2
 
