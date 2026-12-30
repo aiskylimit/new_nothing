@@ -134,6 +134,22 @@ def _candidate_ablation_dirs(repo_root: Path, variant: str) -> List[Path]:
         "lam_3.0": [old_main / "flag3_pca"],
         "lam_4.0": [sweep_root / "bs64_lr2e-5_t0.05_ep1_s42_initpca_lru0p05_rsd4p0_td0p1_poolmean_wr0.1_cosine"],
         "lam_5.0": [sweep_root / "bs64_lr2e-5_t0.05_ep1_s42_initpca_lru0p05_rsd5p0_td0p1_poolmean_wr0.1_cosine"],
+        "sweep_lru_0p0": [paper_abl / "comp_static_pca_rsd1"],
+        "sweep_lru_0p01": [paper_abl / "sweep_lru_0p01"],
+        "sweep_lru_0p05": [
+            sweep_root / "bs64_lr2e-5_t0.05_ep1_s42_initpca_lru0p05_rsd1p0_td0p1_poolmean_wr0.1_cosine",
+            repo_root / "checkpoints" / "paper_runs" / "main_table" / "bge-m3" / "flag3_pca_rsd1_pca4096",
+        ],
+        "sweep_lru_0p1": [paper_abl / "sweep_lru_0p1"],
+        "sweep_lru_0p2": [paper_abl / "sweep_lru_0p2"],
+        "sweep_pca_n512": [paper_abl / "sweep_pca_n512"],
+        "sweep_pca_n1024": [paper_abl / "sweep_pca_n1024"],
+        "sweep_pca_n2048": [paper_abl / "sweep_pca_n2048"],
+        "sweep_pca_n8192": [
+            sweep_root / "bs64_lr2e-5_t0.05_ep1_s42_initpca_lru0p05_rsd1p0_td0p1_poolmean_wr0.1_cosine",
+            repo_root / "checkpoints" / "paper_runs" / "main_table" / "bge-m3" / "flag3_pca_rsd1_pca4096",
+        ],
+        "sweep_pca_n16384": [paper_abl / "sweep_pca_n16384"],
     }
     return mapping.get(variant, [])
 
@@ -349,6 +365,16 @@ def load_all_results(repo_root: Path) -> Tuple[Dict[str, Dict[str, RunResult]], 
         "lam_3.0",
         "lam_4.0",
         "lam_5.0",
+        "sweep_lru_0p0",
+        "sweep_lru_0p01",
+        "sweep_lru_0p05",
+        "sweep_lru_0p1",
+        "sweep_lru_0p2",
+        "sweep_pca_n512",
+        "sweep_pca_n1024",
+        "sweep_pca_n2048",
+        "sweep_pca_n8192",
+        "sweep_pca_n16384",
     )
     ablation_results: Dict[str, RunResult] = {}
     for var in ablation_variants:

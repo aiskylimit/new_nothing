@@ -93,6 +93,10 @@ def export_tidy_csvs(
             ablation_group = "init"
         elif variant.startswith("lam_"):
             ablation_group = "lambda_rsd"
+        elif variant.startswith("sweep_lru_"):
+            ablation_group = "sweep_lr_u"
+        elif variant.startswith("sweep_pca_"):
+            ablation_group = "sweep_pca_n"
         else:
             ablation_group = "other"
         for gname in ("STS", "Retrieval", "Classification", "Overall"):
@@ -315,6 +319,84 @@ def write_markdown_and_latex_tables(
             d_sts = d_ret = d_cls = d_avg = "—"
         md.append(f"| `{lam:.1f}` | {sts:.2f} | {ret:.2f} | {cls:.2f} | {l3:.2f} | {avg:.2f} | {d_sts} | {d_ret} | {d_cls} | {d_avg} |")
     md.append("")
+
+    # 4b. eta_U (lr_u) sweep (d)
+    lru_specs = [
+        ("0.0", "sweep_lru_0p0", False),
+        ("0.01", "sweep_lru_0p01", False),
+        ("0.05", "sweep_lru_0p05", True),
+        ("0.1", "sweep_lru_0p1", False),
+        ("0.2", "sweep_lru_0p2", False),
+    ]
+    md.extend([
+        "## Ablation (d) — $\\eta_U$ Sweep (`BGE-M3`, `N=8192`, `λ=1.0`)",
+        "",
+        "| $\\eta_U$ | STS | Ret. | Cls. | Low3 | Full | Avg |",
+        "| :---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ])
+    tex.extend([
+        r"\begin{table}[t]\centering\small",
+        r"\caption{Riemannian step-size ($\eta_U$) sweep on BGE-M3 ($N=8192$, $\lambda_{\mathrm{rsd}}=1.0$).}",
+        r"\begin{tabular}{ccccccc}\toprule",
+        r"$\eta_U$ & STS & Ret. & Cls. & \textbf{Low3} & \textbf{Full} & \textbf{Avg} \\\midrule",
+    ])
+    for lru_lbl, vkey, is_default in lru_specs:
+        res = ablation_results.get(vkey)
+        lbl_md = f"**`{lru_lbl}`** *(default)*" if is_default else f"`{lru_lbl}`"
+        lbl_tex = f"\\textbf{{{lru_lbl}}}" if is_default else lru_lbl
+        if res is None:
+            md.append(f"| {lbl_md} | *tbd* | *tbd* | *tbd* | *tbd* | *tbd* | *tbd* |")
+            tex.append(f"{lbl_tex} & -- & -- & -- & -- & -- & -- \\\\")
+            continue
+        sts = res.group_avg_low3("STS")[0]
+        ret = res.group_avg_low3("Retrieval")[0]
+        cls = res.group_avg_low3("Classification")[0]
+        avg, l3 = res.overall_avg_low3()
+        full = res.groups["Overall"][-1]
+        md.append(f"| {lbl_md} | {sts:.2f} | {ret:.2f} | {cls:.2f} | {l3:.2f} | {full:.2f} | {avg:.2f} |")
+        tex.append(f"{lbl_tex} & {sts:.2f} & {ret:.2f} & {cls:.2f} & {l3:.2f} & {full:.2f} & {avg:.2f} \\\\")
+    md.append("")
+    tex.extend([r"\bottomrule\end{tabular}\end{table}", ""])
+
+    # 4c. Calibration size N sweep (e)
+    pca_specs = []
+    if "sweep_pca_n512" in ablation_results:
+        pca_specs.append(("512", "sweep_pca_n512", False))
+    pca_specs.extend([
+        ("1024", "sweep_pca_n1024", False),
+        ("2048", "sweep_pca_n2048", False),
+        ("8192", "sweep_pca_n8192", True),
+        ("16384", "sweep_pca_n16384", False),
+    ])
+    md.extend([
+        "## Ablation (e) — Calibration Size $N$ Sweep (`BGE-M3`, `η_U=0.05`, `λ=1.0`)",
+        "",
+        "| $N$ (embeddings) | STS | Ret. | Cls. | Low3 | Full | Avg |",
+        "| :---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ])
+    tex.extend([
+        r"\begin{table}[t]\centering\small",
+        r"\caption{PCA calibration size ($N$ embeddings) sweep on BGE-M3 ($\eta_U=0.05$, $\lambda_{\mathrm{rsd}}=1.0$).}",
+        r"\begin{tabular}{ccccccc}\toprule",
+        r"$N$ & STS & Ret. & Cls. & \textbf{Low3} & \textbf{Full} & \textbf{Avg} \\\midrule",
+    ])
+    for n_lbl, vkey, is_default in pca_specs:
+        res = ablation_results.get(vkey)
+        lbl_md = f"**`{n_lbl}`** *(default)*" if is_default else f"`{n_lbl}`"
+        lbl_tex = f"\\textbf{{{n_lbl}}}" if is_default else n_lbl
+        if res is None:
+            md.append(f"| {lbl_md} | *tbd* | *tbd* | *tbd* | *tbd* | *tbd* | *tbd* |")
+            tex.append(f"{lbl_tex} & -- & -- & -- & -- & -- & -- \\\\")
+            continue
+        sts = res.group_avg_low3("STS")[0]
+        ret = res.group_avg_low3("Retrieval")[0]
+        cls = res.group_avg_low3("Classification")[0]
+        avg, l3 = res.overall_avg_low3()
+        full = res.groups["Overall"][-1]
+        md.append(f"| {lbl_md} | {sts:.2f} | {ret:.2f} | {cls:.2f} | {l3:.2f} | {full:.2f} | {avg:.2f} |")
+        tex.append(f"{lbl_tex} & {sts:.2f} & {ret:.2f} & {cls:.2f} & {l3:.2f} & {full:.2f} & {avg:.2f} \\\\")
+    md.append("")
+    tex.extend([r"\bottomrule\end{tabular}\end{table}", ""])
 
     # 5. Per-task gains vs Vanilla MRL summary table
     md.extend([
