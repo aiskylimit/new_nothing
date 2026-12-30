@@ -15,7 +15,7 @@ export SELF_DISTILL_CONTEXT_SOURCE="${SELF_DISTILL_CONTEXT_SOURCE:-original_resp
 export CUDA_DEVICES="${CUDA_DEVICES:-0,1,2,3,4,5,6,7}"
 export SEED="${SEED:-42}"
 
-# Mode: train (default: 12 runs on 15k longest data, MAX_LENGTH=1536, trust-region 3-regime) or eval_7task.
+# Mode: train (default: 12 runs on 15k longest data, MAX_LENGTH=1536, trust-region 3-regime), eval_7task, or eval_base.
 export RUN_MODE="${RUN_MODE:-train}"
 # Optional group filter: all | 1.5b_instruct | 1.5b_base | 0.5b | gemma3
 export STAGE_FILTER="${STAGE_FILTER:-all}"
@@ -253,6 +253,44 @@ if [[ "$RUN_MODE" == eval_7task ]]; then
         "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/inst3r_b${BLOCK_SIZE}_valid_format_${INSTANCE_PRIV_CONTEXT_MODE}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}"
     maybe_eval_existing "9/9 [14B->0.5B-Inst] 2-Regime Instance (no Priv)" "$CKPT_0_5B" \
         "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/inst2r_b${BLOCK_SIZE}_valid_format_nopriv_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}"
+    exit 0
+fi
+
+eval_base_model() {
+    local label="$1" ckpt_name="$2" ckpt="$3" eval_task="$4"
+    local save_path="$BASE_PATH/results/rivad-3/${ckpt_name}/base_model"
+    local out_dir="$save_path/0/${EVAL_DIR_NAME:-evaluation}"
+
+    if [[ "${DRY_RUN:-0}" != 1 && ! -d "$ckpt" ]]; then
+        printf '\n=== [%s] SKIP (missing %s) ===\n' "$label" "$ckpt"
+        return 0
+    fi
+
+    printf '\n=== [%s] Eval (ckpt=%s, gpus=%s, task=%s, out=%s) ===\n' \
+        "$label" "$ckpt_name" "${CUDA_DEVICES:-${CUDA_VISIBLE_DEVICES:-}}" "$eval_task" "$EVAL_DIR_NAME"
+    NO_LORA=1 LORA_PATH="" MODEL_PATH="$ckpt" SAVE_PATH="$save_path" \
+        EVAL_OUTPUT_DIR="$out_dir" \
+        bash "$BASE_PATH/scripts/eval/eval.sh" "$eval_task"
+}
+
+if [[ "$RUN_MODE" == eval_base ]]; then
+    if [[ "${DRY_RUN:-0}" != 1 ]]; then
+        printf '\n=== [check] Validating 7-task eval datasets (%s) ===\n' "$MATH_TASKS"
+        bash "$BASE_PATH/scripts/eval/eval.sh" check math
+    fi
+
+    if should_run_stage "1.5b_instruct"; then
+        eval_base_model "1/4 [Base] Qwen2.5-1.5B-Instruct" "$CKPT_NAME_1_5B_INST" "$CKPT_1_5B_INST" "$EVAL_TASK"
+    fi
+    if should_run_stage "1.5b_base"; then
+        eval_base_model "2/4 [Base] Qwen2.5-1.5B" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$EVAL_TASK"
+    fi
+    if should_run_stage "0.5b"; then
+        eval_base_model "3/4 [Base] Qwen2.5-0.5B-Instruct" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$EVAL_TASK"
+    fi
+    if should_run_stage "gemma3"; then
+        eval_base_model "4/4 [Base] Gemma3-1B-it" "$CKPT_NAME_GEMMA3_1B" "$CKPT_GEMMA3_1B" "$EVAL_TASK"
+    fi
     exit 0
 fi
 

@@ -34,6 +34,7 @@ PREFERRED_MODEL_ORDER = (
 )
 
 METHOD_PATTERNS: tuple[tuple[str, str, int], ...] = (
+    ("base_model", "Base (Untrained)", 0),
     ("ablation_off_only", "Off-only", 10),
     ("ablation_on_only", "On-only", 20),
     ("ablation_priv_teacher_only", "Priv-Teacher-only", 30),
@@ -168,10 +169,15 @@ def _load_training_metadata(eval_dir: Path) -> dict[str, Any]:
 
     counts = None
     source_key = None
+    mode_keys = ("on_policy", "off_policy", "self_distill")
     for key in ("regime_sample_counts", "mode_step_counts"):
         raw = payload.get(key)
         if isinstance(raw, dict) and raw:
-            numeric = {k: float(v) for k, v in raw.items() if isinstance(v, (int, float))}
+            numeric = {
+                k: float(raw[k])
+                for k in mode_keys
+                if isinstance(raw.get(k), (int, float))
+            }
             if sum(numeric.values()) > 0:
                 counts = numeric
                 source_key = key
@@ -194,7 +200,9 @@ def _load_training_metadata(eval_dir: Path) -> dict[str, Any]:
     tau_trust = None
     tr_cal = payload.get("trust_region_calibration")
     if isinstance(tr_cal, dict):
-        raw_tau = tr_cal.get("tau_trust")
+        raw_tau = tr_cal.get("trust_threshold")
+        if raw_tau is None:
+            raw_tau = tr_cal.get("tau_trust")
         if isinstance(raw_tau, (int, float)):
             tau_trust = float(raw_tau)
 

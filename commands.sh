@@ -1,4 +1,8 @@
-#1 +120
+#d
+#models
+--hf google/gemma-3-1b-it /mnt/local/@PROJECT@/multi-mode-distill/models/google_gemma-3-1b-it
+--hf google/gemma-3-4b-it /mnt/local/@PROJECT@/multi-mode-distill/models/google_gemma-3-4b-it
+
 #multi-gemma
 #v2
 
