@@ -1,5 +1,5 @@
 #2
-#multi-gemma
+#multi-eval
 #v1
 
 
@@ -30,7 +30,7 @@ export NCCL_DEBUG=WARN
 
 cd ./multi-mode-distill
 # python scripts/eval/aggregate_results.py --filter k15000_len1536
-bash ./project_command.sh
+RUN_MODE=eval_base bash project_command.sh
 
 # cd ./adfp-v2
 # python collect_eval_results.py
