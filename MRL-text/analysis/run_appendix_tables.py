@@ -87,7 +87,7 @@ def export_tidy_csvs(
     # 2. Tidy ablation results (BGE-M3: component, init, lambda_rsd sweep)
     abl_rows: List[Dict] = []
     for variant, res in ablation_results.items():
-        if variant in ("flag_mrl_full", "comp_no_rsd", "comp_static_pca_rsd1", "comp_mrl_rsd1", "mrl"):
+        if variant in ("flag_mrl_full", "comp_no_rsd", "comp_static_pca_rsd1", "comp_mrl_rsd1", "comp_static_pca_rsd0", "mrl"):
             ablation_group = "component"
         elif variant.startswith("init_"):
             ablation_group = "init"
@@ -230,6 +230,7 @@ def write_markdown_and_latex_tables(
         ("`w/o` RSD", "comp_no_rsd"),
         ("`w/o` Flag-RSGD *(Static PCA)*", "comp_static_pca_rsd1"),
         ("`w/o` Flag Basis *(MRL + RSD)*", "comp_mrl_rsd1"),
+        ("`w/o` Flag-RSGD, RSD *(MRL + Static PCA)*", "comp_static_pca_rsd0"),
         ("Vanilla MRL", "mrl"),
     ]
     full_res = ablation_results.get("flag_mrl_full")

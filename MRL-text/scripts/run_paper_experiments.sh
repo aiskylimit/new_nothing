@@ -22,6 +22,7 @@ DATA_PATH="${DATA_PATH:-$PWD/data/quora-duplicates-pair.csv}"
 EVAL_DATA_DIR="${EVAL_DATA_DIR:-$PWD/data/mteb}"
 OUT_ROOT="${OUT_ROOT:-checkpoints/paper_runs}"
 DRY_RUN="${DRY_RUN:-0}"
+ONLY_JOB="${ONLY_JOB:-}"
 RUN_QWEN_ESE_BF16="${RUN_QWEN_ESE_BF16:-1}"
 
 # Shared training settings (matched with main table)
@@ -85,6 +86,10 @@ run_job() {
     local model_dir="$4"
     local out_dir="$5"
     shift 5
+
+    if [[ -n "$ONLY_JOB" && "$label" != *"$ONLY_JOB"* ]]; then
+        return 0
+    fi
 
     if is_done "$out_dir"; then
         echo ">>> [SKIP] $label (already complete: $out_dir)"
@@ -206,6 +211,19 @@ run_ablations() {
         --u_init identity \
         --lr_u 0.0 \
         --lambda_rsd "$LAMBDA_RSD" \
+        --rsd_temp "$RSD_TEMP" \
+        --retraction "$RETRACTION"
+
+    # Component Ablation (a): Vanilla MRL + Static U_PCA (w/o CSD, w/o Flag-RSGD)
+    run_job "$gpu" \
+        "ablation/bgem3/comp_static_pca_rsd0" \
+        "FlagMRL3/train.py" \
+        "$bgem3_dir" \
+        "$abl_root/comp_static_pca_rsd0" \
+        --u_init pca \
+        --pca_samples "$PCA_SAMPLES" \
+        --lr_u 0.0 \
+        --lambda_rsd 0.0 \
         --rsd_temp "$RSD_TEMP" \
         --retraction "$RETRACTION"
 
