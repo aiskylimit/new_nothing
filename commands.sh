@@ -28,7 +28,7 @@ export NCCL_DEBUG=WARN
 # cd ./cred
 # bash ./project_commands.sh
 
-# cd ./multi-mode-distill
+cd ./multi-mode-distill
 # python scripts/eval/aggregate_results.py --filter k15000_len1536
 python scripts/eval/aggregate_results.py
 # CUDA_DEVICES=0,1,2,3 RUN_MODE=eval_base bash project_command.sh
