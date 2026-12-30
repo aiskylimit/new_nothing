@@ -1,4 +1,4 @@
-#1 +10
+#2
 #multi-gemma-log
 #v1
 
@@ -10,8 +10,6 @@
 #2 -f-/mnt/local/aiskylimit_new_nothing/multi-mode-distill/results/rivad-2/qwen2.5-1.5B-Instruct/block50_wb4_g0.6_csd_TS_math_boxed_seed42/run.log +a
 
 # sleep 20
-kill -9 2150076 2150077 2150078 2150079 2150080 2150081 2150082 2150083
-sleep 8
 # kill -9 $(nvidia-smi -i 0,1,2,3 --query-compute-apps=pid --format=csv,noheader)
 nvidia-smi
 
