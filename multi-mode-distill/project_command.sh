@@ -21,9 +21,9 @@ export RUN_MODE="${RUN_MODE:-train}"
 export STAGE_FILTER="${STAGE_FILTER:-all}"
 export EVAL_DIR_NAME="${EVAL_DIR_NAME:-evaluation_7task_k5}"
 
-# Shared training configuration (global batch size = 8 * 8 * 1 = 64).
-export BATCH_SIZE="${BATCH_SIZE:-8}"
-export GRAD_ACC="${GRAD_ACC:-1}"
+# Shared training configuration (global batch size = 64).
+export BATCH_SIZE="${BATCH_SIZE:-4}"
+export GRAD_ACC="${GRAD_ACC:-2}"
 export EVAL_BATCH_SIZE="${EVAL_BATCH_SIZE:-16}"
 export LR="${LR:-2e-5}"
 export EPOCHS="${EPOCHS:-2}"
