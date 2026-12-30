@@ -27,4 +27,12 @@ fi
 # --- B200 Fair Controlled Training Benchmark: SpecMRL vs FlagMRL (BGE-M3) ---
 # CUDA_DEVICE="${CUDA_DEVICE:-6}" bash scripts/run_b200_train_bench_spec_vs_flag.sh
 
-CUDA_DEVICE="${CUDA_DEVICE:-3}" bash scripts/run_b200_arguana_overlap.sh
+# --- B200 ArguAna Retrieval Top-K Candidate Overlap ---
+# CUDA_DEVICE="${CUDA_DEVICE:-3}" bash scripts/run_b200_arguana_overlap.sh
+
+# --- Component Ablation: Vanilla MRL + Static U_PCA (w/o CSD, w/o Flag-RSGD) on BGE-M3 ---
+# MODE=ablations ONLY_JOB=comp_static_pca_rsd0 CUDA_DEVICE="${CUDA_DEVICE:-3}" bash scripts/run_paper_experiments.sh
+
+# --- Hyperparam Sweeps on BGE-M3 (6 new runs: eta_U in {0.01, 0.1, 0.2} + calibration N in {1024, 2048, 16384}) ---
+# Split across 2 GPUs with MODE=sweep_lru / MODE=sweep_pca.
+MODE=sweeps CUDA_DEVICE="${CUDA_DEVICE:-3}" bash scripts/run_paper_experiments.sh

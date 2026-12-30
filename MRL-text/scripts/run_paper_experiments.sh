@@ -10,7 +10,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # Standalone runner for paper re-runs and ablations.
 # Leaves scripts/run_main_experiments.sh untouched and writes strictly under checkpoints/paper_runs/.
-MODE="${MODE:-all}"                  # main | ablations | all
+MODE="${MODE:-all}"                  # main | ablations | sweeps | sweep_lru | sweep_pca | all
 CUDA_DEVICE="${CUDA_DEVICE:-0}"
 MAIN_GPU="${MAIN_GPU:-$CUDA_DEVICE}"
 ABLATION_GPU="${ABLATION_GPU:-$CUDA_DEVICE}"
@@ -22,6 +22,7 @@ DATA_PATH="${DATA_PATH:-$PWD/data/quora-duplicates-pair.csv}"
 EVAL_DATA_DIR="${EVAL_DATA_DIR:-$PWD/data/mteb}"
 OUT_ROOT="${OUT_ROOT:-checkpoints/paper_runs}"
 DRY_RUN="${DRY_RUN:-0}"
+ONLY_JOB="${ONLY_JOB:-}"
 RUN_QWEN_ESE_BF16="${RUN_QWEN_ESE_BF16:-1}"
 
 # Shared training settings (matched with main table)
@@ -40,6 +41,7 @@ SEED="${SEED:-42}"
 
 # Unified FlagMRL-3 hyperparameters across ALL models (BERT, BGE-M3, Qwen3)
 PCA_SAMPLES="${PCA_SAMPLES:-4096}"
+PCA_SMALL_N="${PCA_SMALL_N:-1024}"   # Small calibration size N (embeddings): default 1024 (= d)
 LR_U="${LR_U:-0.05}"
 LAMBDA_RSD="${LAMBDA_RSD:-1.0}"
 RSD_TEMP="${RSD_TEMP:-0.1}"
@@ -85,6 +87,10 @@ run_job() {
     local model_dir="$4"
     local out_dir="$5"
     shift 5
+
+    if [[ -n "$ONLY_JOB" && "$label" != *"$ONLY_JOB"* ]]; then
+        return 0
+    fi
 
     if is_done "$out_dir"; then
         echo ">>> [SKIP] $label (already complete: $out_dir)"
@@ -209,6 +215,19 @@ run_ablations() {
         --rsd_temp "$RSD_TEMP" \
         --retraction "$RETRACTION"
 
+    # Component Ablation (a): Vanilla MRL + Static U_PCA (w/o CSD, w/o Flag-RSGD)
+    run_job "$gpu" \
+        "ablation/bgem3/comp_static_pca_rsd0" \
+        "FlagMRL3/train.py" \
+        "$bgem3_dir" \
+        "$abl_root/comp_static_pca_rsd0" \
+        --u_init pca \
+        --pca_samples "$PCA_SAMPLES" \
+        --lr_u 0.0 \
+        --lambda_rsd 0.0 \
+        --rsd_temp "$RSD_TEMP" \
+        --retraction "$RETRACTION"
+
     # Initialization Ablation (b): u_init=identity
     run_job "$gpu" \
         "ablation/bgem3/init_identity_rsd1" \
@@ -234,12 +253,77 @@ run_ablations() {
         --retraction "$RETRACTION"
 }
 
+run_sweep_lru() {
+    local gpu="$1"
+    local abl_root="$OUT_ROOT/ablations/bge-m3"
+    local bgem3_dir="$MODELS_DIR/bge-m3"
+
+    # Hyperparam Sweep: eta_U in {0.01, 0.1, 0.2} (reuses 0.0=comp_static_pca_rsd1 and 0.05=flag_mrl_full)
+    for lru in 0.01 0.1 0.2; do
+        local tag="${lru//./p}"
+        run_job "$gpu" \
+            "ablation/bgem3/sweep_lru_${tag}" \
+            "FlagMRL3/train.py" \
+            "$bgem3_dir" \
+            "$abl_root/sweep_lru_${tag}" \
+            --u_init pca \
+            --pca_samples "$PCA_SAMPLES" \
+            --lr_u "$lru" \
+            --lambda_rsd "$LAMBDA_RSD" \
+            --rsd_temp "$RSD_TEMP" \
+            --retraction "$RETRACTION"
+    done
+}
+
+run_sweep_pca() {
+    local gpu="$1"
+    local abl_root="$OUT_ROOT/ablations/bge-m3"
+    local bgem3_dir="$MODELS_DIR/bge-m3"
+
+    if ! [[ "$PCA_SMALL_N" =~ ^[0-9]+$ ]] || (( PCA_SMALL_N < 128 || PCA_SMALL_N % 128 != 0 )); then
+        echo "ERROR: PCA_SMALL_N must be a positive multiple of 128 (e.g. 512 or 1024), got '$PCA_SMALL_N'." >&2
+        exit 1
+    fi
+
+    # Hyperparam Sweep: calibration embeddings N in {PCA_SMALL_N, 2048, 16384} (reuses N=8192=flag_mrl_full).
+    # FlagMRL3/train.py takes --pca_samples as max_pairs, and calibrate_pca_basis collects 2 embeddings per pair.
+    for n_emb in "$PCA_SMALL_N" 2048 16384; do
+        local n_pairs=$(( n_emb / 2 ))
+        run_job "$gpu" \
+            "ablation/bgem3/sweep_pca_n${n_emb}" \
+            "FlagMRL3/train.py" \
+            "$bgem3_dir" \
+            "$abl_root/sweep_pca_n${n_emb}" \
+            --u_init pca \
+            --pca_samples "$n_pairs" \
+            --lr_u "$LR_U" \
+            --lambda_rsd "$LAMBDA_RSD" \
+            --rsd_temp "$RSD_TEMP" \
+            --retraction "$RETRACTION"
+    done
+}
+
+run_sweeps() {
+    local gpu="$1"
+    run_sweep_lru "$gpu"
+    run_sweep_pca "$gpu"
+}
+
 case "$MODE" in
     main)
         run_main_reruns "$MAIN_GPU"
         ;;
     ablations)
         run_ablations "$ABLATION_GPU"
+        ;;
+    sweeps)
+        run_sweeps "$ABLATION_GPU"
+        ;;
+    sweep_lru)
+        run_sweep_lru "$ABLATION_GPU"
+        ;;
+    sweep_pca)
+        run_sweep_pca "$ABLATION_GPU"
         ;;
     all)
         if [[ "$MAIN_GPU" != "$ABLATION_GPU" ]]; then
@@ -256,7 +340,7 @@ case "$MODE" in
         fi
         ;;
     *)
-        echo "Unsupported MODE='$MODE'. Use: main | ablations | all" >&2
+        echo "Unsupported MODE='$MODE'. Use: main | ablations | sweeps | sweep_lru | sweep_pca | all" >&2
         exit 1
         ;;
 esac
