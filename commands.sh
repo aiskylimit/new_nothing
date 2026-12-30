@@ -1,5 +1,5 @@
-#2 +a
-#multi-5
+#1 +120
+#multi-log
 #v2
 
 
@@ -28,8 +28,9 @@ export NCCL_DEBUG=WARN
 # cd ./cred
 # bash ./project_commands.sh
 
-cd ./multi-mode-distill 
-bash ./project_command.sh
+cd ./multi-mode-distill
+python scripts/eval/aggregate_results.py --filter k15000_len1536
+# bash ./project_command.sh
 
 # cd ./adfp-v2
 # python collect_eval_results.py
