@@ -43,6 +43,7 @@ METHOD_PATTERNS: tuple[tuple[str, str, int], ...] = (
     ("ablation_tr2r", "2-Regime (no Priv)", 40),
     ("inst2r_", "2-Regime (no Priv)", 40),
     ("ablation_sel_onpriv", "Selective On+Priv", 50),
+    ("v2x2_", "Verifier-2x2 (Ours)", 55),
     ("tr3r_", "3-Regime Trust-Region", 60),
     ("inst3r_", "3-Regime Instance", 65),
     ("bridge_", "Bridge", 70),

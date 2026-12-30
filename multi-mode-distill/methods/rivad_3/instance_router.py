@@ -580,11 +580,17 @@ def build_instance_3regime_block_dataset(
         "truncated": 0,
         "response_tokens": 0,
         "student_valid": 0,
+        "student_correct": 0,
         "on_policy": 0,
         "off_policy": 0,
         "self_distill": 0,
         "priv_on_student": 0,
         "priv_on_sft": 0,
+        "tc_sc": 0,
+        "tc_sw_on": 0,
+        "tc_sw_off": 0,
+        "tw_sc_priv": 0,
+        "tw_sw_priv": 0,
         "teacher_correct": 0,
         "teacher_wrong": 0,
         "context_tokens": 0,
@@ -611,8 +617,27 @@ def build_instance_3regime_block_dataset(
         student_boxed = extract_last_boxed(decoded_text)
         sample_nll = row_nlls.get(row_idx)
         out_of_trust = False
+        student_correct = False
+        student_broken = False
+        is_verifier_2x2 = student_criterion == "verifier_2x2"
 
-        if keep_student_rollout:
+        if is_verifier_2x2:
+            student_correct = (
+                student_boxed is not None
+                and gold_boxed is not None
+                and _answers_match_fast_or_symbolic(
+                    student_boxed,
+                    gold_boxed,
+                    timeout=verify_timeout,
+                    allow_string_fallback=True,
+                )
+            )
+            student_broken = (not student_correct) and (
+                is_truncated or (require_boxed and student_boxed is None)
+            )
+            student_valid = not student_broken
+            local_counts["student_correct"] += int(student_correct)
+        elif keep_student_rollout:
             student_valid = True
         elif student_criterion == "teacher_nll":
             if sample_nll is not None:
@@ -649,7 +674,19 @@ def build_instance_3regime_block_dataset(
 
         if teacher_correct:
             local_counts["teacher_correct"] += 1
-            if keep_student_rollout or student_valid:
+            if is_verifier_2x2:
+                if keep_student_rollout or not student_broken:
+                    mode = "on_policy"
+                    response_ids = r_ids[:max_resp_len]
+                    if student_correct:
+                        local_counts["tc_sc"] += 1
+                    else:
+                        local_counts["tc_sw_on"] += 1
+                else:
+                    mode = "off_policy"
+                    response_ids = canonical_y[:max_resp_len]
+                    local_counts["tc_sw_off"] += 1
+            elif keep_student_rollout or student_valid:
                 mode = "on_policy"
                 response_ids = r_ids[:max_resp_len]
             else:
@@ -658,7 +695,28 @@ def build_instance_3regime_block_dataset(
         else:
             local_counts["teacher_wrong"] += 1
             mode = "self_distill"
-            if (not allow_priv_sft_fallback) or keep_student_rollout or student_valid:
+            if is_verifier_2x2:
+                use_student_priv = keep_student_rollout or student_correct
+                if use_student_priv:
+                    priv_sub = "priv_on_student"
+                    response_ids = r_ids[:max_resp_len]
+                    local_counts["tw_sc_priv"] += 1
+                else:
+                    priv_sub = "priv_on_sft"
+                    if orig_text:
+                        sft_ids = tokenizer.encode(orig_text, add_special_tokens=False)
+                        if eos_id is not None:
+                            sft_ids = sft_ids + [int(eos_id)]
+                    else:
+                        sft_ids = []
+                    if sft_ids:
+                        response_ids = sft_ids[:max_resp_len]
+                    elif r_ids:
+                        response_ids = r_ids[:max_resp_len]
+                    else:
+                        response_ids = canonical_y[:max_resp_len]
+                    local_counts["tw_sw_priv"] += 1
+            elif (not allow_priv_sft_fallback) or keep_student_rollout or student_valid:
                 priv_sub = "priv_on_student"
                 response_ids = r_ids[:max_resp_len]
             else:
@@ -719,29 +777,36 @@ def build_instance_3regime_block_dataset(
         )
 
         if row_idx < 8 and dp_rank == 0:
-            previews.append(
-                {
-                    "mode": "selective_on_priv" if keep_student_rollout else "instance_3regime",
-                    "routed_mode": mode,
-                    "priv_sub": priv_sub or None,
-                    "teacher_correct": teacher_correct,
-                    "student_valid": student_valid,
-                    "teacher_nll": (
-                        round(sample_nll, 4)
-                        if (sample_nll is not None and math.isfinite(sample_nll))
-                        else None
-                    ),
-                    "out_of_trust": out_of_trust,
-                    "block_idx": int(block_idx),
-                    "dataset_idx": int(dataset_idx),
-                    "is_truncated": is_truncated,
-                    "student_boxed": student_boxed,
-                    "gold_boxed": gold_boxed,
-                    "response_tokens": len(r_ids),
-                    "context_tokens": int(context_tokens),
-                    "student_response": _clip_text(decoded_text, head=400, tail=400),
-                }
+            preview_mode = (
+                "selective_on_priv"
+                if keep_student_rollout
+                else ("verifier_2x2" if is_verifier_2x2 else "instance_3regime")
             )
+            preview_item = {
+                "mode": preview_mode,
+                "routed_mode": mode,
+                "priv_sub": priv_sub or None,
+                "teacher_correct": teacher_correct,
+                "student_valid": student_valid,
+                "teacher_nll": (
+                    round(sample_nll, 4)
+                    if (sample_nll is not None and math.isfinite(sample_nll))
+                    else None
+                ),
+                "out_of_trust": out_of_trust,
+                "block_idx": int(block_idx),
+                "dataset_idx": int(dataset_idx),
+                "is_truncated": is_truncated,
+                "student_boxed": student_boxed,
+                "gold_boxed": gold_boxed,
+                "response_tokens": len(r_ids),
+                "context_tokens": int(context_tokens),
+                "student_response": _clip_text(decoded_text, head=400, tail=400),
+            }
+            if is_verifier_2x2:
+                preview_item["student_correct"] = student_correct
+                preview_item["student_broken"] = student_broken
+            previews.append(preview_item)
 
     # Deterministic rank-local shuffle so every optimizer step sees a smooth i.i.d. regime mix.
     shuffle_rng = random.Random(int(args.seed) + int(block_idx) * 9973 + int(dp_rank))
@@ -752,11 +817,17 @@ def build_instance_3regime_block_dataset(
         "truncated",
         "response_tokens",
         "student_valid",
+        "student_correct",
         "on_policy",
         "off_policy",
         "self_distill",
         "priv_on_student",
         "priv_on_sft",
+        "tc_sc",
+        "tc_sw_on",
+        "tc_sw_off",
+        "tw_sc_priv",
+        "tw_sw_priv",
         "teacher_correct",
         "teacher_wrong",
         "context_tokens",
@@ -773,12 +844,13 @@ def build_instance_3regime_block_dataset(
 
     regime_counts = {m: reduced[m] for m in MODES}
     regime_weights = {m: reduced[m] / denom for m in MODES}
+    is_v2x2 = student_criterion == "verifier_2x2"
     if keep_student_rollout:
         mode_label = "selective_on_priv"
     elif disable_privileged:
-        mode_label = "instance_2regime"
+        mode_label = "verifier_2x2_nopriv" if is_v2x2 else "instance_2regime"
     else:
-        mode_label = "instance_3regime"
+        mode_label = "verifier_2x2" if is_v2x2 else "instance_3regime"
 
     out_of_trust_rate = None
     if student_criterion == "teacher_nll" and not keep_student_rollout:
@@ -786,6 +858,18 @@ def build_instance_3regime_block_dataset(
             reduced["teacher_wrong"] if allow_priv_sft_fallback else 0
         )
         out_of_trust_rate = reduced["out_of_trust"] / max(1, nll_checked)
+
+    cell_counts = (
+        {
+            "tc_sc": reduced["tc_sc"],
+            "tc_sw_on": reduced["tc_sw_on"],
+            "tc_sw_off": reduced["tc_sw_off"],
+            "tw_sc_priv": reduced["tw_sc_priv"],
+            "tw_sw_priv": reduced["tw_sw_priv"],
+        }
+        if is_v2x2
+        else None
+    )
 
     stats: dict[str, Any] = {
         "mode": mode_label,
@@ -798,6 +882,9 @@ def build_instance_3regime_block_dataset(
         "avg_response_tokens": reduced["response_tokens"] / denom,
         "student_valid": reduced["student_valid"],
         "student_valid_rate": reduced["student_valid"] / denom,
+        "student_correct": reduced["student_correct"] if is_v2x2 else None,
+        "student_correct_rate": (reduced["student_correct"] / denom) if is_v2x2 else None,
+        "cell_counts": cell_counts,
         "teacher_correct": reduced["teacher_correct"],
         "teacher_wrong": reduced["teacher_wrong"],
         "regime_counts": regime_counts,

@@ -431,6 +431,17 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         "priv_on_student": 0,
         "priv_on_sft": 0,
     }
+    regime_cell_counts = (
+        {
+            "tc_sc": 0,
+            "tc_sw_on": 0,
+            "tc_sw_off": 0,
+            "tw_sc_priv": 0,
+            "tw_sw_priv": 0,
+        }
+        if (is_instance_3regime and args.instance_student_criterion == "verifier_2x2")
+        else None
+    )
     teacher_correct_flags = None
     teacher_verify_stats = None
     trust_threshold = None
@@ -803,6 +814,10 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             regime_sample_counts[m] += int(rc[m])
         regime_sample_counts["priv_on_student"] += int(gen_stats["priv_on_student"])
         regime_sample_counts["priv_on_sft"] += int(gen_stats["priv_on_sft"])
+        cell_counts = gen_stats.get("cell_counts")
+        if regime_cell_counts is not None and isinstance(cell_counts, dict):
+            for ck in regime_cell_counts:
+                regime_cell_counts[ck] += int(cell_counts.get(ck, 0))
 
         dominant_mode = max(MODES, key=lambda m: (rc[m], -MODES.index(m)))
         block_counts[dominant_mode] += 1
@@ -821,6 +836,8 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "priv_on_student": int(gen_stats["priv_on_student"]),
             "priv_on_sft": int(gen_stats["priv_on_sft"]),
             "student_valid_rate": float(gen_stats["student_valid_rate"]),
+            "student_correct_rate": gen_stats.get("student_correct_rate"),
+            "cell_counts": cell_counts,
             "truncation_rate": float(gen_stats["truncation_rate"]),
             "avg_response_tokens": float(gen_stats["avg_response_tokens"]),
             "avg_context_tokens": float(gen_stats["avg_context_tokens"]),
@@ -837,6 +854,13 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 f" | nll={gen_stats['avg_rollout_nll']:.3f}/{gen_stats['trust_threshold']:.3f}"
                 f" (oot={100.0 * (gen_stats.get('out_of_trust_rate') or 0.0):.1f}%)"
             )
+        v2x2_part = ""
+        if cell_counts is not None and gen_stats.get("student_correct_rate") is not None:
+            v2x2_part = (
+                f" | stu_acc={100.0 * gen_stats['student_correct_rate']:.1f}%"
+                f" | cells=(tc_sc={cell_counts['tc_sc']},tc_sw_on={cell_counts['tc_sw_on']},"
+                f"tc_sw_off={cell_counts['tc_sw_off']},tw_sc={cell_counts['tw_sc_priv']},tw_sw={cell_counts['tw_sw_priv']})"
+            )
         summary_line = (
             f"{gen_stats['mode']} | block: {block_idx} | step: {completed_steps}"
             f" | w=(off={rw['off_policy']:.3f}, priv={rw['self_distill']:.3f}, on={rw['on_policy']:.3f})"
@@ -844,6 +868,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             f" | valid={100.0 * gen_stats['student_valid_rate']:.1f}%"
             f" | trunc={100.0 * gen_stats['truncation_rate']:.1f}%"
             f"{nll_part}"
+            f"{v2x2_part}"
             f" | avg_tok={gen_stats['avg_response_tokens']:.1f}"
             f" | ctx_tok={gen_stats['avg_context_tokens']:.1f}"
         )
@@ -1027,6 +1052,8 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "priv_on_student": int(gen_stats["priv_on_student"]),
             "priv_on_sft": int(gen_stats["priv_on_sft"]),
             "student_valid_rate": float(gen_stats["student_valid_rate"]),
+            "student_correct_rate": gen_stats.get("student_correct_rate"),
+            "cell_counts": cell_counts,
             "truncation_rate": float(gen_stats["truncation_rate"]),
             "end_global_step": int(completed_steps),
             "epoch": int(canonical_stream.epoch),
@@ -1315,6 +1342,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "teacher_verification": teacher_verify_stats,
             "trust_region_calibration": trust_calibration_stats,
             "regime_sample_counts": regime_sample_counts if is_instance_3regime else None,
+            "regime_cell_counts": regime_cell_counts,
             "hard_switch": bool(args.hard_switch),
             "disable_bridge_gate": bool(args.disable_bridge_gate),
             "uniform_mix": bool(args.uniform_mix),

@@ -1,5 +1,5 @@
-#2 -2 +a
-#rivad-log
+#1 +120
+#rivad
 #v2
 
 
@@ -30,8 +30,8 @@ export NCCL_DEBUG=WARN
 
 cd ./multi-mode-distill
 # python scripts/eval/aggregate_results.py --filter k15000_len1536
-python scripts/eval/aggregate_results.py
-# CUDA_DEVICES=0,1,2,3 RUN_MODE=eval_base bash project_command.sh
+# python scripts/eval/aggregate_results.py
+bash project_command.sh
 
 # cd ./adfp-v2
 # python collect_eval_results.py

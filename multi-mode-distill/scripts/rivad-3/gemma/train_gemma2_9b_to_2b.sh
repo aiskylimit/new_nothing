@@ -108,6 +108,8 @@ elif [[ "$ROUTING_STRATEGY" == instance_3regime ]]; then
         MODE_TAG="sel_onpriv_b${BLOCK_SIZE}_${INSTANCE_PRIV_CONTEXT_MODE}"
     elif [[ "$INSTANCE_DISABLE_PRIVILEGED" == 1 ]]; then
         MODE_TAG="inst2r_b${BLOCK_SIZE}_nopriv"
+    elif [[ "$INSTANCE_STUDENT_CRITERION" == verifier_2x2 ]]; then
+        MODE_TAG="v2x2_b${BLOCK_SIZE}_${INSTANCE_PRIV_CONTEXT_MODE}"
     else
         MODE_TAG="inst3r_b${BLOCK_SIZE}_${INSTANCE_PRIV_CONTEXT_MODE}"
     fi

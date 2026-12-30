@@ -67,9 +67,9 @@ def add_rivad3_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     )
     group.add_argument(
         "--instance-student-criterion",
-        choices=["teacher_nll", "valid_format", "correct_answer"],
+        choices=["verifier_2x2", "teacher_nll", "valid_format", "correct_answer"],
         default="teacher_nll",
-        help="Criterion for classifying a student rollout as valid in instance_3regime routing",
+        help="Criterion for classifying a student rollout in instance_3regime routing",
     )
     group.add_argument(
         "--instance-trust-kappa",
