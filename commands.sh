@@ -1,6 +1,6 @@
 #2 +a
 #multi-eval
-#v1
+#v2
 
 
 
@@ -30,7 +30,7 @@ export NCCL_DEBUG=WARN
 
 cd ./multi-mode-distill
 # python scripts/eval/aggregate_results.py --filter k15000_len1536
-RUN_MODE=eval_base bash project_command.sh
+CUDA_DEVICES=0,1,2,3 RUN_MODE=eval_base bash project_command.sh
 
 # cd ./adfp-v2
 # python collect_eval_results.py
