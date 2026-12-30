@@ -1,4 +1,4 @@
-#1 +120
+#i multi-mode-distill.txt
 #multi-gemma
 #v2
 

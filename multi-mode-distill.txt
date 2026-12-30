@@ -2,6 +2,7 @@
 # python: 3.11
 lm_eval[vllm,math]==0.4.12
 vllm==0.18.0
+nvidia-cutlass-dsl==4.5.3
 ray
 evaluate==0.4.6
 torch==2.10.0
