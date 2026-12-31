@@ -486,13 +486,49 @@ def build_instance_3regime_block_dataset(
     trust_threshold: float | None = None,
 ) -> tuple[Instance3RegimeBlockDataset, dict[str, Any]]:
     """Run one batched student rollout and route every instance into 3 disjoint regimes."""
-    samples_per_step = args.batch_size * args.gradient_accumulation_steps * dp_world_size
-    needed = block_steps * samples_per_step
+    local_needed = block_steps * args.batch_size * args.gradient_accumulation_steps
+    needed = local_needed * dp_world_size
     if needed < 1:
         raise ValueError("Block must require at least one generated sample")
 
-    all_indices = prompt_cursor.take(needed)
-    local_indices = all_indices[dp_rank::dp_world_size]
+    student_criterion = getattr(args, "instance_student_criterion", "teacher_nll")
+    tw_policy = getattr(args, "instance_teacher_wrong_policy", "skip_double_fail")
+    disable_privileged = bool(getattr(args, "instance_disable_privileged", False))
+    keep_student_rollout = bool(getattr(args, "instance_keep_student_rollout", False))
+    is_pure_on_gated = student_criterion == "pure_on_gated"
+
+    dropped_teacher_wrong_before_gen = 0
+    if is_pure_on_gated and tw_policy == "drop_all" and not disable_privileged:
+        if not any(teacher_correct_flags):
+            raise ValueError("pure_on_gated with drop_all found zero teacher-correct training examples")
+        all_indices: list[int] = []
+        fetch_chunk = max(needed, 64)
+        while len(all_indices) < needed:
+            batch_idx_list = prompt_cursor.take(fetch_chunk)
+            for idx in batch_idx_list:
+                if teacher_correct_flags[idx]:
+                    all_indices.append(idx)
+                    if len(all_indices) == needed:
+                        break
+                else:
+                    dropped_teacher_wrong_before_gen += 1
+        local_indices = all_indices[dp_rank::dp_world_size]
+    elif (
+        is_pure_on_gated
+        and tw_policy == "skip_double_fail"
+        and not disable_privileged
+        and not keep_student_rollout
+    ):
+        tw_ratio = sum(0 if f else 1 for f in teacher_correct_flags) / max(
+            1, len(teacher_correct_flags)
+        )
+        raw_needed = math.ceil(needed * 1.08 / max(0.20, 1.0 - tw_ratio))
+        raw_needed = ((raw_needed + dp_world_size - 1) // dp_world_size) * dp_world_size
+        all_indices = prompt_cursor.take(raw_needed)
+        local_indices = all_indices[dp_rank::dp_world_size]
+    else:
+        all_indices = prompt_cursor.take(needed)
+        local_indices = all_indices[dp_rank::dp_world_size]
 
     base_samples: list[dict[str, Any]] = []
     prompt_id_lists: list[list[int]] = []
@@ -512,11 +548,8 @@ def build_instance_3regime_block_dataset(
     eos_id = getattr(tokenizer, "eos_token_id", None)
     pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else (eos_id or 0)
     max_new_tokens = int(args.max_length - args.max_prompt_length)
-    student_criterion = getattr(args, "instance_student_criterion", "teacher_nll")
     require_boxed = not bool(getattr(args, "instance_no_require_boxed", False))
     verify_timeout = int(getattr(args, "instance_verify_timeout", 2))
-    disable_privileged = bool(getattr(args, "instance_disable_privileged", False))
-    keep_student_rollout = bool(getattr(args, "instance_keep_student_rollout", False))
     allow_priv_sft_fallback = bool(getattr(args, "instance_allow_priv_sft_fallback", False))
     raw_list = getattr(base_dataset, "raw", None)
 
@@ -591,6 +624,9 @@ def build_instance_3regime_block_dataset(
         "tc_sw_off": 0,
         "tw_sc_priv": 0,
         "tw_sw_priv": 0,
+        "tw_sw_skipped": 0,
+        "resampled_pad": 0,
+        "trained_samples": 0,
         "teacher_correct": 0,
         "teacher_wrong": 0,
         "context_tokens": 0,
@@ -599,6 +635,7 @@ def build_instance_3regime_block_dataset(
     }
     local_nll_sum = 0.0
     previews: list[dict[str, Any]] = []
+    fallback_items: list[dict[str, Any]] = []
 
     for row_idx, (
         (student_prompt, r_ids, is_truncated, teacher_correct, max_resp_len),
@@ -619,9 +656,24 @@ def build_instance_3regime_block_dataset(
         out_of_trust = False
         student_correct = False
         student_broken = False
+        skipped = False
+        cell_name = ""
         is_verifier_2x2 = student_criterion == "verifier_2x2"
 
-        if is_verifier_2x2:
+        if is_pure_on_gated:
+            student_correct = (
+                student_boxed is not None
+                and gold_boxed is not None
+                and _answers_match_fast_or_symbolic(
+                    student_boxed,
+                    gold_boxed,
+                    timeout=verify_timeout,
+                    allow_string_fallback=True,
+                )
+            )
+            student_valid = (not is_truncated) and (not require_boxed or student_boxed is not None)
+            local_counts["student_correct"] += int(student_correct)
+        elif is_verifier_2x2:
             student_correct = (
                 student_boxed is not None
                 and gold_boxed is not None
@@ -672,20 +724,54 @@ def build_instance_3regime_block_dataset(
         context_tokens = 0
         teacher_prompt = list(student_prompt)
 
-        if teacher_correct:
+        if is_pure_on_gated:
+            if teacher_correct or tw_policy == "drop_all":
+                local_counts["teacher_correct"] += 1
+                mode = "on_policy"
+                response_ids = r_ids[:max_resp_len]
+                cell_name = "tc_sc" if student_correct else "tc_sw_on"
+            else:
+                local_counts["teacher_wrong"] += 1
+                if (
+                    tw_policy == "skip_double_fail"
+                    and (not student_correct)
+                    and (not keep_student_rollout)
+                ):
+                    skipped = True
+                    mode = "self_distill"
+                    priv_sub = "priv_on_student"
+                    response_ids = r_ids[:max_resp_len]
+                    cell_name = "tw_sw_priv"
+                    local_counts["tw_sw_skipped"] += 1
+                else:
+                    mode = "self_distill"
+                    priv_sub = "priv_on_student"
+                    response_ids = r_ids[:max_resp_len]
+                    cell_name = "tw_sc_priv" if student_correct else "tw_sw_priv"
+                    steps = base_sample.get("self_distill_steps")
+                    if steps is None:
+                        steps = split_text_steps(orig_text, args.step_separator) if orig_text else []
+                    teacher_prompt, context_tokens = _build_privileged_prompt(
+                        args=args,
+                        tokenizer=tokenizer,
+                        record=record,
+                        steps=steps,
+                        gold_boxed=gold_boxed,
+                        student_prompt=student_prompt,
+                        response_len=len(response_ids),
+                        rng=context_rng,
+                    )
+        elif teacher_correct:
             local_counts["teacher_correct"] += 1
             if is_verifier_2x2:
                 if keep_student_rollout or not student_broken:
                     mode = "on_policy"
                     response_ids = r_ids[:max_resp_len]
-                    if student_correct:
-                        local_counts["tc_sc"] += 1
-                    else:
-                        local_counts["tc_sw_on"] += 1
+                    cell_name = "tc_sc" if student_correct else "tc_sw_on"
                 else:
                     mode = "off_policy"
                     response_ids = canonical_y[:max_resp_len]
-                    local_counts["tc_sw_off"] += 1
+                    cell_name = "tc_sw_off"
             elif keep_student_rollout or student_valid:
                 mode = "on_policy"
                 response_ids = r_ids[:max_resp_len]
@@ -700,7 +786,7 @@ def build_instance_3regime_block_dataset(
                 if use_student_priv:
                     priv_sub = "priv_on_student"
                     response_ids = r_ids[:max_resp_len]
-                    local_counts["tw_sc_priv"] += 1
+                    cell_name = "tw_sc_priv"
                 else:
                     priv_sub = "priv_on_sft"
                     if orig_text:
@@ -715,7 +801,7 @@ def build_instance_3regime_block_dataset(
                         response_ids = r_ids[:max_resp_len]
                     else:
                         response_ids = canonical_y[:max_resp_len]
-                    local_counts["tw_sw_priv"] += 1
+                    cell_name = "tw_sw_priv"
             elif (not allow_priv_sft_fallback) or keep_student_rollout or student_valid:
                 priv_sub = "priv_on_student"
                 response_ids = r_ids[:max_resp_len]
@@ -760,28 +846,35 @@ def build_instance_3regime_block_dataset(
         local_counts["truncated"] += int(is_truncated)
         local_counts["response_tokens"] += len(r_ids)
         local_counts["student_valid"] += int(student_valid)
-        local_counts[mode] += 1
-        if priv_sub:
-            local_counts[priv_sub] += 1
-        local_counts["context_tokens"] += int(context_tokens)
 
-        items.append(
-            {
-                "student_prompt_ids": student_prompt,
-                "teacher_prompt_ids": teacher_prompt,
-                "response_ids": response_ids,
-                "mode": mode,
-                "context_tokens": int(context_tokens),
-                "priv_sub": priv_sub,
-            }
-        )
+        packed_item = {
+            "student_prompt_ids": student_prompt,
+            "teacher_prompt_ids": teacher_prompt,
+            "response_ids": response_ids,
+            "mode": mode,
+            "context_tokens": int(context_tokens),
+            "priv_sub": priv_sub,
+            "cell_name": cell_name,
+        }
+        if not skipped:
+            items.append(packed_item)
+        elif len(fallback_items) < local_needed:
+            fallback_items.append(packed_item)
 
         if row_idx < 8 and dp_rank == 0:
-            preview_mode = (
-                "selective_on_priv"
-                if keep_student_rollout
-                else ("verifier_2x2" if is_verifier_2x2 else "instance_3regime")
-            )
+            if is_pure_on_gated:
+                if tw_policy == "drop_all":
+                    preview_mode = "pure_on_drop_tw"
+                elif tw_policy == "priv_all":
+                    preview_mode = "pure_on_priv_all"
+                else:
+                    preview_mode = "pure_on_gated"
+            elif keep_student_rollout:
+                preview_mode = "selective_on_priv"
+            elif is_verifier_2x2:
+                preview_mode = "verifier_2x2"
+            else:
+                preview_mode = "instance_3regime"
             preview_item = {
                 "mode": preview_mode,
                 "routed_mode": mode,
@@ -803,10 +896,40 @@ def build_instance_3regime_block_dataset(
                 "context_tokens": int(context_tokens),
                 "student_response": _clip_text(decoded_text, head=400, tail=400),
             }
-            if is_verifier_2x2:
+            if is_verifier_2x2 or is_pure_on_gated:
                 preview_item["student_correct"] = student_correct
+            if is_verifier_2x2:
                 preview_item["student_broken"] = student_broken
+            if is_pure_on_gated:
+                preview_item["skipped"] = skipped
             previews.append(preview_item)
+
+    # Normalize kept items to exact `local_needed` for skip_double_fail oversampling.
+    pad_rng = random.Random(int(args.seed) + int(block_idx) * 7919 + int(dp_rank))
+    if len(items) >= local_needed:
+        items = items[:local_needed]
+    elif len(items) > 0:
+        shortfall = local_needed - len(items)
+        local_counts["resampled_pad"] += shortfall
+        pool = list(items)
+        for _ in range(shortfall):
+            items.append(dict(pad_rng.choice(pool)))
+    elif fallback_items:
+        while len(items) < local_needed:
+            items.append(dict(fallback_items[len(items) % len(fallback_items)]))
+            local_counts["resampled_pad"] += 1
+
+    # Count trained regimes/cells strictly from final normalized `items`.
+    local_counts["trained_samples"] = len(items)
+    for it in items:
+        local_counts[it["mode"]] += 1
+        ps = it.get("priv_sub")
+        if ps:
+            local_counts[ps] += 1
+        cn = it.get("cell_name")
+        if cn:
+            local_counts[cn] += 1
+        local_counts["context_tokens"] += int(it["context_tokens"])
 
     # Deterministic rank-local shuffle so every optimizer step sees a smooth i.i.d. regime mix.
     shuffle_rng = random.Random(int(args.seed) + int(block_idx) * 9973 + int(dp_rank))
@@ -828,6 +951,9 @@ def build_instance_3regime_block_dataset(
         "tc_sw_off",
         "tw_sc_priv",
         "tw_sw_priv",
+        "tw_sw_skipped",
+        "resampled_pad",
+        "trained_samples",
         "teacher_correct",
         "teacher_wrong",
         "context_tokens",
@@ -840,15 +966,24 @@ def build_instance_3regime_block_dataset(
         dist.all_reduce(totals, op=dist.ReduceOp.SUM)
         dist.all_reduce(nll_sum_t, op=dist.ReduceOp.SUM)
     reduced = {k: int(totals[i].item()) for i, k in enumerate(stat_keys)}
-    denom = max(1, reduced["generated"])
+    denom_gen = max(1, reduced["generated"])
+    denom_trained = max(1, reduced["trained_samples"])
 
     regime_counts = {m: reduced[m] for m in MODES}
-    regime_weights = {m: reduced[m] / denom for m in MODES}
+    regime_weights = {m: reduced[m] / denom_trained for m in MODES}
     is_v2x2 = student_criterion == "verifier_2x2"
-    if keep_student_rollout:
+    has_cells = is_v2x2 or is_pure_on_gated
+    if is_pure_on_gated:
+        if tw_policy == "drop_all":
+            mode_label = "pure_on_drop_tw"
+        elif tw_policy == "priv_all":
+            mode_label = "pure_on_priv_all"
+        else:
+            mode_label = "pure_on_gated"
+    elif keep_student_rollout:
         mode_label = "selective_on_priv"
     elif disable_privileged:
-        mode_label = "verifier_2x2_nopriv" if is_v2x2 else "instance_2regime"
+        mode_label = "instance_2regime"
     else:
         mode_label = "verifier_2x2" if is_v2x2 else "instance_3regime"
 
@@ -867,7 +1002,7 @@ def build_instance_3regime_block_dataset(
             "tw_sc_priv": reduced["tw_sc_priv"],
             "tw_sw_priv": reduced["tw_sw_priv"],
         }
-        if is_v2x2
+        if has_cells
         else None
     )
 
@@ -876,15 +1011,19 @@ def build_instance_3regime_block_dataset(
         "block_idx": int(block_idx),
         "block_steps": int(block_steps),
         "needed": int(needed),
+        "trained_samples": reduced["trained_samples"],
         "generated": reduced["generated"],
         "truncated": reduced["truncated"],
-        "truncation_rate": reduced["truncated"] / denom,
-        "avg_response_tokens": reduced["response_tokens"] / denom,
+        "truncation_rate": reduced["truncated"] / denom_gen,
+        "avg_response_tokens": reduced["response_tokens"] / denom_gen,
         "student_valid": reduced["student_valid"],
-        "student_valid_rate": reduced["student_valid"] / denom,
-        "student_correct": reduced["student_correct"] if is_v2x2 else None,
-        "student_correct_rate": (reduced["student_correct"] / denom) if is_v2x2 else None,
+        "student_valid_rate": reduced["student_valid"] / denom_gen,
+        "student_correct": reduced["student_correct"] if has_cells else None,
+        "student_correct_rate": (reduced["student_correct"] / denom_gen) if has_cells else None,
         "cell_counts": cell_counts,
+        "tw_sw_skipped": reduced["tw_sw_skipped"],
+        "dropped_teacher_wrong": int(dropped_teacher_wrong_before_gen),
+        "resampled_pad": reduced["resampled_pad"],
         "teacher_correct": reduced["teacher_correct"],
         "teacher_wrong": reduced["teacher_wrong"],
         "regime_counts": regime_counts,

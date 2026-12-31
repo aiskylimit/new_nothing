@@ -12,20 +12,20 @@ export DATA_SUBSET="${DATA_SUBSET:-math_boxed}"
 export VERIFY_WITH_SFT="${VERIFY_WITH_SFT:-0}"
 export ATTACH_SFT_ORIGINAL_RESPONSE="${ATTACH_SFT_ORIGINAL_RESPONSE:-1}"
 export SELF_DISTILL_CONTEXT_SOURCE="${SELF_DISTILL_CONTEXT_SOURCE:-original_response}"
-export CUDA_DEVICES="${CUDA_DEVICES:-3,4,5,6}"
+export CUDA_DEVICES="${CUDA_DEVICES:-0,1,2,3,4,5,6,7}"
 export SEED="${SEED:-42}"
 
-# Mode: train (default: 4 Verifier-2x2 runs across 4 model pairs, 15k longest data, MAX_LENGTH=1536), eval_7task, or eval_base.
+# Mode: train (default: 6 runs — Main + 2 ablations on 1.5b_instruct, Main-only on 1.5b_base/0.5b/gemma3), eval_7task, or eval_base.
 export RUN_MODE="${RUN_MODE:-train}"
 # Optional group filter: all | 1.5b_instruct | 1.5b_base | 0.5b | gemma3
 export STAGE_FILTER="${STAGE_FILTER:-all}"
-# Set INCLUDE_ABLATIONS=1 to also re-run On/Off/Priv/2R/Selective baselines.
-export INCLUDE_ABLATIONS="${INCLUDE_ABLATIONS:-0}"
+# Set INCLUDE_ABLATIONS=0 to skip the 2 ablations on 1.5b_instruct and run only 4 Main runs.
+export INCLUDE_ABLATIONS="${INCLUDE_ABLATIONS:-1}"
 export EVAL_DIR_NAME="${EVAL_DIR_NAME:-evaluation_7task_k5}"
 
-# Shared training configuration (global batch size = 4 * 4 * 4 = 64).
+# Shared training configuration (global batch size = 8 * 4 * 2 = 64, VRAM-safe for Gemma3).
 export BATCH_SIZE="${BATCH_SIZE:-4}"
-export GRAD_ACC="${GRAD_ACC:-4}"
+export GRAD_ACC="${GRAD_ACC:-2}"
 export EVAL_BATCH_SIZE="${EVAL_BATCH_SIZE:-16}"
 export LR="${LR:-2e-5}"
 export EPOCHS="${EPOCHS:-2}"
@@ -44,12 +44,13 @@ export SAVE_INTERVAL="${SAVE_INTERVAL:-0}"
 # Deterministic 15k longest-problem subset (drops short/trivial examples cleanly across ALL modes).
 export TRAIN_LONGEST_K="${TRAIN_LONGEST_K:-15000}"
 
-# Verifier-Grounded 2x2 Routing (Cách A): no Phase 1 warmup, zero-threshold symbolic routing.
+# Realizability-Gated Pure On-Policy Distillation (1 rollout/prompt, 0% Off-policy, 0% Priv_SFT).
 export ROUTING_STRATEGY="${ROUTING_STRATEGY:-instance_3regime}"
 export BLOCK_SIZE="${BLOCK_SIZE:-50}"
 export WARMUP_BLOCKS="${WARMUP_BLOCKS:-0}"
 export OFF_POLICY_WARMUP_RATIO="${OFF_POLICY_WARMUP_RATIO:-}"
-export INSTANCE_STUDENT_CRITERION="${INSTANCE_STUDENT_CRITERION:-verifier_2x2}"
+export INSTANCE_STUDENT_CRITERION="${INSTANCE_STUDENT_CRITERION:-pure_on_gated}"
+export INSTANCE_TEACHER_WRONG_POLICY="${INSTANCE_TEACHER_WRONG_POLICY:-skip_double_fail}"
 export INSTANCE_TRUST_KAPPA="${INSTANCE_TRUST_KAPPA:-2.0}"
 export INSTANCE_PRIV_CONTEXT_MODE="${INSTANCE_PRIV_CONTEXT_MODE:-answer_hint}"
 export INSTANCE_NO_REQUIRE_BOXED="${INSTANCE_NO_REQUIRE_BOXED:-0}"
@@ -298,62 +299,46 @@ fi
 
 # ---------------------------------------------------------------------------
 # RUN_MODE=train: 15k longest data, MAX_LENGTH=1536, T_MAX_LENGTH=3072,
-# Verifier-Grounded 2x2 Routing (Cách A: verifier_2x2, no warmup, BS=4 GA=2)
+# Realizability-Gated Pure On-Policy (1 rollout/prompt, 0% Off, 8 GPUs BS=4 GA=2)
 # ---------------------------------------------------------------------------
 RUN_TAG="k${TRAIN_LONGEST_K}_len${MAX_LENGTH}_${DISTILL_LOSS_TYPE}_${DATA_SUBSET}_seed${SEED}"
-V2X2_TAG="v2x2_${INSTANCE_PRIV_CONTEXT_MODE}_${RUN_TAG}"
+PUREON_SKIP_TAG="pureon_skip_df_${INSTANCE_PRIV_CONTEXT_MODE}_${RUN_TAG}"
+PUREON_PRIV_TAG="ablation_pureon_priv_all_${INSTANCE_PRIV_CONTEXT_MODE}_${RUN_TAG}"
+PUREON_DROP_TAG="ablation_pureon_drop_tw_${RUN_TAG}"
 
 if [[ "${DRY_RUN:-0}" != 1 ]]; then
     printf '\n=== [check] Validating 7-task eval datasets (%s) ===\n' "$MATH_TASKS"
     bash "$BASE_PATH/scripts/eval/eval.sh" check math
 fi
 
-# Group 1: Qwen2.5-14B-Instruct -> Qwen2.5-1.5B-Instruct
+# Group 1: Qwen2.5-14B-Instruct -> Qwen2.5-1.5B-Instruct (Main + 2 Ablations)
 if should_run_stage "1.5b_instruct"; then
     ensure_processed_data "qwen" "$TEACHER_QWEN" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST"
 
-    # 1/4: Main (Verifier-2x2, Cách A)
+    # 1/6: Main (Teacher OK -> On; TW & SC -> Priv-On; TW & SW -> Skip)
     FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
         INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-        run_method "1/4 [1.5B-Instruct] Verifier-2x2 (Ours)" \
+        INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="skip_double_fail" \
+        run_method "1/6 [1.5B-Instruct] PureOn-Gated (Ours: skip TW&SW)" \
         "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_INST" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST" \
-        "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/${V2X2_TAG}" "$EVAL_TASK" "$@"
+        "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/${PUREON_SKIP_TAG}" "$EVAL_TASK" "$@"
 
     if [[ "$INCLUDE_ABLATIONS" == 1 ]]; then
-        # Ablation On-only
-        FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-            INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-            run_method "[1.5B-Instruct] Ablation: On-only" \
-            "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_INST" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST" \
-            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/ablation_on_only_${RUN_TAG}" "$EVAL_TASK" "$@"
-
-        # Ablation Off-only
-        FIXED_MODE="off_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-            INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-            run_method "[1.5B-Instruct] Ablation: Off-only" \
-            "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_INST" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST" \
-            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/ablation_off_only_${RUN_TAG}" "$EVAL_TASK" "$@"
-
-        # Ablation Priv-Teacher-only
-        FIXED_MODE="self_distill" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-            INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-            run_method "[1.5B-Instruct] Ablation: Priv-Teacher-only" \
-            "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_INST" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST" \
-            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/ablation_priv_only_${RUN_TAG}" "$EVAL_TASK" "$@"
-
-        # Ablation 2-Regime Verifier-2x2 (no Priv)
+        # 2/6: Ablation 1 (Teacher OK -> On; all TW -> Priv-On)
         FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-            INSTANCE_DISABLE_PRIVILEGED=1 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-            run_method "[1.5B-Instruct] Ablation: 2-Regime Verifier-2x2 (no Priv)" \
+            INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
+            INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="priv_all" \
+            run_method "2/6 [1.5B-Instruct] Ablation: PureOn + PrivAll (TW&SW -> Priv-On)" \
             "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_INST" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST" \
-            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/ablation_v2x2_nopriv_${RUN_TAG}" "$EVAL_TASK" "$@"
+            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/${PUREON_PRIV_TAG}" "$EVAL_TASK" "$@"
 
-        # Ablation Selective On+Priv (no Off)
+        # 3/6: Ablation 2 (Drop all TW before rollout -> Pure On-only on Teacher OK)
         FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-            INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=1 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-            run_method "[1.5B-Instruct] Ablation: Selective On+Priv (no Off)" \
+            INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
+            INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="drop_all" \
+            run_method "3/6 [1.5B-Instruct] Ablation: Filtered-Teacher On-only (drop TW)" \
             "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_INST" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST" \
-            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/ablation_sel_onpriv_${INSTANCE_PRIV_CONTEXT_MODE}_${RUN_TAG}" "$EVAL_TASK" "$@"
+            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/${PUREON_DROP_TAG}" "$EVAL_TASK" "$@"
     fi
 fi
 
@@ -362,20 +347,13 @@ if should_run_stage "1.5b_base"; then
     if [[ "${DRY_RUN:-0}" == 1 || -d "$CKPT_1_5B_BASE" ]]; then
         ensure_processed_data "qwen" "$TEACHER_QWEN" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE"
 
-        # 2/4: Base Verifier-2x2 (Cách A)
+        # 4/6: Main
         FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
             INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-            run_method "2/4 [1.5B-Base] Verifier-2x2 (Ours)" \
+            INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="skip_double_fail" \
+            run_method "4/6 [1.5B-Base] PureOn-Gated (Ours: skip TW&SW)" \
             "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE" \
-            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/${V2X2_TAG}" "$EVAL_TASK" "$@"
-
-        if [[ "$INCLUDE_ABLATIONS" == 1 ]]; then
-            FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-                INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-                run_method "[1.5B-Base] On-only" \
-                "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE" \
-                "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/ablation_on_only_${RUN_TAG}" "$EVAL_TASK" "$@"
-        fi
+            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/${PUREON_SKIP_TAG}" "$EVAL_TASK" "$@"
     else
         printf '\n=== [SKIP 1.5b_base] Missing %s (download Qwen/Qwen2.5-1.5B via download.txt) ===\n' "$CKPT_1_5B_BASE"
     fi
@@ -385,38 +363,24 @@ fi
 if should_run_stage "0.5b"; then
     ensure_processed_data "qwen" "$TEACHER_QWEN" "$CKPT_0_5B" "$DATA_DIR_0_5B"
 
-    # 3/4: 0.5B Verifier-2x2 (Cách A)
+    # 5/6: Main
     FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
         INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-        run_method "3/4 [0.5B-Instruct] Verifier-2x2 (Ours)" \
+        INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="skip_double_fail" \
+        run_method "5/6 [0.5B-Instruct] PureOn-Gated (Ours: skip TW&SW)" \
         "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
-        "$SCRIPT_0_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/${V2X2_TAG}" "$EVAL_TASK" "$@"
-
-    if [[ "$INCLUDE_ABLATIONS" == 1 ]]; then
-        FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-            INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-            run_method "[0.5B-Instruct] On-only" \
-            "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
-            "$SCRIPT_0_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/ablation_on_only_${RUN_TAG}" "$EVAL_TASK" "$@"
-    fi
+        "$SCRIPT_0_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/${PUREON_SKIP_TAG}" "$EVAL_TASK" "$@"
 fi
 
 # Group 4: Gemma3-4B-it -> Gemma3-1B-it
 if should_run_stage "gemma3"; then
     ensure_processed_data "gemma3" "$TEACHER_GEMMA3" "$CKPT_GEMMA3_1B" "$DATA_DIR_GEMMA3_1B"
 
-    # 4/4: Gemma3 Verifier-2x2 (Cách A)
+    # 6/6: Main
     FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
         INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-        run_method "4/4 [Gemma3-1B] Verifier-2x2 (Ours)" \
+        INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="skip_double_fail" \
+        run_method "6/6 [Gemma3-1B] PureOn-Gated (Ours: skip TW&SW)" \
         "$TEACHER_GEMMA3_NAME" "$TEACHER_GEMMA3" "$CKPT_NAME_GEMMA3_1B" "$CKPT_GEMMA3_1B" "$DATA_DIR_GEMMA3_1B" \
-        "$SCRIPT_GEMMA3" "$BASE_PATH/results/rivad-3/${CKPT_NAME_GEMMA3_1B}/${V2X2_TAG}" "$EVAL_TASK" "$@"
-
-    if [[ "$INCLUDE_ABLATIONS" == 1 ]]; then
-        FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-            INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-            run_method "[Gemma3-1B] On-only" \
-            "$TEACHER_GEMMA3_NAME" "$TEACHER_GEMMA3" "$CKPT_NAME_GEMMA3_1B" "$CKPT_GEMMA3_1B" "$DATA_DIR_GEMMA3_1B" \
-            "$SCRIPT_GEMMA3" "$BASE_PATH/results/rivad-3/${CKPT_NAME_GEMMA3_1B}/ablation_on_only_${RUN_TAG}" "$EVAL_TASK" "$@"
-    fi
+        "$SCRIPT_GEMMA3" "$BASE_PATH/results/rivad-3/${CKPT_NAME_GEMMA3_1B}/${PUREON_SKIP_TAG}" "$EVAL_TASK" "$@"
 fi

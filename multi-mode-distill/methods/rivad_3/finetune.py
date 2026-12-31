@@ -439,9 +439,10 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "tw_sc_priv": 0,
             "tw_sw_priv": 0,
         }
-        if (is_instance_3regime and args.instance_student_criterion == "verifier_2x2")
+        if (is_instance_3regime and args.instance_student_criterion in ("verifier_2x2", "pure_on_gated"))
         else None
     )
+    total_skipped_samples = 0
     teacher_correct_flags = None
     teacher_verify_stats = None
     trust_threshold = None
@@ -782,7 +783,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         block_idx += 1
 
     def _run_instance_3regime_block(block_steps: int):
-        nonlocal completed_steps, block_idx, log_loss_sum, log_micro_count, log_time
+        nonlocal completed_steps, block_idx, log_loss_sum, log_micro_count, log_time, total_skipped_samples
 
         if block_steps <= 0:
             return
@@ -818,6 +819,10 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         if regime_cell_counts is not None and isinstance(cell_counts, dict):
             for ck in regime_cell_counts:
                 regime_cell_counts[ck] += int(cell_counts.get(ck, 0))
+        tw_sw_skipped = int(gen_stats.get("tw_sw_skipped") or 0)
+        dropped_teacher_wrong = int(gen_stats.get("dropped_teacher_wrong") or 0)
+        resampled_pad = int(gen_stats.get("resampled_pad") or 0)
+        total_skipped_samples += tw_sw_skipped + dropped_teacher_wrong
 
         dominant_mode = max(MODES, key=lambda m: (rc[m], -MODES.index(m)))
         block_counts[dominant_mode] += 1
@@ -838,6 +843,9 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "student_valid_rate": float(gen_stats["student_valid_rate"]),
             "student_correct_rate": gen_stats.get("student_correct_rate"),
             "cell_counts": cell_counts,
+            "tw_sw_skipped": tw_sw_skipped,
+            "dropped_teacher_wrong": dropped_teacher_wrong,
+            "resampled_pad": resampled_pad,
             "truncation_rate": float(gen_stats["truncation_rate"]),
             "avg_response_tokens": float(gen_stats["avg_response_tokens"]),
             "avg_context_tokens": float(gen_stats["avg_context_tokens"]),
@@ -861,6 +869,13 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 f" | cells=(tc_sc={cell_counts['tc_sc']},tc_sw_on={cell_counts['tc_sw_on']},"
                 f"tc_sw_off={cell_counts['tc_sw_off']},tw_sc={cell_counts['tw_sc_priv']},tw_sw={cell_counts['tw_sw_priv']})"
             )
+        skip_part = ""
+        if tw_sw_skipped > 0:
+            skip_part += f" | skip_tw_sw={tw_sw_skipped}"
+        if dropped_teacher_wrong > 0:
+            skip_part += f" | drop_tw={dropped_teacher_wrong}"
+        if resampled_pad > 0:
+            skip_part += f" | pad={resampled_pad}"
         summary_line = (
             f"{gen_stats['mode']} | block: {block_idx} | step: {completed_steps}"
             f" | w=(off={rw['off_policy']:.3f}, priv={rw['self_distill']:.3f}, on={rw['on_policy']:.3f})"
@@ -869,6 +884,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             f" | trunc={100.0 * gen_stats['truncation_rate']:.1f}%"
             f"{nll_part}"
             f"{v2x2_part}"
+            f"{skip_part}"
             f" | avg_tok={gen_stats['avg_response_tokens']:.1f}"
             f" | ctx_tok={gen_stats['avg_context_tokens']:.1f}"
         )
@@ -1054,6 +1070,9 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "student_valid_rate": float(gen_stats["student_valid_rate"]),
             "student_correct_rate": gen_stats.get("student_correct_rate"),
             "cell_counts": cell_counts,
+            "tw_sw_skipped": tw_sw_skipped,
+            "dropped_teacher_wrong": dropped_teacher_wrong,
+            "resampled_pad": resampled_pad,
             "truncation_rate": float(gen_stats["truncation_rate"]),
             "end_global_step": int(completed_steps),
             "epoch": int(canonical_stream.epoch),
@@ -1329,6 +1348,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "bridge_gamma": float(args.bridge_gamma),
             "bridge_eps": float(args.bridge_eps),
             "instance_student_criterion": args.instance_student_criterion,
+            "instance_teacher_wrong_policy": args.instance_teacher_wrong_policy,
             "instance_trust_kappa": float(args.instance_trust_kappa),
             "instance_keep_student_rollout": bool(args.instance_keep_student_rollout),
             "instance_allow_priv_sft_fallback": bool(args.instance_allow_priv_sft_fallback),
@@ -1343,6 +1363,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             "trust_region_calibration": trust_calibration_stats,
             "regime_sample_counts": regime_sample_counts if is_instance_3regime else None,
             "regime_cell_counts": regime_cell_counts,
+            "total_skipped_samples": int(total_skipped_samples) if is_instance_3regime else None,
             "hard_switch": bool(args.hard_switch),
             "disable_bridge_gate": bool(args.disable_bridge_gate),
             "uniform_mix": bool(args.uniform_mix),

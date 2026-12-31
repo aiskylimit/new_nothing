@@ -48,6 +48,7 @@ SEED="${SEED:-42}"
 # RIVAD-3 bridge decomposition & instance_3regime routing scheduler
 ROUTING_STRATEGY="${ROUTING_STRATEGY:-bridge}"
 INSTANCE_STUDENT_CRITERION="${INSTANCE_STUDENT_CRITERION:-teacher_nll}"
+INSTANCE_TEACHER_WRONG_POLICY="${INSTANCE_TEACHER_WRONG_POLICY:-skip_double_fail}"
 INSTANCE_TRUST_KAPPA="${INSTANCE_TRUST_KAPPA:-2.0}"
 INSTANCE_KEEP_STUDENT_ROLLOUT="${INSTANCE_KEEP_STUDENT_ROLLOUT:-0}"
 INSTANCE_ALLOW_PRIV_SFT_FALLBACK="${INSTANCE_ALLOW_PRIV_SFT_FALLBACK:-0}"
@@ -108,6 +109,8 @@ elif [[ "$ROUTING_STRATEGY" == instance_3regime ]]; then
         MODE_TAG="sel_onpriv_b${BLOCK_SIZE}_${INSTANCE_PRIV_CONTEXT_MODE}"
     elif [[ "$INSTANCE_DISABLE_PRIVILEGED" == 1 ]]; then
         MODE_TAG="inst2r_b${BLOCK_SIZE}_nopriv"
+    elif [[ "$INSTANCE_STUDENT_CRITERION" == pure_on_gated ]]; then
+        MODE_TAG="pureon_${INSTANCE_TEACHER_WRONG_POLICY}_b${BLOCK_SIZE}_${INSTANCE_PRIV_CONTEXT_MODE}"
     elif [[ "$INSTANCE_STUDENT_CRITERION" == verifier_2x2 ]]; then
         MODE_TAG="v2x2_b${BLOCK_SIZE}_${INSTANCE_PRIV_CONTEXT_MODE}"
     else
@@ -139,6 +142,7 @@ OPTS=(
     --type kd --do-sample
     --routing-strategy "$ROUTING_STRATEGY"
     --instance-student-criterion "$INSTANCE_STUDENT_CRITERION"
+    --instance-teacher-wrong-policy "$INSTANCE_TEACHER_WRONG_POLICY"
     --instance-trust-kappa "$INSTANCE_TRUST_KAPPA"
     --instance-priv-context-mode "$INSTANCE_PRIV_CONTEXT_MODE"
     --instance-teacher-verify-workers "$INSTANCE_TEACHER_VERIFY_WORKERS"
