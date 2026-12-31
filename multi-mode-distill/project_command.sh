@@ -12,7 +12,7 @@ export DATA_SUBSET="${DATA_SUBSET:-math_boxed}"
 export VERIFY_WITH_SFT="${VERIFY_WITH_SFT:-0}"
 export ATTACH_SFT_ORIGINAL_RESPONSE="${ATTACH_SFT_ORIGINAL_RESPONSE:-1}"
 export SELF_DISTILL_CONTEXT_SOURCE="${SELF_DISTILL_CONTEXT_SOURCE:-original_response}"
-export CUDA_DEVICES="${CUDA_DEVICES:-0,1,2,3,4,5,6,7}"
+export CUDA_DEVICES="${CUDA_DEVICES:-3,4,5,6}"
 export SEED="${SEED:-42}"
 
 # Mode: train (default: 4 Verifier-2x2 runs across 4 model pairs, 15k longest data, MAX_LENGTH=1536), eval_7task, or eval_base.
@@ -23,9 +23,9 @@ export STAGE_FILTER="${STAGE_FILTER:-all}"
 export INCLUDE_ABLATIONS="${INCLUDE_ABLATIONS:-0}"
 export EVAL_DIR_NAME="${EVAL_DIR_NAME:-evaluation_7task_k5}"
 
-# Shared training configuration (global batch size = 64).
+# Shared training configuration (global batch size = 4 * 4 * 4 = 64).
 export BATCH_SIZE="${BATCH_SIZE:-4}"
-export GRAD_ACC="${GRAD_ACC:-2}"
+export GRAD_ACC="${GRAD_ACC:-4}"
 export EVAL_BATCH_SIZE="${EVAL_BATCH_SIZE:-16}"
 export LR="${LR:-2e-5}"
 export EPOCHS="${EPOCHS:-2}"
