@@ -30,5 +30,5 @@
 --hf Qwen/Qwen2.5-0.5B-Instruct /mnt/local/@PROJECT@/multi-mode-distill/models/Qwen/Qwen2.5-0.5B-Instruct
 --hf google/gemma-2-9b-it /mnt/local/@PROJECT@/multi-mode-distill/models/google_gemma-2-9b-it
 --hf google/gemma-2-2b-it /mnt/local/@PROJECT@/multi-mode-distill/models/google_gemma-2-2b-it
---hf google/gemma-3-1b-it /mnt/local/@PROJECT@/multi-mode-distill/models/google_gemma-3-1b-it
+--hf google/gemma-3-1b-pt /mnt/local/@PROJECT@/multi-mode-distill/models/google_gemma-3-1b-pt
 --hf google/gemma-3-4b-it /mnt/local/@PROJECT@/multi-mode-distill/models/google_gemma-3-4b-it
