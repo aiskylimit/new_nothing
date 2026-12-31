@@ -94,17 +94,29 @@ class Encoder(object):
             messages.append({"role": "system", "content": line["system_prompt"]})
         messages.append({"role": "user", "content": raw_prompt})
         
-        prompt_str = Encoder.tokenizer.apply_chat_template(
-            messages, 
-            tokenize=False, 
-            add_generation_prompt=True
-        )
-        # Insert teacher-only context inside the user turn, before the assistant header.
-        privileged_prompt = Encoder.tokenizer.apply_chat_template(
-            messages[:-1] + [{"role": "user", "content": raw_prompt + "{privileged_context}"}],
-            tokenize=False,
-            add_generation_prompt=True,
-        )
+        if getattr(Encoder.tokenizer, "chat_template", None):
+            prompt_str = Encoder.tokenizer.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=True
+            )
+            # Insert teacher-only context inside the user turn, before the assistant header.
+            privileged_prompt = Encoder.tokenizer.apply_chat_template(
+                messages[:-1] + [{"role": "user", "content": raw_prompt + "{privileged_context}"}],
+                tokenize=False,
+                add_generation_prompt=True,
+            )
+        else:
+            prompt_str = "\n\n".join(msg["content"] for msg in messages)
+            privileged_prompt = "\n\n".join(
+                [msg["content"] for msg in messages[:-1]] + [raw_prompt + "{privileged_context}"]
+            )
+            bos = getattr(Encoder.tokenizer, "bos_token", None) or ""
+            if bos:
+                if not prompt_str.startswith(bos):
+                    prompt_str = bos + prompt_str
+                if not privileged_prompt.startswith(bos):
+                    privileged_prompt = bos + privileged_prompt
 
         # Tokenize the two causal segments independently. Tokenizing their text
         # concatenation can create a BPE token across the boundary, making the

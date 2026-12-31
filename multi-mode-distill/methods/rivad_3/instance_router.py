@@ -30,6 +30,7 @@ from methods.rivad.on_policy import _clip_text, _extract_base_sample
 from methods.rivad.scheduler import teacher_batch_for_response
 from methods.rivad.self_distill import render_context_prompt
 from methods.rivad_3.arguments import DEFAULT_ANSWER_HINT_TEMPLATE, MODES
+from methods.rivad_3.pad_loss import pad_opd_loss
 from methods.rivad_3.self_distill import _fit_reference_prompt, select_context_step_indices
 from tools.ensure_math_boxed import extract_last_boxed
 from tools.verify_teacher_ultrainteract import (
@@ -1056,23 +1057,41 @@ def compute_mixed_regime_loss(
     student_meta_label: torch.Tensor,
     row_modes: list[str],
     epoch: int = 0,
-) -> torch.Tensor:
+    return_metrics: bool = False,
+):
     """Compute exact KD loss for a mixed-regime microbatch.
 
-    Uses a single vectorized `get_distil_loss` call when `self_distill` shares the
-    same loss type as `on_policy`/`off_policy`; otherwise computes the exact
-    token-weighted average across subsets.
+    Uses a single vectorized call when `self_distill` shares the same loss type
+    as `on_policy`/`off_policy` (including `pad_opd`); otherwise computes the
+    exact token-weighted average across subsets.
     """
     base_loss_type = resolve_loss_type(args, mode="on_policy")
     priv_loss_type = resolve_loss_type(args, mode="self_distill")
-    if priv_loss_type == base_loss_type:
-        return get_distil_loss(
+    seq_lens_all = [int(x) for x in (student_meta_label != -100).sum(dim=-1).tolist()]
+
+    def _eval_subset(l_type, s_log, t_log, r_lab, mode_name, s_lens):
+        if l_type == "pad_opd":
+            return pad_opd_loss(
+                s_log,
+                t_log,
+                r_lab,
+                s_lens,
+                args,
+                return_metrics=return_metrics,
+            )
+        loss_val = get_distil_loss(
             args,
-            teacher_logits,
-            {"label": response_labels},
-            student_logits,
-            mode="on_policy",
+            t_log,
+            {"label": r_lab},
+            s_log,
+            mode=mode_name,
             epoch=epoch,
+        )
+        return (loss_val, None) if return_metrics else loss_val
+
+    if priv_loss_type == base_loss_type:
+        return _eval_subset(
+            base_loss_type, student_logits, teacher_logits, response_labels, "on_policy", seq_lens_all
         )
 
     supervised = student_meta_label != -100
@@ -1090,40 +1109,44 @@ def compute_mixed_regime_loss(
     n_priv = int(tok_is_priv.sum().item())
     n_base = int(tok_is_priv.numel()) - n_priv
     if n_priv == 0:
-        return get_distil_loss(
-            args,
-            teacher_logits,
-            {"label": response_labels},
-            student_logits,
-            mode="on_policy",
-            epoch=epoch,
+        return _eval_subset(
+            base_loss_type, student_logits, teacher_logits, response_labels, "on_policy", seq_lens_all
         )
     if n_base == 0:
-        return get_distil_loss(
-            args,
-            teacher_logits,
-            {"label": response_labels},
-            student_logits,
-            mode="self_distill",
-            epoch=epoch,
+        return _eval_subset(
+            priv_loss_type, student_logits, teacher_logits, response_labels, "self_distill", seq_lens_all
         )
 
-    priv_loss = get_distil_loss(
-        args,
-        teacher_logits[tok_is_priv],
-        {"label": response_labels[tok_is_priv]},
-        student_logits[tok_is_priv],
-        mode="self_distill",
-        epoch=epoch,
-    )
+    priv_lens = [L for L, m in zip(seq_lens_all, row_modes) if m == "self_distill"]
+    base_lens = [L for L, m in zip(seq_lens_all, row_modes) if m != "self_distill"]
     tok_is_base = ~tok_is_priv
-    base_loss = get_distil_loss(
-        args,
-        teacher_logits[tok_is_base],
-        {"label": response_labels[tok_is_base]},
-        student_logits[tok_is_base],
-        mode="on_policy",
-        epoch=epoch,
+
+    priv_res = _eval_subset(
+        priv_loss_type,
+        student_logits[tok_is_priv],
+        teacher_logits[tok_is_priv],
+        response_labels[tok_is_priv],
+        "self_distill",
+        priv_lens,
     )
+    base_res = _eval_subset(
+        base_loss_type,
+        student_logits[tok_is_base],
+        teacher_logits[tok_is_base],
+        response_labels[tok_is_base],
+        "on_policy",
+        base_lens,
+    )
+
     total = float(n_priv + n_base)
-    return (priv_loss * n_priv + base_loss * n_base) / total
+    if return_metrics:
+        priv_loss, priv_m = priv_res
+        base_loss, base_m = base_res
+        loss = (priv_loss * n_priv + base_loss * n_base) / total
+        merged_m = priv_m if priv_m is not None else base_m
+        if priv_m is not None and base_m is not None:
+            merged_m = {
+                k: (priv_m[k] * n_priv + base_m[k] * n_base) / total for k in priv_m
+            }
+        return loss, merged_m
+    return (priv_res * n_priv + base_res * n_base) / total

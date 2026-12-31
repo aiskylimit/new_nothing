@@ -30,12 +30,14 @@ PREFERRED_MODEL_ORDER = (
     "qwen2.5-1.5B-Instruct",
     "qwen2.5-1.5B",
     "qwen2.5-0.5B-Instruct",
+    "gemma-3-1b-pt",
     "gemma-3-1b-it",
 )
 
 METHOD_PATTERNS: tuple[tuple[str, str, int], ...] = (
     ("base_model", "Base (Untrained)", 0),
     ("ablation_off_only", "Off-only", 10),
+    ("ablation_on_only_b1", "Stepwise On-only (b1)", 22),
     ("ablation_on_only", "On-only", 20),
     ("ablation_pureon_drop_tw", "Filtered-Teacher On-only", 25),
     ("ablation_priv_teacher_only", "Priv-Teacher-only", 30),
@@ -44,15 +46,21 @@ METHOD_PATTERNS: tuple[tuple[str, str, int], ...] = (
     ("ablation_tr2r", "2-Regime (no Priv)", 40),
     ("inst2r_", "2-Regime (no Priv)", 40),
     ("ablation_sel_onpriv", "Selective On+Priv", 50),
-    ("ablation_pureon_priv_all", "PureOn + PrivAll", 52),
-    ("pureon_skip_df", "PureOn-Gated (Ours)", 53),
-    ("v2x2_", "Verifier-2x2 (Ours)", 55),
+    ("ablation_pad_opd_nopriv", "PAD-OPD w/o Priv", 51),
+    ("ablation_pad_opd_noprefix", "PAD-OPD w/o Prefix-Trust", 52),
+    ("ablation_pad_opd_nopiv", "PAD-OPD w/o Pivotal+SeqNorm", 53),
+    ("ablation_pad_opd_noadapt", "PAD-OPD w/o Adaptive-Div", 54),
+    ("ablation_pad_opd_skip_df", "PAD-OPD + Skip-DF", 55),
+    ("pad_opd_priv_all", "PAD-OPD + PrivAll (Ours)", 56),
+    ("ablation_pureon_priv_all", "PureOn + PrivAll", 57),
+    ("pureon_skip_df", "PureOn-Gated (Ours)", 58),
+    ("v2x2_", "Verifier-2x2 (Ours)", 59),
     ("tr3r_", "3-Regime Trust-Region", 60),
     ("inst3r_", "3-Regime Instance", 65),
     ("bridge_", "Bridge", 70),
 )
 
-_RUN_TAG_RE = re.compile(r"(k\d+_len\d+|len\d+)")
+_RUN_TAG_RE = re.compile(r"(e\d+_k\d+_len\d+|k\d+_len\d+|len\d+)")
 
 
 def _parse_csv(raw: str) -> list[str]:

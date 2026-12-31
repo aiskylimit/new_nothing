@@ -11,6 +11,8 @@ from methods.csd.loss import CSD_MODES
 from methods.distillm.loss import DISTILLM_LOSS_TYPES
 from methods.rivad.losses import DISTILL_LOSS_TYPES
 
+RIVAD3_DISTILL_LOSS_TYPES = tuple(DISTILL_LOSS_TYPES) + ("pad_opd",)
+
 MODES = ("off_policy", "self_distill", "on_policy")
 DEFAULT_ANSWER_HINT_TEMPLATE = (
     "\n\n[Internal reference: the verified final answer is \\boxed{{{answer}}}. "
@@ -262,16 +264,27 @@ def add_rivad3_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     )
     group.add_argument(
         "--distill-loss-type",
-        choices=list(DISTILL_LOSS_TYPES),
+        choices=list(RIVAD3_DISTILL_LOSS_TYPES),
         default="srkl",
-        help="Training distillation loss operator for off_policy/on_policy (self_distill uses --self-distill-loss-type, default fkl)",
+        help="Training distillation loss operator for off_policy/on_policy (self_distill uses --self-distill-loss-type)",
     )
     group.add_argument(
         "--self-distill-loss-type",
-        choices=list(DISTILL_LOSS_TYPES),
+        choices=list(RIVAD3_DISTILL_LOSS_TYPES),
         default="srkl",
         help="Training distillation loss operator for self_distill mode (default: srkl)",
     )
+    group.add_argument("--pad-prefix-margin", type=float, default=1.5)
+    group.add_argument("--pad-prefix-beta", type=float, default=10.0)
+    group.add_argument("--pad-prefix-min-weight", type=float, default=0.05)
+    group.add_argument("--pad-pivotal-eta", type=float, default=1.0)
+    group.add_argument("--pad-entropy-quantile", type=float, default=0.75)
+    group.add_argument("--pad-entropy-temp", type=float, default=0.5)
+    group.add_argument("--pad-loss-chunk-tokens", type=int, default=512)
+    group.add_argument("--pad-disable-prefix-trust", action="store_true", default=False)
+    group.add_argument("--pad-disable-pivotal", action="store_true", default=False)
+    group.add_argument("--pad-disable-seq-norm", action="store_true", default=False)
+    group.add_argument("--pad-disable-adaptive-div", action="store_true", default=False)
     group.add_argument("--amid-div-name", type=str, default="ab", choices=["fkl", "rkl", "ab"])
     group.add_argument("--amid-div-order", type=str, default="pr", choices=["pr", "qr", "rp", "rq"])
     group.add_argument("--amid-alpha", type=float, default=-5.0)
@@ -416,14 +429,29 @@ def validate_rivad3_args(args):
         raise ValueError("--distill-top-k must be >= 2")
     if not math.isfinite(args.distill_temperature) or args.distill_temperature <= 0:
         raise ValueError("--distill-temperature must be finite and > 0")
-    if args.distill_loss_type not in DISTILL_LOSS_TYPES:
+    if args.distill_loss_type not in RIVAD3_DISTILL_LOSS_TYPES:
         raise ValueError(
-            f"Unsupported --distill-loss-type {args.distill_loss_type!r}; choose from {DISTILL_LOSS_TYPES}"
+            f"Unsupported --distill-loss-type {args.distill_loss_type!r}; choose from {RIVAD3_DISTILL_LOSS_TYPES}"
         )
-    if args.self_distill_loss_type is not None and args.self_distill_loss_type not in DISTILL_LOSS_TYPES:
+    if args.self_distill_loss_type is not None and args.self_distill_loss_type not in RIVAD3_DISTILL_LOSS_TYPES:
         raise ValueError(
-            f"Unsupported --self-distill-loss-type {args.self_distill_loss_type!r}; choose from {DISTILL_LOSS_TYPES}"
+            f"Unsupported --self-distill-loss-type {args.self_distill_loss_type!r}; choose from {RIVAD3_DISTILL_LOSS_TYPES}"
         )
+
+    if not math.isfinite(args.pad_prefix_margin) or args.pad_prefix_margin < 0.0:
+        raise ValueError("--pad-prefix-margin must be finite and >= 0")
+    if not math.isfinite(args.pad_prefix_beta) or args.pad_prefix_beta <= 0.0:
+        raise ValueError("--pad-prefix-beta must be finite and > 0")
+    if not math.isfinite(args.pad_prefix_min_weight) or not (0.0 < args.pad_prefix_min_weight <= 1.0):
+        raise ValueError("--pad-prefix-min-weight must be finite and in (0, 1]")
+    if not math.isfinite(args.pad_pivotal_eta) or args.pad_pivotal_eta < 0.0:
+        raise ValueError("--pad-pivotal-eta must be finite and >= 0")
+    if not math.isfinite(args.pad_entropy_quantile) or not (0.0 <= args.pad_entropy_quantile <= 1.0):
+        raise ValueError("--pad-entropy-quantile must be finite and in [0, 1]")
+    if not math.isfinite(args.pad_entropy_temp) or args.pad_entropy_temp <= 0.0:
+        raise ValueError("--pad-entropy-temp must be finite and > 0")
+    if args.pad_loss_chunk_tokens < 0:
+        raise ValueError("--pad-loss-chunk-tokens must be >= 0")
 
     active_losses = {args.distill_loss_type}
     if args.self_distill_loss_type is not None:
@@ -435,7 +463,7 @@ def validate_rivad3_args(args):
             raise ValueError("--amid-alpha must be finite and <= 1.0")
     if "csd" in active_losses and args.csd_mode not in CSD_MODES:
         raise ValueError(f"Unsupported --csd-mode {args.csd_mode!r}; choose from {CSD_MODES}")
-    if active_losses & {"distillm", "sfkl", "srkl"}:
+    if active_losses & {"distillm", "sfkl", "srkl", "pad_opd"}:
         if not math.isfinite(args.skew_alpha) or not (0.0 <= args.skew_alpha < 1.0):
             raise ValueError("--skew-alpha must be finite and in [0, 1)")
     if "distillm" in active_losses:
@@ -471,7 +499,8 @@ def validate_rivad3_args(args):
             raise ValueError("Batch size, gradient accumulation and log interval must be positive")
 
     checkpoint_milestones(1, getattr(args, "save_fractions", None))
-    args.eval_interval = args.block_size
+    if args.eval_interval is None or args.eval_interval <= 0 or args.eval_interval == 1000:
+        args.eval_interval = args.block_size if args.block_size >= 10 else 50
     return args
 
 

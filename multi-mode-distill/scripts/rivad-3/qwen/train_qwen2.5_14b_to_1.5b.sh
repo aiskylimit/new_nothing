@@ -241,9 +241,27 @@ if [[ "$DISTILL_LOSS_TYPE" == distillm || "$SELF_DISTILL_LOSS_TYPE" == distillm 
     if [[ "${DISTILLM_LOSS_TYPE:-srkl}" == jsd ]]; then
         OPTS+=(--jsd-lam "${JSD_LAM:-0.1}")
     fi
-elif [[ "$DISTILL_LOSS_TYPE" == sfkl || "$DISTILL_LOSS_TYPE" == srkl \
-    || "$SELF_DISTILL_LOSS_TYPE" == sfkl || "$SELF_DISTILL_LOSS_TYPE" == srkl ]]; then
+elif [[ "$DISTILL_LOSS_TYPE" == sfkl || "$DISTILL_LOSS_TYPE" == srkl || "$DISTILL_LOSS_TYPE" == pad_opd \
+    || "$SELF_DISTILL_LOSS_TYPE" == sfkl || "$SELF_DISTILL_LOSS_TYPE" == srkl || "$SELF_DISTILL_LOSS_TYPE" == pad_opd ]]; then
     OPTS+=(--skew-alpha "${SKEW_ALPHA:-0.1}")
+fi
+if [[ -n "${EVAL_INTERVAL:-}" ]]; then
+    OPTS+=(--eval-interval "$EVAL_INTERVAL")
+fi
+if [[ "$DISTILL_LOSS_TYPE" == pad_opd || "$SELF_DISTILL_LOSS_TYPE" == pad_opd ]]; then
+    OPTS+=(
+        --pad-prefix-margin "${PAD_PREFIX_MARGIN:-1.5}"
+        --pad-prefix-beta "${PAD_PREFIX_BETA:-10.0}"
+        --pad-prefix-min-weight "${PAD_PREFIX_MIN_WEIGHT:-0.05}"
+        --pad-pivotal-eta "${PAD_PIVOTAL_ETA:-1.0}"
+        --pad-entropy-quantile "${PAD_ENTROPY_QUANTILE:-0.75}"
+        --pad-entropy-temp "${PAD_ENTROPY_TEMP:-0.5}"
+        --pad-loss-chunk-tokens "${PAD_LOSS_CHUNK_TOKENS:-512}"
+    )
+    [[ "${PAD_DISABLE_PREFIX_TRUST:-0}" == 1 ]] && OPTS+=(--pad-disable-prefix-trust)
+    [[ "${PAD_DISABLE_PIVOTAL:-0}" == 1 ]] && OPTS+=(--pad-disable-pivotal)
+    [[ "${PAD_DISABLE_SEQ_NORM:-0}" == 1 ]] && OPTS+=(--pad-disable-seq-norm)
+    [[ "${PAD_DISABLE_ADAPTIVE_DIV:-0}" == 1 ]] && OPTS+=(--pad-disable-adaptive-div)
 fi
 
 export NCCL_DEBUG="${NCCL_DEBUG:-WARN}"

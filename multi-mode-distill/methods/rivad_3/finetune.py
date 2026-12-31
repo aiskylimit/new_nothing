@@ -23,7 +23,7 @@ from common.modeling import (
 from common.sampler import SampleGenerator
 from common.utils import get_tokenizer, initialize, print_args, print_rank, save_rank
 from data_utils.lm_datasets import LMTrainDataset
-from methods.rivad.losses import align_response_logits, get_distil_loss
+from methods.rivad.losses import align_response_logits, get_distil_loss, resolve_loss_type
 from methods.rivad.on_policy import (
     PromptCursor,
     StudentGenBlockDataset,
@@ -47,6 +47,7 @@ from methods.rivad_3.instance_router import (
     filter_train_dataset_longest_k,
     verify_dataset_teacher_correctness,
 )
+from methods.rivad_3.pad_loss import pad_opd_loss
 from methods.rivad_3.self_distill import (
     ema_update_reference_model,
     make_reference_model,
@@ -525,10 +526,12 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
 
     log_loss_sum = torch.zeros(2, dtype=torch.float64, device=device)  # [loss, context_tokens]
     log_micro_count = 0
+    log_pad_sum = {"mean_prefix_w": 0.0, "decayed_frac": 0.0, "mean_lam": 0.0, "mean_H": 0.0}
+    log_pad_count = 0
     log_time = 0.0
 
     def _run_mixed_block(step_plan: list[str], decision_log: dict):
-        nonlocal completed_steps, block_idx, reference_eval_step, log_loss_sum, log_micro_count, log_time
+        nonlocal completed_steps, block_idx, reference_eval_step, log_loss_sum, log_micro_count, log_pad_count, log_time
 
         step_alloc = {m: step_plan.count(m) for m in MODES}
         block_steps = len(step_plan)
@@ -574,7 +577,13 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 f" | truncated: {gen_stats['truncated']} ({100.0 * gen_stats['truncation_rate']:.1f}%)"
                 f" | avg_resp_tok: {gen_stats['avg_response_tokens']:.1f}"
             )
-            print_rank(msg)
+            if (
+                args.block_size >= args.log_interval
+                or block_idx == 0
+                or (completed_steps + block_steps) % args.log_interval == 0
+                or (completed_steps + block_steps) >= args.total_iters
+            ):
+                print_rank(msg)
             save_rank(msg, os.path.join(args.save, "log.txt"))
 
             micro_samples_per_step = args.batch_size * args.gradient_accumulation_steps
@@ -673,14 +682,26 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                     teacher_outputs.logits,
                     t_no_model_batch["label"],
                 )
-                loss = get_distil_loss(
-                    args,
-                    teacher_logits,
-                    {"label": response_labels},
-                    student_logits,
-                    mode=step_mode,
-                    epoch=canonical_stream.epoch,
-                )
+                step_pad_m = None
+                if resolve_loss_type(args, mode=step_mode) == "pad_opd":
+                    seq_lens = [int(x) for x in (no_model_batch["label"] != -100).sum(dim=-1).tolist()]
+                    loss, step_pad_m = pad_opd_loss(
+                        student_logits,
+                        teacher_logits,
+                        response_labels,
+                        seq_lens,
+                        args,
+                        return_metrics=True,
+                    )
+                else:
+                    loss = get_distil_loss(
+                        args,
+                        teacher_logits,
+                        {"label": response_labels},
+                        student_logits,
+                        mode=step_mode,
+                        epoch=canonical_stream.epoch,
+                    )
 
                 finite = torch.isfinite(loss).long()
                 dist.all_reduce(finite, op=dist.ReduceOp.MIN)
@@ -710,6 +731,10 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 block_mode_loss_sum[step_mode] += reduced[0]
                 block_mode_micro[step_mode] += 1
                 log_micro_count += 1
+                if step_pad_m is not None:
+                    for pk in log_pad_sum:
+                        log_pad_sum[pk] += float(step_pad_m[pk])
+                    log_pad_count += 1
 
                 if torch.cuda.is_available():
                     torch.cuda.synchronize()
@@ -729,12 +754,22 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                     if global_step % args.log_interval == 0 or global_step == args.total_iters:
                         avg_loss = (log_loss_sum[0] / max(1, log_micro_count)).item()
                         avg_ctx = (log_loss_sum[1] / max(1, log_micro_count)).item()
+                        pad_part = ""
+                        if log_pad_count > 0:
+                            pad_part = (
+                                f" | pad_pw: {log_pad_sum['mean_prefix_w'] / log_pad_count:.3f}"
+                                f" | pad_dec: {100.0 * log_pad_sum['decayed_frac'] / log_pad_count:.1f}%"
+                                f" | pad_lam: {log_pad_sum['mean_lam'] / log_pad_count:.3f}"
+                            )
+                            for pk in log_pad_sum:
+                                log_pad_sum[pk] = 0.0
+                            log_pad_count = 0
                         log_str = (
                             f"train | epoch {canonical_stream.epoch:3d} | block {block_idx:3d}"
                             f" | global iter: {global_step:6d}/{args.total_iters:6d}"
                             f" | mode: {step_mode} | loss: {avg_loss:.6f}"
                             f" | lr: {lr_scheduler.get_last_lr()[0]:.4e}"
-                            f" | ctx_tok: {avg_ctx:.1f} | step time: {log_time:.2f}s"
+                            f" | ctx_tok: {avg_ctx:.1f}{pad_part} | step time: {log_time:.2f}s"
                         )
                         print_rank("*" * 100)
                         print_rank(log_str)
@@ -783,7 +818,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         block_idx += 1
 
     def _run_instance_3regime_block(block_steps: int):
-        nonlocal completed_steps, block_idx, log_loss_sum, log_micro_count, log_time, total_skipped_samples
+        nonlocal completed_steps, block_idx, log_loss_sum, log_micro_count, log_pad_count, log_time, total_skipped_samples
 
         if block_steps <= 0:
             return
@@ -889,8 +924,14 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             f" | ctx_tok={gen_stats['avg_context_tokens']:.1f}"
         )
         sched_log = "scheduler | " + json.dumps(decision_log, sort_keys=True, allow_nan=False)
-        print_rank(summary_line)
-        print_rank(sched_log)
+        if (
+            args.block_size >= args.log_interval
+            or block_idx == 0
+            or (completed_steps + block_steps) % args.log_interval == 0
+            or (completed_steps + block_steps) >= args.total_iters
+        ):
+            print_rank(summary_line)
+            print_rank(sched_log)
         if args.save and dp_rank == 0:
             save_rank(summary_line, os.path.join(args.save, "log.txt"))
             save_rank(sched_log, os.path.join(args.save, "log.txt"))
@@ -972,15 +1013,32 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                     teacher_logits_full,
                     t_no_model_batch["label"],
                 )
-                loss = compute_mixed_regime_loss(
-                    args,
-                    student_logits,
-                    teacher_logits,
-                    response_labels,
-                    no_model_batch["label"],
-                    row_modes,
-                    epoch=canonical_stream.epoch,
+                pad_active = (
+                    resolve_loss_type(args, mode="on_policy") == "pad_opd"
+                    or resolve_loss_type(args, mode="self_distill") == "pad_opd"
                 )
+                step_pad_m = None
+                if pad_active:
+                    loss, step_pad_m = compute_mixed_regime_loss(
+                        args,
+                        student_logits,
+                        teacher_logits,
+                        response_labels,
+                        no_model_batch["label"],
+                        row_modes,
+                        epoch=canonical_stream.epoch,
+                        return_metrics=True,
+                    )
+                else:
+                    loss = compute_mixed_regime_loss(
+                        args,
+                        student_logits,
+                        teacher_logits,
+                        response_labels,
+                        no_model_batch["label"],
+                        row_modes,
+                        epoch=canonical_stream.epoch,
+                    )
 
                 finite = torch.isfinite(loss).long()
                 dist.all_reduce(finite, op=dist.ReduceOp.MIN)
@@ -1006,6 +1064,10 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 block_mode_loss_sum[step_micro_dom] += reduced[0]
                 block_mode_micro[step_micro_dom] += 1
                 log_micro_count += 1
+                if step_pad_m is not None:
+                    for pk in log_pad_sum:
+                        log_pad_sum[pk] += float(step_pad_m[pk])
+                    log_pad_count += 1
 
                 if torch.cuda.is_available():
                     torch.cuda.synchronize()
@@ -1026,12 +1088,22 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                     if global_step % args.log_interval == 0 or global_step == args.total_iters:
                         avg_loss = (log_loss_sum[0] / max(1, log_micro_count)).item()
                         avg_ctx = (log_loss_sum[1] / max(1, log_micro_count)).item()
+                        pad_part = ""
+                        if log_pad_count > 0:
+                            pad_part = (
+                                f" | pad_pw: {log_pad_sum['mean_prefix_w'] / log_pad_count:.3f}"
+                                f" | pad_dec: {100.0 * log_pad_sum['decayed_frac'] / log_pad_count:.1f}%"
+                                f" | pad_lam: {log_pad_sum['mean_lam'] / log_pad_count:.3f}"
+                            )
+                            for pk in log_pad_sum:
+                                log_pad_sum[pk] = 0.0
+                            log_pad_count = 0
                         log_str = (
                             f"train | epoch {canonical_stream.epoch:3d} | block {block_idx:3d}"
                             f" | global iter: {global_step:6d}/{args.total_iters:6d}"
                             f" | mode: {gen_stats['mode']} | loss: {avg_loss:.6f}"
                             f" | lr: {lr_scheduler.get_last_lr()[0]:.4e}"
-                            f" | ctx_tok: {avg_ctx:.1f} | step time: {log_time:.2f}s"
+                            f" | ctx_tok: {avg_ctx:.1f}{pad_part} | step time: {log_time:.2f}s"
                         )
                         print_rank("*" * 100)
                         print_rank(log_str)
@@ -1113,7 +1185,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
 
             if is_instance_3regime:
                 block_steps = min(args.block_size, args.total_iters - completed_steps)
-                if completed_steps > 0:
+                if completed_steps > 0 and completed_steps % max(1, args.eval_interval) == 0:
                     eval_started = time.perf_counter()
                     if "dev" in dataset:
                         evaluate_dev_loss(
@@ -1169,7 +1241,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 seconds["bridge_eval"] += time.perf_counter() - eval_started
             elif args.uniform_mix:
                 block_steps = min(args.block_size, args.total_iters - completed_steps)
-                if completed_steps > 0:
+                if completed_steps > 0 and completed_steps % max(1, args.eval_interval) == 0:
                     eval_started = time.perf_counter()
                     if "dev" in dataset:
                         evaluate_dev_loss(
@@ -1220,7 +1292,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 stage_idx, block_mode, block_steps = _resolve_scheduled_block(
                     completed_steps, args.block_size, stage_plan
                 )
-                if completed_steps > 0:
+                if completed_steps > 0 and completed_steps % max(1, args.eval_interval) == 0:
                     eval_started = time.perf_counter()
                     if "dev" in dataset:
                         evaluate_dev_loss(
@@ -1252,7 +1324,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 }
             elif args.random_mode:
                 block_steps = min(args.block_size, args.total_iters - completed_steps)
-                if completed_steps > 0:
+                if completed_steps > 0 and completed_steps % max(1, args.eval_interval) == 0:
                     eval_started = time.perf_counter()
                     if "dev" in dataset:
                         evaluate_dev_loss(
@@ -1300,7 +1372,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                     append_json(os.path.join(args.save, "scheduler.jsonl"), decision_log)
             else:
                 block_steps = min(args.block_size, args.total_iters - completed_steps)
-                if completed_steps > 0:
+                if completed_steps > 0 and completed_steps % max(1, args.eval_interval) == 0:
                     eval_started = time.perf_counter()
                     if "dev" in dataset:
                         evaluate_dev_loss(
@@ -1385,6 +1457,20 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             ),
             "distill_loss_type": args.distill_loss_type,
             "self_distill_loss_type": args.self_distill_loss_type,
+            "pad_opd": {
+                "prefix_margin": float(args.pad_prefix_margin),
+                "prefix_beta": float(args.pad_prefix_beta),
+                "prefix_min_weight": float(args.pad_prefix_min_weight),
+                "pivotal_eta": float(args.pad_pivotal_eta),
+                "entropy_quantile": float(args.pad_entropy_quantile),
+                "entropy_temp": float(args.pad_entropy_temp),
+                "chunk_tokens": int(args.pad_loss_chunk_tokens),
+                "disable_prefix_trust": bool(args.pad_disable_prefix_trust),
+                "disable_pivotal": bool(args.pad_disable_pivotal),
+                "disable_seq_norm": bool(args.pad_disable_seq_norm),
+                "disable_adaptive_div": bool(args.pad_disable_adaptive_div),
+            },
+            "eval_interval": int(args.eval_interval),
             "privileged_source": args.privileged_source,
             "self_distill_context_drop_ratio": args.self_distill_context_drop_ratio,
             "self_distill_context_source": args.self_distill_context_source,
