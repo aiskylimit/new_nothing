@@ -1,3 +1,4 @@
+#d
 #datasets
 --url https://huggingface.co/datasets/VoCuc/UltraInteract-Infer/resolve/main/Qwen/Qwen2.5-14B-Instruct/generated_train.jsonl /mnt/local/@PROJECT@/multi-mode-distill/data/raw/Qwen/Qwen2.5-14B-Instruct/
 --url https://huggingface.co/datasets/VoCuc/UltraInteract-Infer/resolve/main/Qwen/Qwen3-4B-Instruct-2507/generated_train.jsonl /mnt/local/@PROJECT@/multi-mode-distill/data/raw/Qwen/Qwen3-4B-Instruct-2507/
