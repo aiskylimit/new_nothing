@@ -256,6 +256,7 @@ if [[ "$DISTILL_LOSS_TYPE" == pad_opd || "$SELF_DISTILL_LOSS_TYPE" == pad_opd ]]
         --pad-pivotal-eta "${PAD_PIVOTAL_ETA:-1.0}"
         --pad-entropy-quantile "${PAD_ENTROPY_QUANTILE:-0.75}"
         --pad-entropy-temp "${PAD_ENTROPY_TEMP:-0.5}"
+        --pad-entropy-gate "${PAD_ENTROPY_GATE:-onesided}"
         --pad-loss-chunk-tokens "${PAD_LOSS_CHUNK_TOKENS:-512}"
     )
     [[ "${PAD_DISABLE_PREFIX_TRUST:-0}" == 1 ]] && OPTS+=(--pad-disable-prefix-trust)

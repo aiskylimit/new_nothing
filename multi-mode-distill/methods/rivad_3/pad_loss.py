@@ -84,6 +84,7 @@ def _collect_token_stats(
     labels: torch.Tensor,
     skew_alpha: float,
     chunk_tokens: int,
+    compute_disc: bool = True,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Compute detached float32 (entropy, surprisal, ref_discrepancy) in bounded chunks."""
     n = s.shape[0]
@@ -107,8 +108,11 @@ def _collect_token_stats(
             ent = -torch.where(inf_mask, torch.zeros_like(log_p), p * safe_log_p).sum(dim=-1)
             surp = -safe_log_p.gather(dim=-1, index=lc.unsqueeze(-1)).squeeze(-1)
 
-            sfkl, srkl = _per_token_skewed_kls(sc, tc, skew_alpha=skew_alpha)
-            disc = 0.5 * (sfkl + srkl)
+            if compute_disc:
+                sfkl, srkl = _per_token_skewed_kls(sc, tc, skew_alpha=skew_alpha)
+                disc = 0.5 * (sfkl + srkl)
+            else:
+                disc = torch.zeros_like(ent)
 
             ent_parts.append(ent.clamp_min(0.0))
             surp_parts.append(surp.clamp_min(0.0))
@@ -140,6 +144,7 @@ def pad_opd_loss(
                 "decayed_frac": 0.0,
                 "mean_piv_w": 1.0,
                 "mean_lam": 0.0,
+                "active_lam_frac": 0.0,
                 "mean_H": 0.0,
             }
         return empty
@@ -156,6 +161,7 @@ def pad_opd_loss(
     eta = float(getattr(args, "pad_pivotal_eta", 1.0))
     ent_q = float(getattr(args, "pad_entropy_quantile", 0.75))
     ent_temp = float(getattr(args, "pad_entropy_temp", 0.5))
+    ent_gate = str(getattr(args, "pad_entropy_gate", "onesided") or "onesided").strip().lower()
     chunk_tokens = int(getattr(args, "pad_loss_chunk_tokens", 512))
 
     disable_prefix = bool(getattr(args, "pad_disable_prefix_trust", False))
@@ -172,6 +178,7 @@ def pad_opd_loss(
             response_labels.detach(),
             skew_alpha=skew_alpha,
             chunk_tokens=chunk_tokens,
+            compute_disc=not disable_pivotal,
         )
     else:
         ent = torch.zeros(n, dtype=torch.float32, device=device)
@@ -228,7 +235,13 @@ def pad_opd_loss(
         if not disable_adaptive_div:
             tau_h = torch.quantile(ent, ent_q)
             std_h = ent.std(unbiased=False).clamp_min(0.1) if n > 1 else ent.new_tensor(1.0)
-            lam = torch.sigmoid((ent - tau_h) / (std_h * max(1e-6, ent_temp)))
+            denom = std_h * max(1e-6, ent_temp)
+            if ent_gate == "onesided":
+                lam = torch.tanh((ent - tau_h).clamp_min(0.0) / denom)
+            elif ent_gate == "sigmoid":
+                lam = torch.sigmoid((ent - tau_h) / denom)
+            else:
+                raise ValueError(f"Unsupported pad_entropy_gate: {ent_gate!r}")
         else:
             lam = torch.zeros(n, dtype=torch.float32, device=device)
 
@@ -270,6 +283,7 @@ def pad_opd_loss(
         "decayed_frac": float((prefix_w < 0.5).float().mean().item()),
         "mean_piv_w": float(piv_w.mean().item()),
         "mean_lam": float(lam.mean().item()),
+        "active_lam_frac": float((lam > 0).float().mean().item()),
         "mean_H": float(ent.mean().item()),
     }
     return loss, metrics

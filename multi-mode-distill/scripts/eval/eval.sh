@@ -44,6 +44,7 @@ MATH_EVAL_TEMPERATURE="${MATH_EVAL_TEMPERATURE:-0.6}"
 MATH_EVAL_TOP_P="${MATH_EVAL_TOP_P:-0.95}"
 MATH_EVAL_SEED="${MATH_EVAL_SEED:-42}"
 MATH_PROMPT_STYLE="${MATH_PROMPT_STYLE:-ultrainteract}"
+EVAL_CHAT_TEMPLATE_MODEL_PATH="${EVAL_CHAT_TEMPLATE_MODEL_PATH:-}"
 LM_MATH_TASKS="${LM_MATH_TASKS-$TASK_GSM8K,$TASK_GSM_PLUS,$TASK_MINERVA}"
 EVAL_TASK="${1:-${EVAL_TASK:-run}}"
 
@@ -240,6 +241,9 @@ run_math_eval() {
     )
     if [[ -n "$MATH_PASS_KS" ]]; then
         cmd+=(--pass-ks "$MATH_PASS_KS")
+    fi
+    if [[ -n "$EVAL_CHAT_TEMPLATE_MODEL_PATH" ]]; then
+        cmd+=(--chat-template-model-path "$EVAL_CHAT_TEMPLATE_MODEL_PATH")
     fi
     if [[ "${DRY_RUN:-0}" == 1 ]]; then
         printf 'Command: '; printf '%q ' "${cmd[@]}"; printf '\n'

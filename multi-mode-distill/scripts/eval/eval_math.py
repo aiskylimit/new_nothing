@@ -811,6 +811,28 @@ def _is_transient_vllm_init_error(exc: BaseException) -> bool:
     return any(marker in message for marker in _TRANSIENT_VLLM_INIT_MARKERS)
 
 
+def _collect_eval_stop_token_ids(tokenizer: Any, use_chat_template: bool) -> list[int] | None:
+    """Include EOS and Gemma `<end_of_turn>` stop token IDs when chat templates are active."""
+    if not use_chat_template:
+        return None
+    vocab = tokenizer.get_vocab() if hasattr(tokenizer, "get_vocab") else {}
+    if "<end_of_turn>" not in vocab:
+        return None
+    stop_ids: list[int] = []
+    eos = getattr(tokenizer, "eos_token_id", None)
+    if isinstance(eos, int):
+        stop_ids.append(int(eos))
+    elif isinstance(eos, (list, tuple)):
+        for tok_id in eos:
+            if isinstance(tok_id, int) and int(tok_id) not in stop_ids:
+                stop_ids.append(int(tok_id))
+    eot_id = tokenizer.convert_tokens_to_ids("<end_of_turn>")
+    unk_id = getattr(tokenizer, "unk_token_id", None)
+    if isinstance(eot_id, int) and eot_id != unk_id and int(eot_id) not in stop_ids:
+        stop_ids.append(int(eot_id))
+    return stop_ids or None
+
+
 def _generate_on_single_gpu(
     gpu_id: str,
     prompts: list[str],
@@ -861,13 +883,16 @@ def _generate_on_single_gpu(
             )
             time.sleep(delay)
     assert llm is not None
-    sampling_params = SamplingParams(
-        n=config["k"],
-        temperature=config["temperature"],
-        top_p=config["top_p"],
-        max_tokens=config["max_gen_toks"],
-        seed=config["seed"],
-    )
+    sp_kwargs: dict[str, Any] = {
+        "n": config["k"],
+        "temperature": config["temperature"],
+        "top_p": config["top_p"],
+        "max_tokens": config["max_gen_toks"],
+        "seed": config["seed"],
+    }
+    if config.get("stop_token_ids"):
+        sp_kwargs["stop_token_ids"] = config["stop_token_ids"]
+    sampling_params = SamplingParams(**sp_kwargs)
     outputs = llm.generate(prompts, sampling_params, lora_request=lora_request)
     return [[candidate.text for candidate in item.outputs] for item in outputs]
 
@@ -1052,6 +1077,7 @@ def cmd_run(argv: list[str]) -> None:
     parser.add_argument("--top-p", type=float, default=0.95)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--prompt-style", default="ultrainteract", choices=["ultrainteract", "qwen-math"])
+    parser.add_argument("--chat-template-model-path", default="")
     parser.add_argument("--no-chat-template", action="store_true")
     args = parser.parse_args(argv)
 
@@ -1069,6 +1095,18 @@ def cmd_run(argv: list[str]) -> None:
     from transformers import AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(args.model_path)
+    chat_template_source = args.chat_template_model_path.strip()
+    if (
+        not args.no_chat_template
+        and not getattr(tokenizer, "chat_template", None)
+        and chat_template_source
+    ):
+        template_tok = AutoTokenizer.from_pretrained(chat_template_source)
+        if getattr(template_tok, "chat_template", None):
+            tokenizer.chat_template = template_tok.chat_template
+            print(f"[eval_math] Adopted chat_template from {chat_template_source}", flush=True)
+    effective_chat = (not args.no_chat_template) and bool(getattr(tokenizer, "chat_template", None))
+    stop_token_ids = _collect_eval_stop_token_ids(tokenizer, effective_chat)
 
     all_records: dict[str, list[dict[str, Any]]] = {}
     flat_prompts: list[str] = []
@@ -1097,6 +1135,7 @@ def cmd_run(argv: list[str]) -> None:
         "temperature": args.temperature,
         "top_p": args.top_p,
         "seed": args.seed,
+        "stop_token_ids": stop_token_ids,
     }
     raw_generations = generate_all(flat_prompts, config)
 
@@ -1112,7 +1151,12 @@ def cmd_run(argv: list[str]) -> None:
         tasks,
         all_records,
         all_generations,
-        {**config, "prompt_style": args.prompt_style, "use_chat_template": not args.no_chat_template},
+        {
+            **config,
+            "prompt_style": args.prompt_style,
+            "use_chat_template": not args.no_chat_template,
+            "chat_template_model_path": chat_template_source,
+        },
         pass_ks=pass_ks,
         grade_workers=args.grade_workers,
     )

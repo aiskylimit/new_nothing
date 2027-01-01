@@ -280,6 +280,7 @@ def add_rivad3_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     group.add_argument("--pad-pivotal-eta", type=float, default=1.0)
     group.add_argument("--pad-entropy-quantile", type=float, default=0.75)
     group.add_argument("--pad-entropy-temp", type=float, default=0.5)
+    group.add_argument("--pad-entropy-gate", type=str, choices=["onesided", "sigmoid"], default="onesided")
     group.add_argument("--pad-loss-chunk-tokens", type=int, default=512)
     group.add_argument("--pad-disable-prefix-trust", action="store_true", default=False)
     group.add_argument("--pad-disable-pivotal", action="store_true", default=False)

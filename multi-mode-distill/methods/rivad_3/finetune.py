@@ -1464,6 +1464,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 "pivotal_eta": float(args.pad_pivotal_eta),
                 "entropy_quantile": float(args.pad_entropy_quantile),
                 "entropy_temp": float(args.pad_entropy_temp),
+                "entropy_gate": str(args.pad_entropy_gate),
                 "chunk_tokens": int(args.pad_loss_chunk_tokens),
                 "disable_prefix_trust": bool(args.pad_disable_prefix_trust),
                 "disable_pivotal": bool(args.pad_disable_pivotal),
@@ -1514,6 +1515,14 @@ def main():
         if args.do_train and args.teacher_model_path:
             teacher_tokenizer = AutoTokenizer.from_pretrained(args.teacher_model_path)
             require_shared_vocabulary(tokenizer, teacher_tokenizer)
+            if not getattr(tokenizer, "chat_template", None) and getattr(
+                teacher_tokenizer, "chat_template", None
+            ):
+                tokenizer.chat_template = teacher_tokenizer.chat_template
+                print_rank(
+                    f"[rivad-3] Student tokenizer has no chat_template; "
+                    f"adopted teacher chat_template from {args.teacher_model_path}"
+                )
 
         dataset = prepare_dataset(args, tokenizer, teacher_tokenizer)
         if args.do_train:

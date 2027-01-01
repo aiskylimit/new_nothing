@@ -82,6 +82,12 @@ class Encoder(object):
         from transformers import AutoTokenizer
 
         Encoder.tokenizer = AutoTokenizer.from_pretrained(self.args.model_path)
+        if not getattr(Encoder.tokenizer, "chat_template", None) and getattr(
+            self.args, "teacher_model_path", None
+        ):
+            teacher_tok = AutoTokenizer.from_pretrained(self.args.teacher_model_path)
+            if getattr(teacher_tok, "chat_template", None):
+                Encoder.tokenizer.chat_template = teacher_tok.chat_template
 
     def encode(self, line):
         raw_prompt = get_raw_prompt(line, Encoder.tokenizer)
