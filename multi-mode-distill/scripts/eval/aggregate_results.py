@@ -30,13 +30,14 @@ PREFERRED_MODEL_ORDER = (
     "qwen2.5-1.5B-Instruct",
     "qwen2.5-1.5B",
     "qwen2.5-0.5B-Instruct",
-    "gemma-3-1b-pt",
     "gemma-3-1b-it",
+    "gemma-3-1b-pt",
 )
 
 METHOD_PATTERNS: tuple[tuple[str, str, int], ...] = (
     ("base_model", "Base (Untrained)", 0),
     ("ablation_off_only", "Off-only", 10),
+    ("ablation_on_only_b10", "On-only (b10)", 21),
     ("ablation_on_only_b1", "Stepwise On-only (b1)", 22),
     ("ablation_on_only", "On-only", 20),
     ("ablation_pureon_drop_tw", "Filtered-Teacher On-only", 25),
@@ -45,7 +46,11 @@ METHOD_PATTERNS: tuple[tuple[str, str, int], ...] = (
     ("ablation_self_only", "Self-only", 35),
     ("ablation_tr2r", "2-Regime (no Priv)", 40),
     ("inst2r_", "2-Regime (no Priv)", 40),
-    ("ablation_sel_onpriv", "Selective On+Priv", 49),
+    ("ablation_sel_onpriv", "Selective On+Priv", 45),
+    ("ablation_asym_pad_opd_nopriv", "Asym PAD-OPD w/o Priv", 46),
+    ("ablation_asym_pad_opd_skip_df", "Asym PAD-OPD + Skip-DF", 47),
+    ("ablation_asym_pad_opd_allseq", "Asym PAD-OPD All-Seq Prefix", 48),
+    ("asym_pad_opd_priv_all", "Asym PAD-OPD + PrivAll (Ours)", 49),
     ("ablation_clean_pad_opd_nopriv", "Clean PAD-OPD w/o Priv", 50),
     ("ablation_clean_pad_opd_noprefix", "Clean PAD-OPD w/o Prefix-Trust", 51),
     ("ablation_clean_pad_opd_noadapt", "Clean PAD-OPD w/o Adaptive-Div", 52),

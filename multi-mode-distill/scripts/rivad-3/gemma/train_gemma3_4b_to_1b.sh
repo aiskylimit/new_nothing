@@ -15,9 +15,9 @@ cd "$BASE_PATH"
 BASE_PATH="$PWD"
 ASSET_ROOT="${ASSET_ROOT:-/mnt/local/aiskylimit_new_nothing/multi-mode-distill}"
 
-CKPT_NAME="${CKPT_NAME:-gemma-3-1b-pt}"
+CKPT_NAME="${CKPT_NAME:-gemma-3-1b-it}"
 TEACHER_CKPT_NAME="${TEACHER_CKPT_NAME:-gemma-3-4b-it}"
-CKPT="${CKPT:-$ASSET_ROOT/models/google_gemma-3-1b-pt}"
+CKPT="${CKPT:-$ASSET_ROOT/models/google_gemma-3-1b-it}"
 TEACHER_CKPT="${TEACHER_CKPT:-$ASSET_ROOT/models/google_gemma-3-4b-it}"
 PROCESSED_DATA_ROOT="${PROCESSED_DATA_ROOT:-$ASSET_ROOT/processed_data/ultraInteract}"
 DATA_SUBSET="${DATA_SUBSET:-math_boxed}"
@@ -260,6 +260,7 @@ if [[ "$DISTILL_LOSS_TYPE" == pad_opd || "$SELF_DISTILL_LOSS_TYPE" == pad_opd ]]
         --pad-loss-chunk-tokens "${PAD_LOSS_CHUNK_TOKENS:-512}"
     )
     [[ "${PAD_DISABLE_PREFIX_TRUST:-0}" == 1 ]] && OPTS+=(--pad-disable-prefix-trust)
+    [[ "${PAD_PREFIX_WRONG_ONLY:-0}" == 1 ]] && OPTS+=(--pad-prefix-wrong-only)
     [[ "${PAD_DISABLE_PIVOTAL:-0}" == 1 ]] && OPTS+=(--pad-disable-pivotal)
     [[ "${PAD_DISABLE_SEQ_NORM:-0}" == 1 ]] && OPTS+=(--pad-disable-seq-norm)
     [[ "${PAD_DISABLE_ADAPTIVE_DIV:-0}" == 1 ]] && OPTS+=(--pad-disable-adaptive-div)

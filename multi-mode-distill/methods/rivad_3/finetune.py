@@ -1028,6 +1028,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                         row_modes,
                         epoch=canonical_stream.epoch,
                         return_metrics=True,
+                        row_student_correct=no_model_batch.get("student_correct"),
                     )
                 else:
                     loss = compute_mixed_regime_loss(
@@ -1038,6 +1039,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                         no_model_batch["label"],
                         row_modes,
                         epoch=canonical_stream.epoch,
+                        row_student_correct=no_model_batch.get("student_correct"),
                     )
 
                 finite = torch.isfinite(loss).long()
@@ -1467,6 +1469,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 "entropy_gate": str(args.pad_entropy_gate),
                 "chunk_tokens": int(args.pad_loss_chunk_tokens),
                 "disable_prefix_trust": bool(args.pad_disable_prefix_trust),
+                "prefix_wrong_only": bool(args.pad_prefix_wrong_only),
                 "disable_pivotal": bool(args.pad_disable_pivotal),
                 "disable_seq_norm": bool(args.pad_disable_seq_norm),
                 "disable_adaptive_div": bool(args.pad_disable_adaptive_div),

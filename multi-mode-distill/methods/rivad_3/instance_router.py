@@ -292,6 +292,7 @@ class Instance3RegimeBlockDataset(Dataset):
             teacher_prompts, responses, pad_id, model_type, t_max_length, device
         )
         student_meta["self_distill_context_tokens"] = context_tokens
+        student_meta["student_correct"] = [bool(item.get("student_correct", False)) for item in items]
         return student_batch, student_meta, teacher_batch, teacher_meta, row_modes, context_tokens
 
 
@@ -856,6 +857,7 @@ def build_instance_3regime_block_dataset(
             "context_tokens": int(context_tokens),
             "priv_sub": priv_sub,
             "cell_name": cell_name,
+            "student_correct": bool(student_correct),
         }
         if not skipped:
             items.append(packed_item)
@@ -1058,6 +1060,7 @@ def compute_mixed_regime_loss(
     row_modes: list[str],
     epoch: int = 0,
     return_metrics: bool = False,
+    row_student_correct: list[bool] | None = None,
 ):
     """Compute exact KD loss for a mixed-regime microbatch.
 
@@ -1068,8 +1071,14 @@ def compute_mixed_regime_loss(
     base_loss_type = resolve_loss_type(args, mode="on_policy")
     priv_loss_type = resolve_loss_type(args, mode="self_distill")
     seq_lens_all = [int(x) for x in (student_meta_label != -100).sum(dim=-1).tolist()]
+    prefix_wrong_only = bool(getattr(args, "pad_prefix_wrong_only", False))
+    seq_apply_prefix_all = (
+        [not bool(ok) for ok in row_student_correct]
+        if (prefix_wrong_only and row_student_correct is not None)
+        else None
+    )
 
-    def _eval_subset(l_type, s_log, t_log, r_lab, mode_name, s_lens):
+    def _eval_subset(l_type, s_log, t_log, r_lab, mode_name, s_lens, s_apply_pre):
         if l_type == "pad_opd":
             return pad_opd_loss(
                 s_log,
@@ -1078,6 +1087,7 @@ def compute_mixed_regime_loss(
                 s_lens,
                 args,
                 return_metrics=return_metrics,
+                seq_apply_prefix=s_apply_pre,
             )
         loss_val = get_distil_loss(
             args,
@@ -1091,7 +1101,13 @@ def compute_mixed_regime_loss(
 
     if priv_loss_type == base_loss_type:
         return _eval_subset(
-            base_loss_type, student_logits, teacher_logits, response_labels, "on_policy", seq_lens_all
+            base_loss_type,
+            student_logits,
+            teacher_logits,
+            response_labels,
+            "on_policy",
+            seq_lens_all,
+            seq_apply_prefix_all,
         )
 
     supervised = student_meta_label != -100
@@ -1110,15 +1126,37 @@ def compute_mixed_regime_loss(
     n_base = int(tok_is_priv.numel()) - n_priv
     if n_priv == 0:
         return _eval_subset(
-            base_loss_type, student_logits, teacher_logits, response_labels, "on_policy", seq_lens_all
+            base_loss_type,
+            student_logits,
+            teacher_logits,
+            response_labels,
+            "on_policy",
+            seq_lens_all,
+            seq_apply_prefix_all,
         )
     if n_base == 0:
         return _eval_subset(
-            priv_loss_type, student_logits, teacher_logits, response_labels, "self_distill", seq_lens_all
+            priv_loss_type,
+            student_logits,
+            teacher_logits,
+            response_labels,
+            "self_distill",
+            seq_lens_all,
+            seq_apply_prefix_all,
         )
 
     priv_lens = [L for L, m in zip(seq_lens_all, row_modes) if m == "self_distill"]
     base_lens = [L for L, m in zip(seq_lens_all, row_modes) if m != "self_distill"]
+    priv_apply_pre = (
+        [ap for ap, m in zip(seq_apply_prefix_all, row_modes) if m == "self_distill"]
+        if seq_apply_prefix_all is not None
+        else None
+    )
+    base_apply_pre = (
+        [ap for ap, m in zip(seq_apply_prefix_all, row_modes) if m != "self_distill"]
+        if seq_apply_prefix_all is not None
+        else None
+    )
     tok_is_base = ~tok_is_priv
 
     priv_res = _eval_subset(
@@ -1128,6 +1166,7 @@ def compute_mixed_regime_loss(
         response_labels[tok_is_priv],
         "self_distill",
         priv_lens,
+        priv_apply_pre,
     )
     base_res = _eval_subset(
         base_loss_type,
@@ -1136,6 +1175,7 @@ def compute_mixed_regime_loss(
         response_labels[tok_is_base],
         "on_policy",
         base_lens,
+        base_apply_pre,
     )
 
     total = float(n_priv + n_base)

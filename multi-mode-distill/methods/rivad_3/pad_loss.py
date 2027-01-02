@@ -128,6 +128,7 @@ def pad_opd_loss(
     seq_lens: list[int],
     args,
     return_metrics: bool = False,
+    seq_apply_prefix: list[bool] | None = None,
 ) -> torch.Tensor | tuple[torch.Tensor, dict[str, float]]:
     """Compute PAD-OPD loss over aligned response tokens [N, V].
 
@@ -152,6 +153,10 @@ def pad_opd_loss(
     if sum(int(L) for L in seq_lens) != n:
         raise ValueError(
             f"PAD-OPD seq_lens sum ({sum(int(L) for L in seq_lens)}) != response tokens ({n})"
+        )
+    if seq_apply_prefix is not None and len(seq_apply_prefix) != len(seq_lens):
+        raise ValueError(
+            f"PAD-OPD seq_apply_prefix len ({len(seq_apply_prefix)}) != seq_lens len ({len(seq_lens)})"
         )
 
     skew_alpha = float(getattr(args, "skew_alpha", 0.1))
@@ -194,13 +199,16 @@ def pad_opd_loss(
         valid_seq_lens = [int(L) for L in seq_lens if int(L) > 0]
         b_valid = max(1, len(valid_seq_lens))
         offset = 0
-        for raw_len in seq_lens:
+        for seq_idx, raw_len in enumerate(seq_lens):
             L = int(raw_len)
             if L <= 0:
                 continue
             sl = slice(offset, offset + L)
 
-            if not disable_prefix:
+            apply_pre = (not disable_prefix) and (
+                True if seq_apply_prefix is None else bool(seq_apply_prefix[seq_idx])
+            )
+            if apply_pre:
                 delta = (surp[sl] - ent[sl] - margin).clamp_min(0.0)
                 if L > 1:
                     # Exclusive causal cumsum: C_0 = 0, C_t = sum_{j < t} delta_j.

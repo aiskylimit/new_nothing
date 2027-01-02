@@ -15,15 +15,13 @@ export SELF_DISTILL_CONTEXT_SOURCE="${SELF_DISTILL_CONTEXT_SOURCE:-original_resp
 export CUDA_DEVICES="${CUDA_DEVICES:-0,1,2,3,4,5,6,7}"
 export SEED="${SEED:-42}"
 
-# Mode: train (default: 7 runs @ 3 epochs, 8 GPUs — Clean PAD-OPD + 4 ablations on 1.5b_base + Clean PAD-OPD & On-only on gemma-3-1b-pt with teacher chat template), eval_7task, or eval_base.
+# Mode: train (default: 11 runs @ 3 epochs, 8 GPUs — Hướng B Asymmetric PAD-OPD + b10 On-only baseline across 4 pairs, + 3 ablations on 1.5b_base; Group 4 uses Gemma3-1B-it), eval_7task, or eval_base.
 export RUN_MODE="${RUN_MODE:-train}"
 # Optional comma-separated group filter: all | 1.5b_instruct | 1.5b_base | 0.5b | gemma3
-export STAGE_FILTER="${STAGE_FILTER:-1.5b_base,gemma3}"
-# Set INCLUDE_ABLATIONS=0 to skip the 4 Clean PAD-OPD ablations on 1.5b_base.
-# Set INCLUDE_QWEN_BASELINES=1 to re-run Qwen 3ep On-only baselines; INCLUDE_GEMMA_BASELINE=0 to skip Gemma3-1B-pt On-only.
+export STAGE_FILTER="${STAGE_FILTER:-all}"
+# Set INCLUDE_ABLATIONS=0 to skip the 3 ablations on 1.5b_base; INCLUDE_BASELINES=0 to skip b10 On-only baselines.
 export INCLUDE_ABLATIONS="${INCLUDE_ABLATIONS:-1}"
-export INCLUDE_QWEN_BASELINES="${INCLUDE_QWEN_BASELINES:-0}"
-export INCLUDE_GEMMA_BASELINE="${INCLUDE_GEMMA_BASELINE:-1}"
+export INCLUDE_BASELINES="${INCLUDE_BASELINES:-1}"
 export EVAL_DIR_NAME="${EVAL_DIR_NAME:-evaluation_7task_k5}"
 
 # Shared training configuration (global batch size = 8 * 4 * 2 = 64, VRAM-safe for Gemma3).
@@ -47,9 +45,10 @@ export SAVE_INTERVAL="${SAVE_INTERVAL:-0}"
 # Deterministic 15k longest-problem subset (drops short/trivial examples cleanly across ALL modes).
 export TRAIN_LONGEST_K="${TRAIN_LONGEST_K:-15000}"
 
-# PAD-OPD + PrivAll settings (3 epochs, 1 rollout/prompt, 0% Off-policy, 0% Priv_SFT).
+# Hướng B: Outcome-Gated Asymmetric PAD-OPD (3 epochs, b10 rollouts, 1 rollout/prompt, 0% Off-policy, 0% Priv_SFT).
 export ROUTING_STRATEGY="${ROUTING_STRATEGY:-instance_3regime}"
-export BLOCK_SIZE="${BLOCK_SIZE:-50}"
+export BLOCK_SIZE="${BLOCK_SIZE:-10}"
+export EVAL_INTERVAL="${EVAL_INTERVAL:-50}"
 export WARMUP_BLOCKS="${WARMUP_BLOCKS:-0}"
 export OFF_POLICY_WARMUP_RATIO="${OFF_POLICY_WARMUP_RATIO:-}"
 export INSTANCE_STUDENT_CRITERION="${INSTANCE_STUDENT_CRITERION:-pure_on_gated}"
@@ -64,6 +63,7 @@ export PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE:-0.80}"
 export PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP:-0.5}"
 export PAD_LOSS_CHUNK_TOKENS="${PAD_LOSS_CHUNK_TOKENS:-512}"
 export PAD_DISABLE_PREFIX_TRUST="${PAD_DISABLE_PREFIX_TRUST:-0}"
+export PAD_PREFIX_WRONG_ONLY="${PAD_PREFIX_WRONG_ONLY:-1}"
 export PAD_DISABLE_PIVOTAL="${PAD_DISABLE_PIVOTAL:-1}"
 export PAD_DISABLE_SEQ_NORM="${PAD_DISABLE_SEQ_NORM:-1}"
 export PAD_DISABLE_ADAPTIVE_DIV="${PAD_DISABLE_ADAPTIVE_DIV:-0}"
@@ -119,8 +119,8 @@ CKPT_NAME_0_5B="${CKPT_NAME_0_5B:-qwen2.5-0.5B-Instruct}"
 CKPT_0_5B="${CKPT_0_5B:-$ASSET_ROOT/models/Qwen/Qwen2.5-0.5B-Instruct}"
 SCRIPT_0_5B="$BASE_PATH/scripts/rivad-3/qwen/train_qwen2.5_14b_to_0.5b.sh"
 
-CKPT_NAME_GEMMA3_1B="${CKPT_NAME_GEMMA3_1B:-gemma-3-1b-pt}"
-CKPT_GEMMA3_1B="${CKPT_GEMMA3_1B:-$ASSET_ROOT/models/google_gemma-3-1b-pt}"
+CKPT_NAME_GEMMA3_1B="${CKPT_NAME_GEMMA3_1B:-gemma-3-1b-it}"
+CKPT_GEMMA3_1B="${CKPT_GEMMA3_1B:-$ASSET_ROOT/models/google_gemma-3-1b-it}"
 SCRIPT_GEMMA3="$BASE_PATH/scripts/rivad-3/gemma/train_gemma3_4b_to_1b.sh"
 
 resolve_data_dir() {
@@ -322,14 +322,15 @@ if [[ "$RUN_MODE" == eval_base ]]; then
         eval_base_model "3/4 [Base] Qwen2.5-0.5B-Instruct" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$EVAL_TASK"
     fi
     if should_run_stage "gemma3"; then
-        eval_base_model "4/4 [Base] Gemma3-1B-pt" "$CKPT_NAME_GEMMA3_1B" "$CKPT_GEMMA3_1B" "$EVAL_TASK" "$TEACHER_GEMMA3"
+        eval_base_model "4/4 [Base] Gemma3-1B-it" "$CKPT_NAME_GEMMA3_1B" "$CKPT_GEMMA3_1B" "$EVAL_TASK" "$TEACHER_GEMMA3"
     fi
     exit 0
 fi
 
 # ---------------------------------------------------------------------------
 # RUN_MODE=train: 3 epochs, 15k longest data, MAX_LENGTH=1536, T_MAX_LENGTH=3072,
-# Clean PAD-OPD (Prefix-Trust + global norm + one-sided entropy gate) on 8 GPUs
+# Hướng B: Outcome-Gated Asymmetric PAD-OPD (b10 rollouts, Prefix-Trust wrong-only,
+# global norm, one-sided entropy gate) + apples-to-apples b10 On-only baseline
 # ---------------------------------------------------------------------------
 RUN_TAG="e${EPOCHS}_k${TRAIN_LONGEST_K}_len${MAX_LENGTH}_${DATA_SUBSET}_seed${SEED}"
 
@@ -338,154 +339,160 @@ if [[ "${DRY_RUN:-0}" != 1 ]]; then
     bash "$BASE_PATH/scripts/eval/eval.sh" check math
 fi
 
-# Group 1: Qwen2.5-14B-Instruct -> Qwen2.5-1.5B-Instruct (run via STAGE_FILTER=all or 1.5b_instruct)
+# Group 1: Qwen2.5-14B-Instruct -> Qwen2.5-1.5B-Instruct (Main + b10 On-only baseline)
 if should_run_stage "1.5b_instruct"; then
     ensure_processed_data "qwen" "$TEACHER_QWEN" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST"
 
+    # 1/11: Main Asym PAD-OPD + PrivAll (b10)
     FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
         INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
         INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="priv_all" \
         DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-        PAD_DISABLE_PREFIX_TRUST=0 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
+        BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
+        PAD_DISABLE_PREFIX_TRUST=0 PAD_PREFIX_WRONG_ONLY=1 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
         PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-        run_method "[1.5B-Instruct] Clean PAD-OPD + PrivAll (Ours)" \
+        run_method "1/11 [1.5B-Instruct] Asym PAD-OPD + PrivAll (b${BLOCK_SIZE})" \
         "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_INST" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST" \
-        "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/clean_pad_opd_priv_all_${RUN_TAG}" "$EVAL_TASK" "$@"
+        "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/asym_pad_opd_priv_all_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
 
-    if [[ "$INCLUDE_QWEN_BASELINES" == 1 ]]; then
+    if [[ "$INCLUDE_BASELINES" == 1 ]]; then
+        # 2/11: Apples-to-apples On-only baseline (SRKL, b10)
         FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
             INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-            DISTILL_LOSS_TYPE="srkl" SELF_DISTILL_LOSS_TYPE="srkl" BLOCK_SIZE=50 EVAL_INTERVAL=50 \
-            run_method "[1.5B-Instruct] Baseline: On-only (SRKL, b50)" \
+            DISTILL_LOSS_TYPE="srkl" SELF_DISTILL_LOSS_TYPE="srkl" \
+            BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
+            run_method "2/11 [1.5B-Instruct] Baseline: On-only (SRKL, b${BLOCK_SIZE})" \
             "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_INST" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST" \
-            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/ablation_on_only_${RUN_TAG}" "$EVAL_TASK" "$@"
+            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/ablation_on_only_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
     fi
 fi
 
-# Group 2: Qwen2.5-14B-Instruct -> Qwen2.5-1.5B (Base) (default active: Main + 4 Clean Ablations)
+# Group 2: Qwen2.5-14B-Instruct -> Qwen2.5-1.5B (Base) (Main + b10 On-only + 3 Ablations)
 if should_run_stage "1.5b_base"; then
     if [[ "${DRY_RUN:-0}" == 1 || -d "$CKPT_1_5B_BASE" ]]; then
         ensure_processed_data "qwen" "$TEACHER_QWEN" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE"
 
-        # 1/7: Main Clean PAD-OPD + PrivAll
+        # 3/11: Main Asym PAD-OPD + PrivAll (b10)
         FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
             INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
             INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="priv_all" \
             DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-            PAD_DISABLE_PREFIX_TRUST=0 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
+            BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
+            PAD_DISABLE_PREFIX_TRUST=0 PAD_PREFIX_WRONG_ONLY=1 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
             PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-            run_method "1/7 [1.5B-Base] Clean PAD-OPD + PrivAll (Ours)" \
+            run_method "3/11 [1.5B-Base] Asym PAD-OPD + PrivAll (b${BLOCK_SIZE})" \
             "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE" \
-            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/clean_pad_opd_priv_all_${RUN_TAG}" "$EVAL_TASK" "$@"
+            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/asym_pad_opd_priv_all_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
 
-        if [[ "$INCLUDE_QWEN_BASELINES" == 1 ]]; then
+        if [[ "$INCLUDE_BASELINES" == 1 ]]; then
+            # 4/11: Apples-to-apples On-only baseline (SRKL, b10)
             FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
                 INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-                DISTILL_LOSS_TYPE="srkl" SELF_DISTILL_LOSS_TYPE="srkl" BLOCK_SIZE=50 EVAL_INTERVAL=50 \
-                run_method "[1.5B-Base] Baseline: On-only (SRKL, b50)" \
+                DISTILL_LOSS_TYPE="srkl" SELF_DISTILL_LOSS_TYPE="srkl" \
+                BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
+                run_method "4/11 [1.5B-Base] Baseline: On-only (SRKL, b${BLOCK_SIZE})" \
                 "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE" \
-                "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/ablation_on_only_${RUN_TAG}" "$EVAL_TASK" "$@"
+                "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/ablation_on_only_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
         fi
 
         if [[ "$INCLUDE_ABLATIONS" == 1 ]]; then
-            # 2/7: Ablation Clean PAD-OPD + Skip-DF
+            # 5/11: Ablation Asym PAD-OPD + Skip-DF (b10)
             FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
                 INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
                 INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="skip_double_fail" \
                 DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-                PAD_DISABLE_PREFIX_TRUST=0 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
+                BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
+                PAD_DISABLE_PREFIX_TRUST=0 PAD_PREFIX_WRONG_ONLY=1 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
                 PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-                run_method "2/7 [1.5B-Base] Ablation: Clean PAD-OPD + Skip-DF" \
+                run_method "5/11 [1.5B-Base] Ablation: Asym PAD-OPD + Skip-DF (b${BLOCK_SIZE})" \
                 "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE" \
-                "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/ablation_clean_pad_opd_skip_df_${RUN_TAG}" "$EVAL_TASK" "$@"
+                "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/ablation_asym_pad_opd_skip_df_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
 
-            # 3/7: Ablation Clean PAD-OPD w/o Priv (On-only)
-            FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-                INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
+            # 6/11: Ablation Asym PAD-OPD w/o Priv (On-only with student_correct grading, 0% Priv)
+            FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
+                INSTANCE_DISABLE_PRIVILEGED=1 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
+                INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="priv_all" \
                 DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-                PAD_DISABLE_PREFIX_TRUST=0 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
+                BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
+                PAD_DISABLE_PREFIX_TRUST=0 PAD_PREFIX_WRONG_ONLY=1 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
                 PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-                run_method "3/7 [1.5B-Base] Ablation: Clean PAD-OPD w/o Priv (On-only)" \
+                run_method "6/11 [1.5B-Base] Ablation: Asym PAD-OPD w/o Priv (On-only, b${BLOCK_SIZE})" \
                 "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE" \
-                "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/ablation_clean_pad_opd_nopriv_${RUN_TAG}" "$EVAL_TASK" "$@"
+                "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/ablation_asym_pad_opd_nopriv_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
 
-            # 4/7: Ablation Clean PAD-OPD w/o Prefix-Trust
+            # 7/11: Ablation Asym PAD-OPD All-Seq Prefix (disables wrong-only gate)
             FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
                 INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
                 INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="priv_all" \
                 DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-                PAD_DISABLE_PREFIX_TRUST=1 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
+                BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
+                PAD_DISABLE_PREFIX_TRUST=0 PAD_PREFIX_WRONG_ONLY=0 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
                 PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-                run_method "4/7 [1.5B-Base] Ablation: Clean PAD-OPD w/o Prefix-Trust" \
+                run_method "7/11 [1.5B-Base] Ablation: Asym PAD-OPD All-Seq Prefix (b${BLOCK_SIZE})" \
                 "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE" \
-                "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/ablation_clean_pad_opd_noprefix_${RUN_TAG}" "$EVAL_TASK" "$@"
-
-            # 5/7: Ablation Clean PAD-OPD w/o Adaptive-Div (SRKL)
-            FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-                INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-                INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="priv_all" \
-                DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-                PAD_DISABLE_PREFIX_TRUST=0 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=1 \
-                PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-                run_method "5/7 [1.5B-Base] Ablation: Clean PAD-OPD w/o Adaptive-Div (SRKL)" \
-                "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE" \
-                "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/ablation_clean_pad_opd_noadapt_${RUN_TAG}" "$EVAL_TASK" "$@"
+                "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/ablation_asym_pad_opd_allseq_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
         fi
     else
         printf '\n=== [SKIP 1.5b_base] Missing %s (download Qwen/Qwen2.5-1.5B via download.txt) ===\n' "$CKPT_1_5B_BASE"
     fi
 fi
 
-# Group 3: Qwen2.5-14B-Instruct -> Qwen2.5-0.5B-Instruct (run via STAGE_FILTER=all or 0.5b)
+# Group 3: Qwen2.5-14B-Instruct -> Qwen2.5-0.5B-Instruct (Main + b10 On-only baseline)
 if should_run_stage "0.5b"; then
     ensure_processed_data "qwen" "$TEACHER_QWEN" "$CKPT_0_5B" "$DATA_DIR_0_5B"
 
+    # 8/11: Main Asym PAD-OPD + PrivAll (b10)
     FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
         INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
         INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="priv_all" \
         DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-        PAD_DISABLE_PREFIX_TRUST=0 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
+        BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
+        PAD_DISABLE_PREFIX_TRUST=0 PAD_PREFIX_WRONG_ONLY=1 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
         PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-        run_method "[0.5B-Instruct] Clean PAD-OPD + PrivAll (Ours)" \
+        run_method "8/11 [0.5B-Instruct] Asym PAD-OPD + PrivAll (b${BLOCK_SIZE})" \
         "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
-        "$SCRIPT_0_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/clean_pad_opd_priv_all_${RUN_TAG}" "$EVAL_TASK" "$@"
+        "$SCRIPT_0_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/asym_pad_opd_priv_all_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
 
-    if [[ "$INCLUDE_QWEN_BASELINES" == 1 ]]; then
+    if [[ "$INCLUDE_BASELINES" == 1 ]]; then
+        # 9/11: Apples-to-apples On-only baseline (SRKL, b10)
         FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
             INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-            DISTILL_LOSS_TYPE="srkl" SELF_DISTILL_LOSS_TYPE="srkl" BLOCK_SIZE=50 EVAL_INTERVAL=50 \
-            run_method "[0.5B-Instruct] Baseline: On-only (SRKL, b50)" \
+            DISTILL_LOSS_TYPE="srkl" SELF_DISTILL_LOSS_TYPE="srkl" \
+            BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
+            run_method "9/11 [0.5B-Instruct] Baseline: On-only (SRKL, b${BLOCK_SIZE})" \
             "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
-            "$SCRIPT_0_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/ablation_on_only_${RUN_TAG}" "$EVAL_TASK" "$@"
+            "$SCRIPT_0_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/ablation_on_only_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
     fi
 fi
 
-# Group 4: Gemma3-4B-it -> Gemma3-1B-pt (default active: Clean PAD-OPD + On-only with teacher chat template)
+# Group 4: Gemma3-4B-it -> Gemma3-1B-it (Main + b10 On-only baseline)
 if should_run_stage "gemma3"; then
     if [[ "${DRY_RUN:-0}" == 1 || -d "$CKPT_GEMMA3_1B" ]]; then
         ensure_processed_data "gemma3" "$TEACHER_GEMMA3" "$CKPT_GEMMA3_1B" "$DATA_DIR_GEMMA3_1B"
 
-        # 6/7: Main Clean PAD-OPD + PrivAll
+        # 10/11: Main Asym PAD-OPD + PrivAll (b10)
         FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
             INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
             INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="priv_all" \
             DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-            PAD_DISABLE_PREFIX_TRUST=0 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
+            BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
+            PAD_DISABLE_PREFIX_TRUST=0 PAD_PREFIX_WRONG_ONLY=1 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
             PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-            run_method "6/7 [Gemma3-1B-pt] Clean PAD-OPD + PrivAll (Ours)" \
+            run_method "10/11 [Gemma3-1B-it] Asym PAD-OPD + PrivAll (b${BLOCK_SIZE})" \
             "$TEACHER_GEMMA3_NAME" "$TEACHER_GEMMA3" "$CKPT_NAME_GEMMA3_1B" "$CKPT_GEMMA3_1B" "$DATA_DIR_GEMMA3_1B" \
-            "$SCRIPT_GEMMA3" "$BASE_PATH/results/rivad-3/${CKPT_NAME_GEMMA3_1B}/clean_pad_opd_priv_all_${RUN_TAG}" "$EVAL_TASK" "$@"
+            "$SCRIPT_GEMMA3" "$BASE_PATH/results/rivad-3/${CKPT_NAME_GEMMA3_1B}/asym_pad_opd_priv_all_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
 
-        if [[ "$INCLUDE_GEMMA_BASELINE" == 1 ]]; then
-            # 7/7: 3ep On-only baseline (re-run with fixed Gemma chat template)
+        if [[ "$INCLUDE_BASELINES" == 1 ]]; then
+            # 11/11: Apples-to-apples On-only baseline (SRKL, b10)
             FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
                 INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-                DISTILL_LOSS_TYPE="srkl" SELF_DISTILL_LOSS_TYPE="srkl" BLOCK_SIZE=50 EVAL_INTERVAL=50 \
-                run_method "7/7 [Gemma3-1B-pt] Baseline: On-only (SRKL, b50)" \
+                DISTILL_LOSS_TYPE="srkl" SELF_DISTILL_LOSS_TYPE="srkl" \
+                BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
+                run_method "11/11 [Gemma3-1B-it] Baseline: On-only (SRKL, b${BLOCK_SIZE})" \
                 "$TEACHER_GEMMA3_NAME" "$TEACHER_GEMMA3" "$CKPT_NAME_GEMMA3_1B" "$CKPT_GEMMA3_1B" "$DATA_DIR_GEMMA3_1B" \
-                "$SCRIPT_GEMMA3" "$BASE_PATH/results/rivad-3/${CKPT_NAME_GEMMA3_1B}/ablation_on_only_${RUN_TAG}" "$EVAL_TASK" "$@"
+                "$SCRIPT_GEMMA3" "$BASE_PATH/results/rivad-3/${CKPT_NAME_GEMMA3_1B}/ablation_on_only_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
         fi
     else
-        printf '\n=== [SKIP gemma3] Missing %s (download google/gemma-3-1b-pt via download.txt) ===\n' "$CKPT_GEMMA3_1B"
+        printf '\n=== [SKIP gemma3] Missing %s (download google/gemma-3-1b-it via download.txt) ===\n' "$CKPT_GEMMA3_1B"
     fi
 fi
