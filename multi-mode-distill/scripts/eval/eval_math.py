@@ -2,7 +2,8 @@
 """Offline vLLM evaluator and task-aware grader for math & reasoning benchmarks.
 
 Supported tasks:
-  math500, amc23, aime24, aime25, aime26, gsm_plus, theoremqa, svamp, asdiv, mmlu_pro_math
+  math500, amc23, aime24, aime25, aime26, gsm8k, gsm_plus, hendrycks_math,
+  theoremqa, svamp, asdiv, mmlu_pro_math, gpqa_diamond
 """
 
 from __future__ import annotations
@@ -28,15 +29,22 @@ SUPPORTED_MATH_TASKS = (
     "aime24",
     "aime25",
     "aime26",
+    "gsm8k",
     "gsm_plus",
+    "hendrycks_math",
     "theoremqa",
     "svamp",
     "asdiv",
     "mmlu_pro_math",
+    "gpqa_diamond",
 )
 DEFAULT_PASS_KS = (1, 3, 5)
 TASK_DIRECTORIES = {
-    task: ("mmlu_pro" if task == "mmlu_pro_math" else task)
+    task: (
+        "mmlu_pro" if task == "mmlu_pro_math"
+        else "gpqa" if task == "gpqa_diamond"
+        else task
+    )
     for task in SUPPORTED_MATH_TASKS
 }
 DATA_EXTENSIONS = (".parquet", ".jsonl", ".json", ".csv", ".arrow")
@@ -53,6 +61,11 @@ MATH_PROMPT_PREFIX = (
 MCQ_PROMPT_PREFIX = (
     "Solve the following multiple-choice math problem step-by-step.\n"
     "Select the single best option letter (e.g., A, B, C, ...) and "
+    "present your final answer as \\boxed{Letter}.\n"
+)
+SCIENCE_MCQ_PROMPT_PREFIX = (
+    "Solve the following multiple-choice science problem step-by-step.\n"
+    "Select the single best option letter (A, B, C, or D) and "
     "present your final answer as \\boxed{Letter}.\n"
 )
 QWEN_MATH_SYSTEM_PROMPT = "Please reason step by step, and put your final answer within \\boxed{}."
@@ -257,6 +270,46 @@ def _extract_task_rows(rows: list[dict[str, Any]], task_name: str) -> list[dict[
             if not problem or not gold:
                 continue
             extracted.append({"id": row_id, "problem": problem, "answer": gold, "answer_type": ans_type})
+        elif task_name == "gsm8k":
+            problem = str(row.get("question", row.get("problem", ""))).strip()
+            raw_ans = str(row.get("answer", "")).strip()
+            gold = raw_ans.rsplit("####", 1)[-1].strip() if "####" in raw_ans else raw_ans
+            row_id = str(row.get("id", idx))
+            if not problem or not gold:
+                continue
+            extracted.append({"id": row_id, "problem": problem, "answer": gold, "answer_type": "math"})
+        elif task_name == "hendrycks_math":
+            problem = str(row.get("problem", row.get("question", ""))).strip()
+            solution = str(row.get("solution", "")).strip()
+            gold = _extract_last_boxed(solution) or str(row.get("answer", "")).strip()
+            row_id = str(row.get("unique_id", row.get("id", idx)))
+            if not problem or not gold:
+                continue
+            extracted.append({"id": row_id, "problem": problem, "answer": gold, "answer_type": "math"})
+        elif task_name == "gpqa_diamond":
+            question = str(row.get("Question", row.get("question", ""))).strip()
+            correct = str(row.get("Correct Answer", "")).strip()
+            incorrects = [str(row.get(f"Incorrect Answer {j}", "")).strip() for j in (1, 2, 3)]
+            if not question or not correct or any(not x for x in incorrects):
+                continue
+            opts = [correct, *incorrects]
+            random.Random(42 + idx).shuffle(opts)
+            ans_idx = opts.index(correct)
+            gold_letter = chr(ord("A") + ans_idx)
+            opt_lines = [f"{chr(ord('A') + i)}. {opt}" for i, opt in enumerate(opts)]
+            problem = f"{question}\nOptions:\n" + "\n".join(opt_lines)
+            row_id = str(row.get("Record ID", row.get("id", idx)))
+            extracted.append(
+                {
+                    "id": row_id,
+                    "problem": problem,
+                    "answer": gold_letter,
+                    "answer_type": "mcq",
+                    "num_options": 4,
+                    "gold_option_text": correct,
+                    "prompt_domain": "science",
+                }
+            )
         elif task_name == "gsm_plus":
             problem = str(row.get("question", row.get("problem", ""))).strip()
             gold = str(row.get("answer", "")).strip()
@@ -334,7 +387,14 @@ def _drop_image_columns(ds: Any) -> Any:
 
 def load_local_math_dataset(task_name: str, data_root: Path | None = None) -> list[dict[str, Any]]:
     task_dir = local_task_dir(task_name, data_root=data_root)
-    ext, all_files = find_data_files(task_dir)
+    if task_name == "gsm8k" and (task_dir / "main").is_dir():
+        ext, all_files = find_data_files(task_dir / "main")
+    else:
+        ext, all_files = find_data_files(task_dir)
+    if task_name == "gpqa_diamond":
+        diamond_files = [p for p in all_files if "diamond" in p.stem.lower()]
+        if diamond_files:
+            all_files = diamond_files
     selected_files = _pick_split_files(all_files)
 
     rows: list[dict[str, Any]]
@@ -755,9 +815,11 @@ def format_prompts(
         if isinstance(item, dict):
             problem = str(item["problem"])
             is_mcq = str(item.get("answer_type", "math")) == "mcq"
+            prompt_domain = str(item.get("prompt_domain", "math"))
         else:
             problem = str(item)
             is_mcq = False
+            prompt_domain = "math"
 
         if prompt_style == "qwen-math":
             sys_msg = QWEN_MCQ_SYSTEM_PROMPT if is_mcq else QWEN_MATH_SYSTEM_PROMPT
@@ -767,7 +829,10 @@ def format_prompts(
             ]
             plain = f"{sys_msg}\n\n{problem}"
         elif prompt_style == "ultrainteract":
-            prefix = MCQ_PROMPT_PREFIX if is_mcq else MATH_PROMPT_PREFIX
+            if is_mcq:
+                prefix = SCIENCE_MCQ_PROMPT_PREFIX if prompt_domain == "science" else MCQ_PROMPT_PREFIX
+            else:
+                prefix = MATH_PROMPT_PREFIX
             content = f"{prefix}{problem}"
             messages = [{"role": "user", "content": content}]
             plain = content
@@ -883,10 +948,13 @@ def _generate_on_single_gpu(
             )
             time.sleep(delay)
     assert llm is not None
+    temp = float(config["temperature"])
+    top_p = 1.0 if temp == 0.0 else float(config["top_p"])
+    n_samples = 1 if temp == 0.0 else int(config["k"])
     sp_kwargs: dict[str, Any] = {
-        "n": config["k"],
-        "temperature": config["temperature"],
-        "top_p": config["top_p"],
+        "n": n_samples,
+        "temperature": temp,
+        "top_p": top_p,
         "max_tokens": config["max_gen_toks"],
         "seed": config["seed"],
     }
@@ -1087,6 +1155,13 @@ def cmd_run(argv: list[str]) -> None:
         parser.error("--k must be >= 1")
     if args.grade_workers < 1:
         parser.error("--grade-workers must be >= 1")
+    if args.temperature == 0.0 and args.k > 1:
+        print(
+            f"[eval_math] Warning: temperature=0.0 requires n=1 in vLLM; clamping --k {args.k} -> 1",
+            file=sys.stderr,
+            flush=True,
+        )
+        args.k = 1
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)

@@ -63,9 +63,79 @@ def add_rivad3_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
 
     group.add_argument(
         "--routing-strategy",
-        choices=["bridge", "instance_3regime"],
+        choices=["bridge", "instance_3regime", "contrastive"],
         default="bridge",
-        help="Adaptive routing strategy: 'bridge' (block-level soft mix) or 'instance_3regime' (per-sample Teacher x Student partition)",
+        help=(
+            "Adaptive routing strategy: 'bridge' (block-level soft mix), "
+            "'instance_3regime' (per-sample Teacher x Student partition), or "
+            "'contrastive' (paired SFKL/SRKL: distillm2 baseline or outcome_priv OCPD)"
+        ),
+    )
+    group.add_argument(
+        "--contrastive-mode",
+        choices=["distillm2", "outcome_priv"],
+        default="outcome_priv",
+        help="Contrastive pairing mode when --routing-strategy=contrastive",
+    )
+    group.add_argument(
+        "--contrastive-num-rollouts",
+        type=int,
+        default=4,
+        help="Number of vLLM student rollouts K per prompt for outcome_priv (distillm2 always uses 1)",
+    )
+    group.add_argument(
+        "--contrastive-pos-weight",
+        type=float,
+        default=0.5,
+        help="Target weight on positive branch KD loss (1 - weight on negative branch)",
+    )
+    group.add_argument(
+        "--contrastive-base-alpha-1",
+        type=float,
+        default=0.1,
+        help="Base skew coefficient alpha_1 for positive/SFKL branch (DistiLLM-2)",
+    )
+    group.add_argument(
+        "--contrastive-base-alpha-2",
+        type=float,
+        default=0.1,
+        help="Base skew coefficient alpha_2 for negative/SRKL branch (DistiLLM-2)",
+    )
+    group.add_argument(
+        "--contrastive-adaptive-alpha",
+        action="store_true",
+        default=False,
+        help=(
+            "Enable DistiLLM-2 sample-wise adaptive skew alpha via geometric-mean target prob gap: "
+            "clip(1 - (1 - base_a) * anchor / (delta + 1e-5), 0.01, base_a)"
+        ),
+    )
+    group.add_argument(
+        "--contrastive-gradual-beta",
+        action="store_true",
+        default=False,
+        help=(
+            "Enable DistiLLM-2 gradual beta schedule: "
+            "beta = 1.0 + 0.5 * min(1.0, 2.0 * progress) (normalized pos/neg weights 0.50/0.50 -> 0.25/0.75)"
+        ),
+    )
+    group.add_argument(
+        "--contrastive-margin-weight",
+        type=float,
+        default=0.0,
+        help="Weight on SimPO-style length-normalized contrastive margin for Case-1 on-policy pairs",
+    )
+    group.add_argument(
+        "--contrastive-margin-beta",
+        type=float,
+        default=2.0,
+        help="Temperature beta for length-normalized contrastive margin",
+    )
+    group.add_argument(
+        "--contrastive-margin-gamma",
+        type=float,
+        default=0.5,
+        help="Target margin gamma for length-normalized contrastive margin",
     )
     group.add_argument(
         "--instance-student-criterion",
@@ -454,6 +524,26 @@ def validate_rivad3_args(args):
         raise ValueError("--pad-entropy-temp must be finite and > 0")
     if args.pad_loss_chunk_tokens < 0:
         raise ValueError("--pad-loss-chunk-tokens must be >= 0")
+
+    if args.routing_strategy == "contrastive":
+        if args.contrastive_num_rollouts < 1:
+            raise ValueError("--contrastive-num-rollouts must be >= 1")
+        if not math.isfinite(args.contrastive_pos_weight) or not (0.0 <= args.contrastive_pos_weight <= 1.0):
+            raise ValueError("--contrastive-pos-weight must be finite and in [0, 1]")
+        if not math.isfinite(args.contrastive_base_alpha_1) or not (0.0 <= args.contrastive_base_alpha_1 < 1.0):
+            raise ValueError("--contrastive-base-alpha-1 must be finite and in [0, 1)")
+        if not math.isfinite(args.contrastive_base_alpha_2) or not (0.0 <= args.contrastive_base_alpha_2 < 1.0):
+            raise ValueError("--contrastive-base-alpha-2 must be finite and in [0, 1)")
+        if not math.isfinite(args.contrastive_margin_weight) or args.contrastive_margin_weight < 0.0:
+            raise ValueError("--contrastive-margin-weight must be finite and >= 0")
+        if not math.isfinite(args.contrastive_margin_beta) or args.contrastive_margin_beta <= 0.0:
+            raise ValueError("--contrastive-margin-beta must be finite and > 0")
+        if not math.isfinite(args.contrastive_margin_gamma) or args.contrastive_margin_gamma < 0.0:
+            raise ValueError("--contrastive-margin-gamma must be finite and >= 0")
+        if getattr(args, "do_train", False) and (args.batch_size < 2 or args.batch_size % 2 != 0):
+            raise ValueError(
+                f"--routing-strategy=contrastive requires even --batch-size >= 2 (got {args.batch_size})"
+            )
 
     active_losses = {args.distill_loss_type}
     if args.self_distill_loss_type is not None:

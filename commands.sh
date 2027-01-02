@@ -1,4 +1,4 @@
-#2
+#1 +120
 #multi
 #v1
 
@@ -30,6 +30,7 @@ export NCCL_DEBUG=WARN
 
 cd ./multi-mode-distill
 bash project_command.sh
+RUN_MODE=eval_extra STAGE_FILTER=1.5b_base bash project_command.sh
 python scripts/eval/aggregate_results.py
 
 # cd ./adfp-v2

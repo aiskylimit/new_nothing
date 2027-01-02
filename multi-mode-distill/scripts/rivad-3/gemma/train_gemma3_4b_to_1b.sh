@@ -242,11 +242,27 @@ if [[ "$DISTILL_LOSS_TYPE" == distillm || "$SELF_DISTILL_LOSS_TYPE" == distillm 
         OPTS+=(--jsd-lam "${JSD_LAM:-0.1}")
     fi
 elif [[ "$DISTILL_LOSS_TYPE" == sfkl || "$DISTILL_LOSS_TYPE" == srkl || "$DISTILL_LOSS_TYPE" == pad_opd \
-    || "$SELF_DISTILL_LOSS_TYPE" == sfkl || "$SELF_DISTILL_LOSS_TYPE" == srkl || "$SELF_DISTILL_LOSS_TYPE" == pad_opd ]]; then
+    || "$SELF_DISTILL_LOSS_TYPE" == sfkl || "$SELF_DISTILL_LOSS_TYPE" == srkl || "$SELF_DISTILL_LOSS_TYPE" == pad_opd \
+    || "$ROUTING_STRATEGY" == contrastive ]]; then
     OPTS+=(--skew-alpha "${SKEW_ALPHA:-0.1}")
 fi
 if [[ -n "${EVAL_INTERVAL:-}" ]]; then
     OPTS+=(--eval-interval "$EVAL_INTERVAL")
+fi
+if [[ "$ROUTING_STRATEGY" == contrastive ]]; then
+    OPTS+=(
+        --contrastive-mode "${CONTRASTIVE_MODE:-outcome_priv}"
+        --contrastive-num-rollouts "${CONTRASTIVE_NUM_ROLLOUTS:-4}"
+        --contrastive-pos-weight "${CONTRASTIVE_POS_WEIGHT:-0.5}"
+        --contrastive-base-alpha-1 "${CONTRASTIVE_BASE_ALPHA_1:-0.1}"
+        --contrastive-base-alpha-2 "${CONTRASTIVE_BASE_ALPHA_2:-0.1}"
+        --contrastive-margin-weight "${CONTRASTIVE_MARGIN_WEIGHT:-0.0}"
+        --contrastive-margin-beta "${CONTRASTIVE_MARGIN_BETA:-2.0}"
+        --contrastive-margin-gamma "${CONTRASTIVE_MARGIN_GAMMA:-0.5}"
+        --pad-loss-chunk-tokens "${PAD_LOSS_CHUNK_TOKENS:-512}"
+    )
+    [[ "${CONTRASTIVE_ADAPTIVE_ALPHA:-0}" == 1 ]] && OPTS+=(--contrastive-adaptive-alpha)
+    [[ "${CONTRASTIVE_GRADUAL_BETA:-0}" == 1 ]] && OPTS+=(--contrastive-gradual-beta)
 fi
 if [[ "$DISTILL_LOSS_TYPE" == pad_opd || "$SELF_DISTILL_LOSS_TYPE" == pad_opd ]]; then
     OPTS+=(

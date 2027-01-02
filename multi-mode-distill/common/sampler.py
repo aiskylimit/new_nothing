@@ -140,11 +140,12 @@ class SampleGenerator:
             output_scores=False,
         )
 
-    def _build_sampling_params(self, effective_do_sample):
+    def _build_sampling_params(self, effective_do_sample, num_samples=1):
         from vllm import SamplingParams
 
         rep_pen = float(getattr(self.args, "repetition_penalty", None) or 1.0)
         stop_token_ids = _collect_stop_token_ids(self.tokenizer)
+        n = max(1, int(num_samples))
         if not effective_do_sample:
             temperature = 0.0
             top_p = 1.0
@@ -165,6 +166,7 @@ class SampleGenerator:
                 top_k = -1
 
         return SamplingParams(
+            n=n,
             temperature=temperature,
             top_p=top_p,
             top_k=top_k,
@@ -449,6 +451,92 @@ class SampleGenerator:
         finally:
             model.train(was_training)
         return pairs
+
+    @torch.no_grad()
+    def run_sample_prompts_k(
+        self, model, prompt_id_lists, device, num_samples=1, do_sample=None
+    ):
+        """Generate `num_samples` candidates per prompt in one batched call.
+
+        Returns a list of ``(prompt_ids, [cand_0, ..., cand_{K-1}])`` tuples of
+        plain Python ``list[int]`` on CPU, preserving input order.
+        """
+        if not prompt_id_lists:
+            raise ValueError("prompt_id_lists must be non-empty")
+        k = max(1, int(num_samples))
+        if not self.use_vllm:
+            collected = [[] for _ in prompt_id_lists]
+            norm_prompts = None
+            for _ in range(k):
+                single_pairs = self.run_sample_prompts(
+                    model, prompt_id_lists, device, do_sample=do_sample
+                )
+                if norm_prompts is None:
+                    norm_prompts = [p for p, _ in single_pairs]
+                for idx, (_, r_ids) in enumerate(single_pairs):
+                    collected[idx].append(r_ids)
+            return list(zip(norm_prompts, collected))
+
+        max_prompt_len = int(getattr(self.args, "max_prompt_length", 0) or 0)
+        norm_prompts = []
+        for raw in prompt_id_lists:
+            ids = raw.tolist() if isinstance(raw, torch.Tensor) else list(raw)
+            if max_prompt_len > 0 and len(ids) > max_prompt_len:
+                ids = ids[-max_prompt_len:]
+            if not ids:
+                raise ValueError("Every prompt must contain at least one token")
+            norm_prompts.append(ids)
+
+        effective_do_sample = self.do_sample if do_sample is None else do_sample
+        eos_id = self.tokenizer.eos_token_id
+
+        unwrapped = _unwrap_model(model)
+        was_training = model.training
+        model.eval()
+        try:
+            self._ensure_vllm_engine(unwrapped)
+            use_sleep = bool(getattr(self.args, "vllm_enable_sleep_mode", False))
+            if use_sleep:
+                self._vllm_engine.wake_up()
+            try:
+                self._sync_vllm_weights(unwrapped)
+                sampling_params = self._build_sampling_params(
+                    effective_do_sample, num_samples=k
+                )
+                prompt_inputs = [{"prompt_token_ids": p} for p in norm_prompts]
+                if self._lora_request is not None:
+                    outputs = self._vllm_engine.generate(
+                        prompt_inputs,
+                        sampling_params,
+                        lora_request=self._lora_request,
+                        use_tqdm=False,
+                    )
+                else:
+                    outputs = self._vllm_engine.generate(
+                        prompt_inputs,
+                        sampling_params,
+                        use_tqdm=False,
+                    )
+            finally:
+                if use_sleep:
+                    self._vllm_engine.sleep(level=1)
+        finally:
+            model.train(was_training)
+
+        results = []
+        for prompt_ids, item in zip(norm_prompts, outputs):
+            cands = []
+            for cand in item.outputs:
+                token_ids = list(cand.token_ids)
+                if eos_id is not None and eos_id in token_ids:
+                    token_ids = token_ids[:token_ids.index(eos_id) + 1]
+                if not token_ids and eos_id is not None:
+                    token_ids = [eos_id]
+                cands.append(token_ids)
+            if not cands and eos_id is not None:
+                cands.append([eos_id])
+            results.append((prompt_ids, cands))
+        return results
 
     @torch.no_grad()
     def run_sample(self, model, gen_data, do_sample=None):

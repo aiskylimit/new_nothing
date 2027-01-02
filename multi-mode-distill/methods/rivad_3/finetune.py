@@ -39,6 +39,11 @@ from methods.rivad_3.bridge_scheduler import (
     interleave_step_modes,
     run_bridge_block_decision,
 )
+from methods.rivad_3.contrastive_router import (
+    ContrastivePairBlockDataset,
+    build_contrastive_block_dataset,
+    compute_contrastive_kd_loss,
+)
 from methods.rivad_3.instance_router import (
     Instance3RegimeBlockDataset,
     build_instance_3regime_block_dataset,
@@ -147,6 +152,7 @@ def prepare_dataset(args, tokenizer, teacher_tokenizer=None):
     is_adaptive = _is_adaptive(args)
     needs_self = (
         is_adaptive
+        or args.routing_strategy == "contrastive"
         or args.random_mode
         or args.uniform_mix
         or args.fixed_mode == "self_distill"
@@ -251,6 +257,7 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
     dp_world_size = dist.get_world_size()
     dp_rank = dist.get_rank()
     is_adaptive = _is_adaptive(args)
+    is_contrastive = is_adaptive and args.routing_strategy == "contrastive"
     is_instance_3regime = is_adaptive and args.routing_strategy == "instance_3regime"
     is_bridge_adaptive = is_adaptive and args.routing_strategy == "bridge"
     stage_plan = (
@@ -350,6 +357,19 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             f"train_loss={args.distill_loss_type}, self_train_loss={args.self_distill_loss_type}, "
             f"self_ema_tau={args.self_distill_ema_tau}, self_keep_final={args.self_distill_keep_final_step})"
         )
+    elif is_contrastive:
+        print_rank(
+            f"Start Fine-tuning (RIVAD-3 contrastive routing, mode={args.contrastive_mode}, "
+            f"total_iters={args.total_iters}, block_size={args.block_size}, "
+            f"train_num={len(dataset['train'])}, train_longest_k={args.train_longest_k}, "
+            f"num_rollouts={1 if args.contrastive_mode == 'distillm2' else args.contrastive_num_rollouts}, "
+            f"pos_w={args.contrastive_pos_weight}, gradual_beta={args.contrastive_gradual_beta}, "
+            f"base_a1={args.contrastive_base_alpha_1}, base_a2={args.contrastive_base_alpha_2}, "
+            f"adaptive_alpha={args.contrastive_adaptive_alpha}, "
+            f"margin_w={args.contrastive_margin_weight}, "
+            f"margin_beta={args.contrastive_margin_beta}, margin_gamma={args.contrastive_margin_gamma}, "
+            f"skew_alpha={args.skew_alpha}, batch_size={args.batch_size} ({args.batch_size // 2} pairs/micro))"
+        )
     elif is_instance_3regime:
         print_rank(
             f"Start Fine-tuning (RIVAD-3 instance_3regime routing, total_iters={args.total_iters}, "
@@ -443,12 +463,55 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
         if (is_instance_3regime and args.instance_student_criterion in ("verifier_2x2", "pure_on_gated"))
         else None
     )
+    contrastive_case_counts = {
+        "case1_mixed": 0,
+        "case2_all_correct": 0,
+        "case3_all_wrong": 0,
+        "case1_priv": 0,
+        "case2_priv": 0,
+        "case3_priv": 0,
+    }
+    contrastive_total_pairs = 0
+    contrastive_alpha_state: dict[str, float | None] = {
+        "logp_logq": None,
+        "logq_logp": None,
+    }
     total_skipped_samples = 0
     teacher_correct_flags = None
     teacher_verify_stats = None
     trust_threshold = None
     trust_calibration_stats = None
     train_filter_stats = getattr(dataset["train"], "filter_stats", None)
+
+    if is_contrastive and args.contrastive_mode == "outcome_priv":
+        train_raw = getattr(dataset["train"], "raw", None)
+        if not train_raw or len(train_raw) != len(dataset["train"]):
+            raise ValueError(
+                "contrastive outcome_priv routing requires JSONL metadata (`dataset['train'].raw`) "
+                "aligned with training examples"
+            )
+        teacher_correct_flags, teacher_verify_stats = verify_dataset_teacher_correctness(
+            raw_records=train_raw,
+            dp_rank=dp_rank,
+            dp_world_size=dp_world_size,
+            device=device,
+            num_workers=args.instance_teacher_verify_workers,
+            timeout=args.instance_verify_timeout,
+            allow_string_fallback=True,
+        )
+        verify_line = (
+            f"teacher_verify | total={teacher_verify_stats['total']}"
+            f" | correct={teacher_verify_stats['teacher_correct']} ({100.0 * teacher_verify_stats['teacher_accuracy']:.2f}%)"
+            f" | wrong_regime3={teacher_verify_stats['teacher_wrong']} ({100.0 * teacher_verify_stats['regime3_ratio']:.2f}%)"
+            f" | fast={teacher_verify_stats['fast_matched']}"
+            f" | sym={teacher_verify_stats['symbolic_matched']}/{teacher_verify_stats['symbolic_checked']}"
+            f" | backend={teacher_verify_stats['verifier_backend']}"
+            f" | time={teacher_verify_stats['seconds']:.2f}s"
+        )
+        print_rank(verify_line)
+        if args.save and dp_rank == 0:
+            save_rank(verify_line, os.path.join(args.save, "log.txt"))
+            write_json(os.path.join(args.save, "teacher_verification.json"), teacher_verify_stats)
 
     if is_instance_3regime:
         train_raw = getattr(dataset["train"], "raw", None)
@@ -1160,6 +1223,261 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
             append_json(os.path.join(args.save, "block_history.jsonl"), block_summary)
         block_idx += 1
 
+    def _run_contrastive_block(block_steps: int):
+        nonlocal completed_steps, block_idx, contrastive_total_pairs, log_loss_sum, log_micro_count, log_time
+
+        if block_steps <= 0:
+            return
+        block_started = time.perf_counter()
+        gen_started = time.perf_counter()
+        pair_ds, gen_stats = build_contrastive_block_dataset(
+            args=args,
+            model=model,
+            student_generator=student_generator,
+            tokenizer=tokenizer,
+            base_dataset=dataset["train"],
+            teacher_correct_flags=teacher_correct_flags,
+            device=device,
+            block_idx=block_idx,
+            block_steps=block_steps,
+            prompt_cursor=prompt_cursor,
+            context_rng=context_rng,
+            dp_rank=dp_rank,
+            dp_world_size=dp_world_size,
+        )
+        seconds["student_gen"] += time.perf_counter() - gen_started
+
+        cc = gen_stats["case_counts"]
+        for ck in contrastive_case_counts:
+            contrastive_case_counts[ck] += int(cc[ck])
+        contrastive_total_pairs += int(gen_stats["pairs"])
+
+        if args.contrastive_mode == "outcome_priv":
+            gen_line = (
+                f"contrastive_block | mode=outcome_priv | block: {block_idx} | step: {completed_steps}"
+                f" | K={gen_stats['num_rollouts_per_prompt']} | pairs={gen_stats['pairs']}"
+                f" | pass@K={100.0 * (gen_stats['prompt_pass_at_k'] or 0.0):.1f}%"
+                f" | roll_acc={100.0 * (gen_stats['rollout_correct_rate'] or 0.0):.1f}%"
+                f" | c1={cc['case1_mixed']}(priv={cc['case1_priv']})"
+                f" c2={cc['case2_all_correct']}(priv={cc['case2_priv']})"
+                f" c3={cc['case3_all_wrong']}(priv={cc['case3_priv']})"
+                f" | trunc={100.0 * gen_stats['truncation_rate']:.1f}%"
+                f" | avg_tok={gen_stats['avg_response_tokens']:.1f}"
+                f" | ctx_tok={gen_stats['avg_context_tokens']:.1f}"
+            )
+        else:
+            gen_line = (
+                f"contrastive_block | mode=distillm2 | block: {block_idx} | step: {completed_steps}"
+                f" | pairs={gen_stats['pairs']}"
+                f" | trunc={100.0 * gen_stats['truncation_rate']:.1f}%"
+                f" | avg_tok={gen_stats['avg_response_tokens']:.1f}"
+            )
+        if block_steps >= 5 or block_idx == 0 or (block_idx + 1) % max(1, args.log_interval) == 0:
+            print_rank(gen_line)
+        if args.save and dp_rank == 0:
+            save_rank(gen_line, os.path.join(args.save, "log.txt"))
+
+        pairs_per_micro = args.batch_size // 2
+        pair_loader = DataLoader(
+            pair_ds,
+            batch_size=pairs_per_micro,
+            shuffle=False,
+            drop_last=True,
+            collate_fn=lambda batch_pairs: ContrastivePairBlockDataset.collate(
+                batch_pairs,
+                pad_id,
+                args.model_type,
+                args.max_length,
+                args.t_max_length,
+                device,
+            ),
+        )
+        block_loss_sum = torch.zeros(2, dtype=torch.float64, device=device)
+        cm_sum = {
+            "kd_loss": 0.0,
+            "kd_pos": 0.0,
+            "kd_neg": 0.0,
+            "margin_loss": 0.0,
+            "margin_acc": 0.0,
+            "beta": 0.0,
+            "mean_alpha_1": 0.0,
+            "mean_alpha_2": 0.0,
+        }
+        cm_count = 0
+        m_acc_sum = 0.0
+        m_acc_count = 0
+        anchor_pos_sum = 0.0
+        anchor_pos_cnt = 0.0
+        anchor_neg_sum = 0.0
+        anchor_neg_cnt = 0.0
+        block_micro_target = block_steps * args.gradient_accumulation_steps
+        pair_iter = iter(pair_loader)
+
+        for _step_in_block in range(block_steps):
+            for _micro_idx in range(args.gradient_accumulation_steps):
+                micro_start = time.time()
+                model_batch, no_model_batch, t_model_batch, t_no_model_batch, pair_meta = next(
+                    pair_iter
+                )
+                t_model_batch = teacher_batch_for_response(args, t_model_batch)
+                outputs = model(**model_batch, use_cache=False, return_dict=True)
+                with torch.no_grad():
+                    teacher_outputs = teacher_model(
+                        **t_model_batch, use_cache=False, return_dict=True
+                    )
+                student_logits, teacher_logits, response_labels = align_response_logits(
+                    outputs.logits,
+                    no_model_batch["label"],
+                    teacher_outputs.logits,
+                    t_no_model_batch["label"],
+                )
+                loss, c_metrics = compute_contrastive_kd_loss(
+                    args,
+                    student_logits,
+                    teacher_logits,
+                    response_labels,
+                    no_model_batch["label"],
+                    pair_meta,
+                    progress=completed_steps / max(1, args.total_iters),
+                    alpha_state=contrastive_alpha_state,
+                )
+                if args.contrastive_adaptive_alpha and (
+                    contrastive_alpha_state["logp_logq"] is None
+                    or contrastive_alpha_state["logq_logp"] is None
+                ):
+                    if c_metrics.get("logps_logqs_pos") is not None:
+                        anchor_pos_sum += float(c_metrics["logps_logqs_pos"])
+                        anchor_pos_cnt += 1.0
+                    if c_metrics.get("logqs_logps_neg") is not None:
+                        anchor_neg_sum += float(c_metrics["logqs_logps_neg"])
+                        anchor_neg_cnt += 1.0
+                finite = torch.isfinite(loss).long()
+                dist.all_reduce(finite, op=dist.ReduceOp.MIN)
+                if not bool(finite):
+                    raise FloatingPointError(
+                        f"Non-finite loss in contrastive {args.contrastive_mode} at step {completed_steps + 1}"
+                    )
+
+                model.backward(loss)
+                boundary = model.is_gradient_accumulation_boundary()
+                model.step()
+
+                context_sum = pair_meta["context_tokens"].sum()
+                reduced = torch.stack((loss.detach().double(), context_sum.detach().double()))
+                dist.all_reduce(reduced, op=dist.ReduceOp.SUM)
+                reduced[0] /= dp_world_size
+                log_loss_sum += reduced
+                block_loss_sum += reduced
+                log_micro_count += 1
+
+                for mk in ("kd_loss", "kd_pos", "kd_neg", "margin_loss", "beta", "mean_alpha_1", "mean_alpha_2"):
+                    cm_sum[mk] += float(c_metrics[mk])
+                cm_count += 1
+                if c_metrics["case1_pairs"] > 0:
+                    m_acc_sum += float(c_metrics["margin_acc"])
+                    m_acc_count += 1
+
+                if torch.cuda.is_available():
+                    torch.cuda.synchronize()
+                elapsed = time.time() - micro_start
+                log_time += elapsed
+                seconds["optimization"] += elapsed
+
+                if boundary:
+                    completed_steps += 1
+                    global_step = completed_steps
+                    if (
+                        completed_steps == 1
+                        and args.contrastive_adaptive_alpha
+                        and (
+                            contrastive_alpha_state["logp_logq"] is None
+                            or contrastive_alpha_state["logq_logp"] is None
+                        )
+                    ):
+                        anc = torch.tensor(
+                            [anchor_pos_sum, anchor_pos_cnt, anchor_neg_sum, anchor_neg_cnt],
+                            dtype=torch.float64,
+                            device=device,
+                        )
+                        if dist.is_available() and dist.is_initialized() and dp_world_size > 1:
+                            dist.all_reduce(anc, op=dist.ReduceOp.SUM)
+                        if contrastive_alpha_state["logp_logq"] is None and anc[1].item() > 0.0:
+                            contrastive_alpha_state["logp_logq"] = float((anc[0] / anc[1]).item())
+                        if contrastive_alpha_state["logq_logp"] is None and anc[3].item() > 0.0:
+                            contrastive_alpha_state["logq_logp"] = float((anc[2] / anc[3]).item())
+                        anc_log = (
+                            f"contrastive_alpha_anchors | step=1"
+                            f" | logp_logq={contrastive_alpha_state['logp_logq']}"
+                            f" | logq_logp={contrastive_alpha_state['logq_logp']}"
+                        )
+                        print_rank(anc_log)
+                        if args.save and dp_rank == 0:
+                            save_rank(anc_log, os.path.join(args.save, "log.txt"))
+                    mode_step_counts["self_distill" if args.contrastive_mode == "outcome_priv" else "on_policy"] += 1
+                    if student_generator is not None:
+                        student_generator.mark_weights_dirty()
+
+                    if global_step % args.log_interval == 0 or global_step == args.total_iters:
+                        avg_loss = (log_loss_sum[0] / max(1, log_micro_count)).item()
+                        avg_ctx = (log_loss_sum[1] / max(1, log_micro_count)).item()
+                        avg_pos = cm_sum["kd_pos"] / max(1, cm_count)
+                        avg_neg = cm_sum["kd_neg"] / max(1, cm_count)
+                        avg_beta = cm_sum["beta"] / max(1, cm_count)
+                        avg_a1 = cm_sum["mean_alpha_1"] / max(1, cm_count)
+                        avg_a2 = cm_sum["mean_alpha_2"] / max(1, cm_count)
+                        avg_m = cm_sum["margin_loss"] / max(1, cm_count)
+                        avg_macc = (m_acc_sum / m_acc_count) if m_acc_count > 0 else 0.0
+                        m_part = (
+                            f" | marg: {avg_m:.4f} (acc={100.0 * avg_macc:.1f}%)"
+                            if args.contrastive_margin_weight > 0
+                            else ""
+                        )
+                        log_str = (
+                            f"train | epoch {canonical_stream.epoch:3d} | block {block_idx:3d}"
+                            f" | global iter: {global_step:6d}/{args.total_iters:6d}"
+                            f" | mode: {args.contrastive_mode} | loss: {avg_loss:.6f}"
+                            f" | pos: {avg_pos:.4f} | neg: {avg_neg:.4f}"
+                            f" | beta: {avg_beta:.3f} | a1/a2: {avg_a1:.3f}/{avg_a2:.3f}{m_part}"
+                            f" | lr: {lr_scheduler.get_last_lr()[0]:.4e}"
+                            f" | ctx_tok: {avg_ctx:.1f} | step time: {log_time:.2f}s"
+                        )
+                        print_rank("*" * 100)
+                        print_rank(log_str)
+                        print_rank("*" * 100)
+                        save_rank(log_str, os.path.join(args.save, "log.txt"))
+                        log_loss_sum.zero_()
+                        log_micro_count = 0
+                        log_time = 0.0
+
+                    if args.save and (
+                        (args.save_interval and global_step % args.save_interval == 0)
+                        or global_step in milestone_steps
+                        or global_step == args.total_iters
+                    ):
+                        ckpt_started = time.perf_counter()
+                        save_checkpoint(args, tokenizer, model, global_step, extra_save_fn=save_ref_fn)
+                        seconds["checkpoint"] += time.perf_counter() - ckpt_started
+
+        block_summary = {
+            "block_idx": int(block_idx),
+            "mode": args.contrastive_mode,
+            "block_steps": int(block_steps),
+            "case_counts": cc,
+            "truncation_rate": float(gen_stats["truncation_rate"]),
+            "prompt_pass_at_k": gen_stats.get("prompt_pass_at_k"),
+            "rollout_correct_rate": gen_stats.get("rollout_correct_rate"),
+            "end_global_step": int(completed_steps),
+            "mean_loss": (block_loss_sum[0] / max(1, block_micro_target)).item(),
+            "mean_kd_pos": cm_sum["kd_pos"] / max(1, cm_count),
+            "mean_kd_neg": cm_sum["kd_neg"] / max(1, cm_count),
+            "mean_margin_loss": cm_sum["margin_loss"] / max(1, cm_count),
+            "seconds": time.perf_counter() - block_started,
+            "student_gen_stats": gen_stats,
+        }
+        if args.save and dp_rank == 0:
+            append_json(os.path.join(args.save, "block_history.jsonl"), block_summary)
+        block_idx += 1
+
     try:
         # Phase 1: Initial off_policy warmup for adaptive RIVAD-3.
         if warmup_steps > 0:
@@ -1184,6 +1502,34 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                     reference_model, model.module, tau=args.self_distill_ema_tau
                 )
                 reference_eval_step = completed_steps
+
+            if is_contrastive:
+                block_steps = min(args.block_size, args.total_iters - completed_steps)
+                if completed_steps > 0 and completed_steps % max(1, args.eval_interval) == 0:
+                    eval_started = time.perf_counter()
+                    if "dev" in dataset:
+                        evaluate_dev_loss(
+                            args,
+                            model,
+                            dataset["dev"],
+                            "dev",
+                            canonical_stream.epoch,
+                            device,
+                            global_step=completed_steps,
+                        )
+                    if args.do_eval and "test" in dataset:
+                        evaluate_dev_loss(
+                            args,
+                            model,
+                            dataset["test"],
+                            "test",
+                            canonical_stream.epoch,
+                            device,
+                            global_step=completed_steps,
+                        )
+                    seconds["bridge_eval"] += time.perf_counter() - eval_started
+                _run_contrastive_block(block_steps=block_steps)
+                continue
 
             if is_instance_3regime:
                 block_steps = min(args.block_size, args.total_iters - completed_steps)
@@ -1475,6 +1821,27 @@ def finetune(args, tokenizer, model, optimizer, lr_scheduler, dataset, device, t
                 "disable_adaptive_div": bool(args.pad_disable_adaptive_div),
             },
             "eval_interval": int(args.eval_interval),
+            "contrastive": (
+                {
+                    "mode": str(args.contrastive_mode),
+                    "num_rollouts": int(
+                        1 if args.contrastive_mode == "distillm2" else args.contrastive_num_rollouts
+                    ),
+                    "pos_weight": float(args.contrastive_pos_weight),
+                    "base_alpha_1": float(args.contrastive_base_alpha_1),
+                    "base_alpha_2": float(args.contrastive_base_alpha_2),
+                    "adaptive_alpha": bool(args.contrastive_adaptive_alpha),
+                    "alpha_anchors": contrastive_alpha_state,
+                    "gradual_beta": bool(args.contrastive_gradual_beta),
+                    "margin_weight": float(args.contrastive_margin_weight),
+                    "margin_beta": float(args.contrastive_margin_beta),
+                    "margin_gamma": float(args.contrastive_margin_gamma),
+                    "total_pairs": int(contrastive_total_pairs),
+                    "case_counts": contrastive_case_counts,
+                }
+                if is_contrastive
+                else None
+            ),
             "privileged_source": args.privileged_source,
             "self_distill_context_drop_ratio": args.self_distill_context_drop_ratio,
             "self_distill_context_source": args.self_distill_context_source,

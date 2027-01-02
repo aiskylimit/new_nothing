@@ -41,9 +41,12 @@ METHOD_PATTERNS: tuple[tuple[str, str, int], ...] = (
     ("ablation_on_only_b1", "Stepwise On-only (b1)", 22),
     ("ablation_on_only", "On-only", 20),
     ("ablation_pureon_drop_tw", "Filtered-Teacher On-only", 25),
+    ("baseline_distillm2", "DistiLLM-2 (ICML25)", 26),
     ("ablation_priv_teacher_only", "Priv-Teacher-only", 30),
     ("ablation_priv_only", "Priv-Teacher-only", 30),
     ("ablation_self_only", "Self-only", 35),
+    ("ocpd_priv_margin", "OCPD + Margin (Ours)", 39),
+    ("ocpd_priv", "OCPD (Ours)", 38),
     ("ablation_tr2r", "2-Regime (no Priv)", 40),
     ("inst2r_", "2-Regime (no Priv)", 40),
     ("ablation_sel_onpriv", "Selective On+Priv", 45),
@@ -359,6 +362,8 @@ def _disambiguate_labels(runs: list[dict[str, Any]], *, all_steps: bool) -> None
 def _find_on_only_baseline(runs: list[dict[str, Any]], target: dict[str, Any]) -> dict[str, Any] | None:
     candidates = [r for r in runs if r["short_label"] == "On-only"]
     if not candidates:
+        candidates = [r for r in runs if r["short_label"] == "On-only (b10)"]
+    if not candidates:
         return None
     if len(candidates) == 1:
         return candidates[0]
@@ -401,46 +406,82 @@ def _render_markdown(
         # 1) Overview table
         lines.append("### Overview")
         lines.append("")
-        lines.append(
-            "| Method | Step | Tasks | pass@1 Avg | Δp@1 vs On | pass@5 Avg | Δp@5 vs On | maj@5 Avg | Routing (On/Off/Priv) |"
-        )
-        lines.append(
-            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
-        )
-        best_p1 = max(
-            (r["metric_avgs"].get("pass@1") for r in runs if r["metric_avgs"].get("pass@1") is not None),
-            default=None,
-        )
-        best_p5 = max(
-            (r["metric_avgs"].get("pass@5") for r in runs if r["metric_avgs"].get("pass@5") is not None),
-            default=None,
-        )
-        best_maj5 = max(
-            (r["metric_avgs"].get("maj@5") for r in runs if r["metric_avgs"].get("maj@5") is not None),
-            default=None,
-        )
-        for run in runs:
-            base = _find_on_only_baseline(runs, run)
-            p1 = run["metric_avgs"].get("pass@1")
-            p5 = run["metric_avgs"].get("pass@5")
-            maj5 = run["metric_avgs"].get("maj@5")
-            b_p1 = base["metric_avgs"].get("pass@1") if base is not None else None
-            b_p5 = base["metric_avgs"].get("pass@5") if base is not None else None
-            p1_str = _fmt_pct(p1, bold=(p1 is not None and best_p1 is not None and abs(p1 - best_p1) < 1e-9))
-            p5_str = _fmt_pct(p5, bold=(p5 is not None and best_p5 is not None and abs(p5 - best_p5) < 1e-9))
-            maj5_str = _fmt_pct(
-                maj5, bold=(maj5 is not None and best_maj5 is not None and abs(maj5 - best_maj5) < 1e-9)
-            )
-            tau = run.get("tau_trust")
-            routing_cell = run["routing_str"]
-            if tau is not None:
-                routing_cell = f"{routing_cell} (τ={tau:.3f})"
-            tasks_cell = f"{run['completed_tasks']}/{len(tasks)}"
+        if metrics == ["pass@1", "pass@5"]:
             lines.append(
-                f"| {run['display_label']} | {run['step']} | {tasks_cell} | {p1_str} | "
-                f"{_fmt_delta(p1, b_p1)} | {p5_str} | {_fmt_delta(p5, b_p5)} | "
-                f"{maj5_str} | {routing_cell} |"
+                "| Method | Step | Tasks | pass@1 Avg | Δp@1 vs On | pass@5 Avg | Δp@5 vs On | maj@5 Avg | Routing (On/Off/Priv) |"
             )
+            lines.append(
+                "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+            )
+            best_p1 = max(
+                (r["metric_avgs"].get("pass@1") for r in runs if r["metric_avgs"].get("pass@1") is not None),
+                default=None,
+            )
+            best_p5 = max(
+                (r["metric_avgs"].get("pass@5") for r in runs if r["metric_avgs"].get("pass@5") is not None),
+                default=None,
+            )
+            best_maj5 = max(
+                (r["metric_avgs"].get("maj@5") for r in runs if r["metric_avgs"].get("maj@5") is not None),
+                default=None,
+            )
+            for run in runs:
+                base = _find_on_only_baseline(runs, run)
+                p1 = run["metric_avgs"].get("pass@1")
+                p5 = run["metric_avgs"].get("pass@5")
+                maj5 = run["metric_avgs"].get("maj@5")
+                b_p1 = base["metric_avgs"].get("pass@1") if base is not None else None
+                b_p5 = base["metric_avgs"].get("pass@5") if base is not None else None
+                p1_str = _fmt_pct(p1, bold=(p1 is not None and best_p1 is not None and abs(p1 - best_p1) < 1e-9))
+                p5_str = _fmt_pct(p5, bold=(p5 is not None and best_p5 is not None and abs(p5 - best_p5) < 1e-9))
+                maj5_str = _fmt_pct(
+                    maj5, bold=(maj5 is not None and best_maj5 is not None and abs(maj5 - best_maj5) < 1e-9)
+                )
+                tau = run.get("tau_trust")
+                routing_cell = run["routing_str"]
+                if tau is not None:
+                    routing_cell = f"{routing_cell} (τ={tau:.3f})"
+                tasks_cell = f"{run['completed_tasks']}/{len(tasks)}"
+                lines.append(
+                    f"| {run['display_label']} | {run['step']} | {tasks_cell} | {p1_str} | "
+                    f"{_fmt_delta(p1, b_p1)} | {p5_str} | {_fmt_delta(p5, b_p5)} | "
+                    f"{maj5_str} | {routing_cell} |"
+                )
+        else:
+            ov_headers = ["Method", "Step", "Tasks"]
+            ov_align = ["---", "---:", "---:"]
+            for m in metrics:
+                ov_headers.extend([f"{m} Avg", f"Δ{m} vs On"])
+                ov_align.extend(["---:", "---:"])
+            ov_headers.append("Routing (On/Off/Priv)")
+            ov_align.append("---:")
+            lines.append("| " + " | ".join(ov_headers) + " |")
+            lines.append("| " + " | ".join(ov_align) + " |")
+            best_by_m = {
+                m: max(
+                    (r["metric_avgs"].get(m) for r in runs if r["metric_avgs"].get(m) is not None),
+                    default=None,
+                )
+                for m in metrics
+            }
+            for run in runs:
+                base = _find_on_only_baseline(runs, run)
+                tasks_cell = f"{run['completed_tasks']}/{len(tasks)}"
+                row_cells = [run["display_label"], str(run["step"]), tasks_cell]
+                for m in metrics:
+                    mv = run["metric_avgs"].get(m)
+                    bv = base["metric_avgs"].get(m) if base is not None else None
+                    bm = best_by_m[m]
+                    row_cells.append(
+                        _fmt_pct(mv, bold=(mv is not None and bm is not None and abs(mv - bm) < 1e-9))
+                    )
+                    row_cells.append(_fmt_delta(mv, bv))
+                tau = run.get("tau_trust")
+                routing_cell = run["routing_str"]
+                if tau is not None:
+                    routing_cell = f"{routing_cell} (τ={tau:.3f})"
+                row_cells.append(routing_cell)
+                lines.append("| " + " | ".join(row_cells) + " |")
         lines.append("")
 
         # 2) Per-task table for each requested metric
@@ -616,6 +657,20 @@ def aggregate(args: argparse.Namespace) -> tuple[dict[str, Any], str]:
                 latest_map[key] = run
         selected_runs = list(latest_map.values())
 
+    if args.metrics.strip().lower() == "auto":
+        discovered_metrics: set[str] = set()
+        for run in selected_runs:
+            for m_map in run["task_metrics"].values():
+                discovered_metrics.update(m_map.keys())
+        if "pass@1" in discovered_metrics and "pass@5" in discovered_metrics:
+            requested_metrics = ["pass@1", "pass@5"]
+        elif "pass@1" in discovered_metrics and "pass@8" in discovered_metrics:
+            requested_metrics = ["pass@1", "pass@8", "maj@8"]
+        elif "pass@1" in discovered_metrics:
+            requested_metrics = ["pass@1"]
+        else:
+            requested_metrics = ["score"]
+
     if args.tasks.strip().lower() == "auto":
         tasks = sorted(discovered_tasks)
     else:
@@ -708,7 +763,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--metrics",
         default=",".join(DEFAULT_METRICS),
-        help="Comma-separated metrics for per-task tables (e.g. pass@1,pass@5,maj@5).",
+        help="Comma-separated metrics for per-task tables (e.g. pass@1,pass@5,maj@5), or 'auto'.",
     )
     parser.add_argument(
         "--filter",

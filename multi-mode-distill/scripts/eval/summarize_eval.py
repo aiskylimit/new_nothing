@@ -20,8 +20,13 @@ _LM_METRIC_PRIORITIES = {
     "_default": [
         ("exact_match,flexible-extract", "exact_match_stderr,flexible-extract", "exact_match (flexible)"),
         ("exact_match,strict-match", "exact_match_stderr,strict-match", "exact_match (strict)"),
+        ("exact_match,get-answer", "exact_match_stderr,get-answer", "exact_match (get-answer)"),
         ("math_verify,none", "math_verify_stderr,none", "math_verify"),
         ("exact_match,none", "exact_match_stderr,none", "exact_match"),
+        ("acc_norm,none", "acc_norm_stderr,none", "acc_norm"),
+        ("acc,none", "acc_stderr,none", "acc"),
+        ("pass@1,create_test", "pass@1_stderr,create_test", "pass@1"),
+        ("pass_at_1,none", "pass_at_1_stderr,none", "pass@1"),
     ],
 }
 
@@ -104,12 +109,14 @@ def _load_math_results(
 
 def _find_lm_eval_files(eval_dir: Path) -> list[Path]:
     general_dir = eval_dir / "general"
+    code_dir = eval_dir / "code"
     math_results = (eval_dir / "math" / "results.json").resolve()
     summary_json = (eval_dir / "summary.json").resolve()
 
     candidates: list[Path] = []
-    if general_dir.is_dir():
-        candidates = [p for p in general_dir.rglob("results*.json") if p.is_file()]
+    for subdir in (general_dir, code_dir):
+        if subdir.is_dir():
+            candidates.extend(p for p in subdir.rglob("results*.json") if p.is_file())
     if not candidates and eval_dir.is_dir():
         for path in eval_dir.rglob("results*.json"):
             if not path.is_file():

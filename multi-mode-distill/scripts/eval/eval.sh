@@ -274,6 +274,7 @@ case "$EVAL_TASK" in
         ;;
     general)
         run_general_eval
+        MATH_TASKS="" LM_MATH_TASKS="$TASK_GSM8K,$TASK_MINERVA,$TASK_SCIQ,$TASK_BBH,$TASK_MMLU,$TASK_GSM_PLUS,$TASK_MMLU_PRO_MATH,$TASK_MBPP" run_summary
         ;;
     math)
         run_math_eval
@@ -281,9 +282,11 @@ case "$EVAL_TASK" in
         ;;
     math_lm)
         run_lm_math_eval
+        MATH_TASKS="" run_summary
         ;;
     gpqa)
         run_gpqa_eval
+        MATH_TASKS="" LM_MATH_TASKS="$GPQA_TASKS" run_summary
         ;;
     summary)
         run_summary

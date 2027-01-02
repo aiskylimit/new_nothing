@@ -15,14 +15,21 @@ export SELF_DISTILL_CONTEXT_SOURCE="${SELF_DISTILL_CONTEXT_SOURCE:-original_resp
 export CUDA_DEVICES="${CUDA_DEVICES:-0,1,2,3,4,5,6,7}"
 export SEED="${SEED:-42}"
 
-# Mode: train (default: 11 runs @ 3 epochs, 8 GPUs — Hướng B Asymmetric PAD-OPD + b10 On-only baseline across 4 pairs, + 3 ablations on 1.5b_base; Group 4 uses Gemma3-1B-it), eval_7task, or eval_base.
+# Mode: train (default: 3 runs on 1.5b_base @ 64 seq/step x 702 steps, b10, K=4), eval_7task, eval_base, or eval_extra.
 export RUN_MODE="${RUN_MODE:-train}"
 # Optional comma-separated group filter: all | 1.5b_instruct | 1.5b_base | 0.5b | gemma3
-export STAGE_FILTER="${STAGE_FILTER:-all}"
-# Set INCLUDE_ABLATIONS=0 to skip the 3 ablations on 1.5b_base; INCLUDE_BASELINES=0 to skip b10 On-only baselines.
+export STAGE_FILTER="${STAGE_FILTER:-1.5b_base}"
+# Set INCLUDE_BASELINES=0 to skip DistiLLM-2 baseline.
 export INCLUDE_ABLATIONS="${INCLUDE_ABLATIONS:-1}"
 export INCLUDE_BASELINES="${INCLUDE_BASELINES:-1}"
 export EVAL_DIR_NAME="${EVAL_DIR_NAME:-evaluation_7task_k5}"
+# Extra math benchmarks using the exact same eval_math.py (k=5, pass@1/pass@5) pipeline.
+export EXTRA_MATH_TASKS="${EXTRA_MATH_TASKS:-gsm8k,hendrycks_math,aime24,aime25,aime26}"
+export EXTRA_EVAL_DIR_NAME="${EXTRA_EVAL_DIR_NAME:-evaluation_extra_math_k5}"
+export RUN_EXTRA_MATH_EVAL="${RUN_EXTRA_MATH_EVAL:-0}"
+export RUN_FILTER="${RUN_FILTER:-}"
+export INCLUDE_BASE_MODEL="${INCLUDE_BASE_MODEL:-1}"
+export FORCE_EVAL="${FORCE_EVAL:-0}"
 
 # Shared training configuration (global batch size = 8 * 4 * 2 = 64, VRAM-safe for Gemma3).
 export BATCH_SIZE="${BATCH_SIZE:-4}"
@@ -45,12 +52,22 @@ export SAVE_INTERVAL="${SAVE_INTERVAL:-0}"
 # Deterministic 15k longest-problem subset (drops short/trivial examples cleanly across ALL modes).
 export TRAIN_LONGEST_K="${TRAIN_LONGEST_K:-15000}"
 
-# Hướng B: Outcome-Gated Asymmetric PAD-OPD (3 epochs, b10 rollouts, 1 rollout/prompt, 0% Off-policy, 0% Priv_SFT).
-export ROUTING_STRATEGY="${ROUTING_STRATEGY:-instance_3regime}"
+# Outcome-Contrastive Privileged KD (OCPD) & DistiLLM-2 (ICML 2025) baseline settings.
+# BS=4 (2 pairs = 4 seq/GPU), GA=2, 8 GPUs -> 32 pairs/step = 64 seq/step x 702 steps (matches On-only).
+export ROUTING_STRATEGY="${ROUTING_STRATEGY:-contrastive}"
 export BLOCK_SIZE="${BLOCK_SIZE:-10}"
 export EVAL_INTERVAL="${EVAL_INTERVAL:-50}"
 export WARMUP_BLOCKS="${WARMUP_BLOCKS:-0}"
 export OFF_POLICY_WARMUP_RATIO="${OFF_POLICY_WARMUP_RATIO:-}"
+export CONTRASTIVE_NUM_ROLLOUTS="${CONTRASTIVE_NUM_ROLLOUTS:-4}"
+export CONTRASTIVE_POS_WEIGHT="${CONTRASTIVE_POS_WEIGHT:-0.5}"
+export CONTRASTIVE_BASE_ALPHA_1="${CONTRASTIVE_BASE_ALPHA_1:-0.1}"
+export CONTRASTIVE_BASE_ALPHA_2="${CONTRASTIVE_BASE_ALPHA_2:-0.1}"
+export CONTRASTIVE_ADAPTIVE_ALPHA="${CONTRASTIVE_ADAPTIVE_ALPHA:-0}"
+export CONTRASTIVE_GRADUAL_BETA="${CONTRASTIVE_GRADUAL_BETA:-0}"
+export CONTRASTIVE_MARGIN_WEIGHT="${CONTRASTIVE_MARGIN_WEIGHT:-0.05}"
+export CONTRASTIVE_MARGIN_BETA="${CONTRASTIVE_MARGIN_BETA:-2.0}"
+export CONTRASTIVE_MARGIN_GAMMA="${CONTRASTIVE_MARGIN_GAMMA:-0.5}"
 export INSTANCE_STUDENT_CRITERION="${INSTANCE_STUDENT_CRITERION:-pure_on_gated}"
 export INSTANCE_TEACHER_WRONG_POLICY="${INSTANCE_TEACHER_WRONG_POLICY:-priv_all}"
 export INSTANCE_TRUST_KAPPA="${INSTANCE_TRUST_KAPPA:-2.0}"
@@ -179,7 +196,6 @@ run_method() {
     shift 9
     local checkpoint_file
     checkpoint_file="$(mktemp)"
-    trap 'rm -f -- "$checkpoint_file"' RETURN
 
     printf '\n=== [%s] Train (teacher=%s, ckpt=%s, gpus=%s, k=%s, len=%s, seed=%s) ===\n' \
         "$label" "$teacher_ckpt_name" "$ckpt_name" "${CUDA_DEVICES:-${CUDA_VISIBLE_DEVICES:-}}" "$TRAIN_LONGEST_K" "$MAX_LENGTH" "$SEED"
@@ -192,6 +208,7 @@ run_method() {
     if [[ "${DRY_RUN:-0}" != 1 ]]; then
         lora_path="$(cat "$checkpoint_file")"
     fi
+    rm -f -- "$checkpoint_file"
 
     printf '\n=== [%s] Eval (ckpt=%s, gpus=%s, task=%s, out=%s) ===\n' \
         "$label" "$ckpt_name" "${CUDA_DEVICES:-${CUDA_VISIBLE_DEVICES:-}}" "$eval_task" "$EVAL_DIR_NAME"
@@ -200,10 +217,38 @@ run_method() {
         EVAL_MAX_LORA_RANK="${EVAL_MAX_LORA_RANK:-${LORA_R:-16}}" \
         EVAL_CHAT_TEMPLATE_MODEL_PATH="$teacher_ckpt" \
         bash "$BASE_PATH/scripts/eval/eval.sh" "$eval_task"
+
+    if [[ "$RUN_EXTRA_MATH_EVAL" == 1 ]]; then
+        run_extra_math_eval "$label" "$ckpt" "$save_path" "$lora_path" "$teacher_ckpt" 0
+    fi
+}
+
+run_extra_math_eval() {
+    local label="$1" ckpt="$2" save_path="$3" lora_path="$4" teacher_ckpt="${5:-}" no_lora="${6:-0}"
+    local out_dir
+    if [[ "$no_lora" == 1 ]]; then
+        out_dir="$save_path/0/$EXTRA_EVAL_DIR_NAME"
+    else
+        out_dir="$lora_path/$EXTRA_EVAL_DIR_NAME"
+    fi
+
+    if [[ "${DRY_RUN:-0}" != 1 && "$FORCE_EVAL" != 1 && -f "$out_dir/summary.json" ]]; then
+        printf '\n=== [%s | extra_math] SKIP (exists %s) ===\n' "$label" "$out_dir/summary.json"
+        return 0
+    fi
+
+    printf '\n=== [%s | extra_math] Eval (gpus=%s, tasks=%s, out=%s) ===\n' \
+        "$label" "${CUDA_DEVICES:-${CUDA_VISIBLE_DEVICES:-}}" "$EXTRA_MATH_TASKS" "$EXTRA_EVAL_DIR_NAME"
+    NO_LORA="$no_lora" LORA_PATH="$lora_path" MODEL_PATH="$ckpt" SAVE_PATH="$save_path" \
+        MATH_TASKS="$EXTRA_MATH_TASKS" \
+        EVAL_OUTPUT_DIR="$out_dir" \
+        EVAL_MAX_LORA_RANK="${EVAL_MAX_LORA_RANK:-${LORA_R:-16}}" \
+        EVAL_CHAT_TEMPLATE_MODEL_PATH="$teacher_ckpt" \
+        bash "$BASE_PATH/scripts/eval/eval.sh" math
 }
 
 eval_existing_method() {
-    local label="$1" ckpt="$2" save_path="$3" eval_task="$4"
+    local label="$1" ckpt="$2" save_path="$3" eval_task="$4" teacher_ckpt="${5:-}"
     local lora_path="${LORA_PATH:-}"
 
     if [[ -z "$lora_path" ]]; then
@@ -327,10 +372,88 @@ if [[ "$RUN_MODE" == eval_base ]]; then
     exit 0
 fi
 
+if [[ "$RUN_MODE" == eval_extra ]]; then
+    discover_stage_checkpoints() {
+        local model_root="$1" run_filter="${2:-}"
+        python3 -c '
+import json, re, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+pattern = sys.argv[2]
+if not root.is_dir():
+    sys.exit(0)
+rx = re.compile(pattern) if pattern else None
+for run_dir in sorted(root.iterdir()):
+    if not run_dir.is_dir() or run_dir.name == "base_model":
+        continue
+    if rx and not rx.search(run_dir.name):
+        continue
+    matches = [p for p in run_dir.rglob("args.json") if len(p.relative_to(run_dir).parts) <= 3]
+    if not matches:
+        continue
+    matches.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    args_json = matches[0]
+    try:
+        total_iters = str(json.load(open(args_json, "r", encoding="utf-8"))["total_iters"])
+    except Exception:
+        continue
+    lora_dir = args_json.parent / total_iters
+    if lora_dir.is_dir():
+        print(f"{run_dir.name}\t{run_dir}\t{lora_dir}")
+' "$model_root" "$run_filter"
+    }
+
+    if [[ "${DRY_RUN:-0}" != 1 ]]; then
+        printf '\n=== [check | extra_math] Validating datasets (%s) ===\n' "$EXTRA_MATH_TASKS"
+        MATH_TASKS="$EXTRA_MATH_TASKS" bash "$BASE_PATH/scripts/eval/eval.sh" check math
+    fi
+
+    for stage_spec in \
+        "1.5b_instruct|$CKPT_NAME_1_5B_INST|$CKPT_1_5B_INST|$TEACHER_QWEN" \
+        "1.5b_base|$CKPT_NAME_1_5B_BASE|$CKPT_1_5B_BASE|$TEACHER_QWEN" \
+        "0.5b|$CKPT_NAME_0_5B|$CKPT_0_5B|$TEACHER_QWEN" \
+        "gemma3|$CKPT_NAME_GEMMA3_1B|$CKPT_GEMMA3_1B|$TEACHER_GEMMA3"
+    do
+        IFS='|' read -r st_key st_name st_ckpt st_teacher <<< "$stage_spec"
+        should_run_stage "$st_key" || continue
+        if [[ "${DRY_RUN:-0}" != 1 && ! -d "$st_ckpt" ]]; then
+            printf '\n=== [SKIP %s | extra_math] Missing model %s ===\n' "$st_key" "$st_ckpt"
+            continue
+        fi
+
+        model_root="$BASE_PATH/results/rivad-3/$st_name"
+        if [[ "$INCLUDE_BASE_MODEL" == 1 ]]; then
+            run_extra_math_eval "[$st_name] Base" "$st_ckpt" "$model_root/base_model" "" "$st_teacher" 1
+        fi
+
+        found_any=0
+        while IFS=$'\t' read -r run_name run_dir lora_dir; do
+            [[ -z "$run_name" ]] && continue
+            found_any=1
+            run_extra_math_eval "[$st_name] $run_name" "$st_ckpt" "$run_dir" "$lora_dir" "$st_teacher" 0
+        done < <(discover_stage_checkpoints "$model_root" "$RUN_FILTER")
+        if [[ "$found_any" == 0 ]]; then
+            printf '\n=== [%s | extra_math] No trained checkpoints found under %s (filter=%s) ===\n' \
+                "$st_name" "$model_root" "${RUN_FILTER:-<none>}"
+        fi
+    done
+
+    if [[ "${DRY_RUN:-0}" != 1 ]]; then
+        printf '\n=== [aggregate | extra_math] %s ===\n' "$EXTRA_EVAL_DIR_NAME"
+        python3 "$BASE_PATH/scripts/eval/aggregate_results.py" \
+            --results-root "$BASE_PATH/results/rivad-3" \
+            --eval-dir-name "$EXTRA_EVAL_DIR_NAME" \
+            --tasks "$EXTRA_MATH_TASKS"
+    fi
+    exit 0
+fi
+
 # ---------------------------------------------------------------------------
-# RUN_MODE=train: 3 epochs, 15k longest data, MAX_LENGTH=1536, T_MAX_LENGTH=3072,
-# Hướng B: Outcome-Gated Asymmetric PAD-OPD (b10 rollouts, Prefix-Trust wrong-only,
-# global norm, one-sided entropy gate) + apples-to-apples b10 On-only baseline
+# RUN_MODE=train: 64 seq/step (= 32 pairs/step) x 702 steps, b10, K=4:
+#   1. Baseline: DistiLLM-2 (ICML 2025: SFKL y_t + SRKL y_s, K=1, no verifier)
+#   2. Ours: OCPD (Outcome-Contrastive Privileged KD, K=4)
+#   3. Ours + Margin: OCPD + SimPO-style Contrastive Margin on Case 1 (K=4)
+# Default STAGE_FILTER=1.5b_base runs these 3 runs; STAGE_FILTER=all runs all 4 pairs.
 # ---------------------------------------------------------------------------
 RUN_TAG="e${EPOCHS}_k${TRAIN_LONGEST_K}_len${MAX_LENGTH}_${DATA_SUBSET}_seed${SEED}"
 
@@ -339,159 +462,84 @@ if [[ "${DRY_RUN:-0}" != 1 ]]; then
     bash "$BASE_PATH/scripts/eval/eval.sh" check math
 fi
 
-# Group 1: Qwen2.5-14B-Instruct -> Qwen2.5-1.5B-Instruct (Main + b10 On-only baseline)
-if should_run_stage "1.5b_instruct"; then
-    ensure_processed_data "qwen" "$TEACHER_QWEN" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST"
-
-    # 1/11: Main Asym PAD-OPD + PrivAll (b10)
-    FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-        INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-        INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="priv_all" \
-        DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-        BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
-        PAD_DISABLE_PREFIX_TRUST=0 PAD_PREFIX_WRONG_ONLY=1 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
-        PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-        run_method "1/11 [1.5B-Instruct] Asym PAD-OPD + PrivAll (b${BLOCK_SIZE})" \
-        "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_INST" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST" \
-        "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/asym_pad_opd_priv_all_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
-
+run_contrastive_suite() {
+    local prefix="$1" teacher_name="$2" teacher_ckpt="$3" ckpt_name="$4" ckpt="$5" data_dir="$6" script="$7"
     if [[ "$INCLUDE_BASELINES" == 1 ]]; then
-        # 2/11: Apples-to-apples On-only baseline (SRKL, b10)
-        FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-            INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
+        FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
+            ROUTING_STRATEGY="contrastive" CONTRASTIVE_MODE="distillm2" CONTRASTIVE_NUM_ROLLOUTS=1 \
+            CONTRASTIVE_POS_WEIGHT="${CONTRASTIVE_POS_WEIGHT}" \
+        CONTRASTIVE_BASE_ALPHA_1="${CONTRASTIVE_BASE_ALPHA_1}" \
+        CONTRASTIVE_BASE_ALPHA_2="${CONTRASTIVE_BASE_ALPHA_2}" \
+        CONTRASTIVE_ADAPTIVE_ALPHA="${CONTRASTIVE_ADAPTIVE_ALPHA}" \
+        CONTRASTIVE_GRADUAL_BETA="${CONTRASTIVE_GRADUAL_BETA}" \
+        CONTRASTIVE_MARGIN_WEIGHT=0.0 \
             DISTILL_LOSS_TYPE="srkl" SELF_DISTILL_LOSS_TYPE="srkl" \
             BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
-            run_method "2/11 [1.5B-Instruct] Baseline: On-only (SRKL, b${BLOCK_SIZE})" \
-            "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_INST" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST" \
-            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_INST}/ablation_on_only_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
+            run_method "${prefix} Baseline: DistiLLM-2 (SFKL y_t + SRKL y_s, b${BLOCK_SIZE})" \
+            "$teacher_name" "$teacher_ckpt" "$ckpt_name" "$ckpt" "$data_dir" \
+            "$script" "$BASE_PATH/results/rivad-3/${ckpt_name}/baseline_distillm2_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK"
     fi
+
+    FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
+        ROUTING_STRATEGY="contrastive" CONTRASTIVE_MODE="outcome_priv" \
+        CONTRASTIVE_NUM_ROLLOUTS="${CONTRASTIVE_NUM_ROLLOUTS}" \
+        CONTRASTIVE_POS_WEIGHT="${CONTRASTIVE_POS_WEIGHT}" \
+        CONTRASTIVE_BASE_ALPHA_1="${CONTRASTIVE_BASE_ALPHA_1}" \
+        CONTRASTIVE_BASE_ALPHA_2="${CONTRASTIVE_BASE_ALPHA_2}" \
+        CONTRASTIVE_ADAPTIVE_ALPHA="${CONTRASTIVE_ADAPTIVE_ALPHA}" \
+        CONTRASTIVE_GRADUAL_BETA="${CONTRASTIVE_GRADUAL_BETA}" \
+        CONTRASTIVE_MARGIN_WEIGHT=0.0 \
+        DISTILL_LOSS_TYPE="srkl" SELF_DISTILL_LOSS_TYPE="srkl" \
+        BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
+        run_method "${prefix} Ours: OCPD (K=${CONTRASTIVE_NUM_ROLLOUTS}, b${BLOCK_SIZE})" \
+        "$teacher_name" "$teacher_ckpt" "$ckpt_name" "$ckpt" "$data_dir" \
+        "$script" "$BASE_PATH/results/rivad-3/${ckpt_name}/ocpd_priv_k${CONTRASTIVE_NUM_ROLLOUTS}_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK"
+
+    FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
+        ROUTING_STRATEGY="contrastive" CONTRASTIVE_MODE="outcome_priv" \
+        CONTRASTIVE_NUM_ROLLOUTS="${CONTRASTIVE_NUM_ROLLOUTS}" \
+        CONTRASTIVE_POS_WEIGHT="${CONTRASTIVE_POS_WEIGHT}" \
+        CONTRASTIVE_BASE_ALPHA_1="${CONTRASTIVE_BASE_ALPHA_1}" \
+        CONTRASTIVE_BASE_ALPHA_2="${CONTRASTIVE_BASE_ALPHA_2}" \
+        CONTRASTIVE_ADAPTIVE_ALPHA="${CONTRASTIVE_ADAPTIVE_ALPHA}" \
+        CONTRASTIVE_GRADUAL_BETA="${CONTRASTIVE_GRADUAL_BETA}" \
+        CONTRASTIVE_MARGIN_WEIGHT="${CONTRASTIVE_MARGIN_WEIGHT}" \
+        CONTRASTIVE_MARGIN_BETA="${CONTRASTIVE_MARGIN_BETA}" \
+        CONTRASTIVE_MARGIN_GAMMA="${CONTRASTIVE_MARGIN_GAMMA}" \
+        DISTILL_LOSS_TYPE="srkl" SELF_DISTILL_LOSS_TYPE="srkl" \
+        BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
+        run_method "${prefix} Ours + Margin: OCPD + Contrastive Margin (K=${CONTRASTIVE_NUM_ROLLOUTS}, b${BLOCK_SIZE})" \
+        "$teacher_name" "$teacher_ckpt" "$ckpt_name" "$ckpt" "$data_dir" \
+        "$script" "$BASE_PATH/results/rivad-3/${ckpt_name}/ocpd_priv_margin_k${CONTRASTIVE_NUM_ROLLOUTS}_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK"
+}
+
+# Group 1: Qwen2.5-14B-Instruct -> Qwen2.5-1.5B-Instruct
+if should_run_stage "1.5b_instruct"; then
+    ensure_processed_data "qwen" "$TEACHER_QWEN" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST"
+    run_contrastive_suite "[1.5B-Instruct]" "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_INST" "$CKPT_1_5B_INST" "$DATA_DIR_1_5B_INST" "$SCRIPT_1_5B"
 fi
 
-# Group 2: Qwen2.5-14B-Instruct -> Qwen2.5-1.5B (Base) (Main + b10 On-only + 3 Ablations)
+# Group 2: Qwen2.5-14B-Instruct -> Qwen2.5-1.5B (Base) [default active: 3 runs]
 if should_run_stage "1.5b_base"; then
     if [[ "${DRY_RUN:-0}" == 1 || -d "$CKPT_1_5B_BASE" ]]; then
         ensure_processed_data "qwen" "$TEACHER_QWEN" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE"
-
-        # 3/11: Main Asym PAD-OPD + PrivAll (b10)
-        FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-            INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-            INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="priv_all" \
-            DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-            BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
-            PAD_DISABLE_PREFIX_TRUST=0 PAD_PREFIX_WRONG_ONLY=1 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
-            PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-            run_method "3/11 [1.5B-Base] Asym PAD-OPD + PrivAll (b${BLOCK_SIZE})" \
-            "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE" \
-            "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/asym_pad_opd_priv_all_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
-
-        if [[ "$INCLUDE_BASELINES" == 1 ]]; then
-            # 4/11: Apples-to-apples On-only baseline (SRKL, b10)
-            FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-                INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-                DISTILL_LOSS_TYPE="srkl" SELF_DISTILL_LOSS_TYPE="srkl" \
-                BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
-                run_method "4/11 [1.5B-Base] Baseline: On-only (SRKL, b${BLOCK_SIZE})" \
-                "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE" \
-                "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/ablation_on_only_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
-        fi
-
-        if [[ "$INCLUDE_ABLATIONS" == 1 ]]; then
-            # 5/11: Ablation Asym PAD-OPD + Skip-DF (b10)
-            FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-                INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-                INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="skip_double_fail" \
-                DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-                BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
-                PAD_DISABLE_PREFIX_TRUST=0 PAD_PREFIX_WRONG_ONLY=1 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
-                PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-                run_method "5/11 [1.5B-Base] Ablation: Asym PAD-OPD + Skip-DF (b${BLOCK_SIZE})" \
-                "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE" \
-                "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/ablation_asym_pad_opd_skip_df_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
-
-            # 6/11: Ablation Asym PAD-OPD w/o Priv (On-only with student_correct grading, 0% Priv)
-            FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-                INSTANCE_DISABLE_PRIVILEGED=1 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-                INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="priv_all" \
-                DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-                BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
-                PAD_DISABLE_PREFIX_TRUST=0 PAD_PREFIX_WRONG_ONLY=1 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
-                PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-                run_method "6/11 [1.5B-Base] Ablation: Asym PAD-OPD w/o Priv (On-only, b${BLOCK_SIZE})" \
-                "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE" \
-                "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/ablation_asym_pad_opd_nopriv_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
-
-            # 7/11: Ablation Asym PAD-OPD All-Seq Prefix (disables wrong-only gate)
-            FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-                INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-                INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="priv_all" \
-                DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-                BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
-                PAD_DISABLE_PREFIX_TRUST=0 PAD_PREFIX_WRONG_ONLY=0 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
-                PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-                run_method "7/11 [1.5B-Base] Ablation: Asym PAD-OPD All-Seq Prefix (b${BLOCK_SIZE})" \
-                "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE" \
-                "$SCRIPT_1_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_1_5B_BASE}/ablation_asym_pad_opd_allseq_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
-        fi
+        run_contrastive_suite "[1.5B-Base]" "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_1_5B_BASE" "$CKPT_1_5B_BASE" "$DATA_DIR_1_5B_BASE" "$SCRIPT_1_5B"
     else
         printf '\n=== [SKIP 1.5b_base] Missing %s (download Qwen/Qwen2.5-1.5B via download.txt) ===\n' "$CKPT_1_5B_BASE"
     fi
 fi
 
-# Group 3: Qwen2.5-14B-Instruct -> Qwen2.5-0.5B-Instruct (Main + b10 On-only baseline)
+# Group 3: Qwen2.5-14B-Instruct -> Qwen2.5-0.5B-Instruct
 if should_run_stage "0.5b"; then
     ensure_processed_data "qwen" "$TEACHER_QWEN" "$CKPT_0_5B" "$DATA_DIR_0_5B"
-
-    # 8/11: Main Asym PAD-OPD + PrivAll (b10)
-    FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-        INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-        INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="priv_all" \
-        DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-        BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
-        PAD_DISABLE_PREFIX_TRUST=0 PAD_PREFIX_WRONG_ONLY=1 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
-        PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-        run_method "8/11 [0.5B-Instruct] Asym PAD-OPD + PrivAll (b${BLOCK_SIZE})" \
-        "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
-        "$SCRIPT_0_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/asym_pad_opd_priv_all_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
-
-    if [[ "$INCLUDE_BASELINES" == 1 ]]; then
-        # 9/11: Apples-to-apples On-only baseline (SRKL, b10)
-        FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-            INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-            DISTILL_LOSS_TYPE="srkl" SELF_DISTILL_LOSS_TYPE="srkl" \
-            BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
-            run_method "9/11 [0.5B-Instruct] Baseline: On-only (SRKL, b${BLOCK_SIZE})" \
-            "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" \
-            "$SCRIPT_0_5B" "$BASE_PATH/results/rivad-3/${CKPT_NAME_0_5B}/ablation_on_only_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
-    fi
+    run_contrastive_suite "[0.5B-Instruct]" "$TEACHER_QWEN_NAME" "$TEACHER_QWEN" "$CKPT_NAME_0_5B" "$CKPT_0_5B" "$DATA_DIR_0_5B" "$SCRIPT_0_5B"
 fi
 
-# Group 4: Gemma3-4B-it -> Gemma3-1B-it (Main + b10 On-only baseline)
+# Group 4: Gemma3-4B-it -> Gemma3-1B-it
 if should_run_stage "gemma3"; then
     if [[ "${DRY_RUN:-0}" == 1 || -d "$CKPT_GEMMA3_1B" ]]; then
         ensure_processed_data "gemma3" "$TEACHER_GEMMA3" "$CKPT_GEMMA3_1B" "$DATA_DIR_GEMMA3_1B"
-
-        # 10/11: Main Asym PAD-OPD + PrivAll (b10)
-        FIXED_MODE="" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-            INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-            INSTANCE_STUDENT_CRITERION="pure_on_gated" INSTANCE_TEACHER_WRONG_POLICY="priv_all" \
-            DISTILL_LOSS_TYPE="pad_opd" SELF_DISTILL_LOSS_TYPE="pad_opd" \
-            BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
-            PAD_DISABLE_PREFIX_TRUST=0 PAD_PREFIX_WRONG_ONLY=1 PAD_DISABLE_PIVOTAL=1 PAD_DISABLE_SEQ_NORM=1 PAD_DISABLE_ADAPTIVE_DIV=0 \
-            PAD_ENTROPY_GATE="onesided" PAD_ENTROPY_QUANTILE="${PAD_ENTROPY_QUANTILE}" PAD_ENTROPY_TEMP="${PAD_ENTROPY_TEMP}" \
-            run_method "10/11 [Gemma3-1B-it] Asym PAD-OPD + PrivAll (b${BLOCK_SIZE})" \
-            "$TEACHER_GEMMA3_NAME" "$TEACHER_GEMMA3" "$CKPT_NAME_GEMMA3_1B" "$CKPT_GEMMA3_1B" "$DATA_DIR_GEMMA3_1B" \
-            "$SCRIPT_GEMMA3" "$BASE_PATH/results/rivad-3/${CKPT_NAME_GEMMA3_1B}/asym_pad_opd_priv_all_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
-
-        if [[ "$INCLUDE_BASELINES" == 1 ]]; then
-            # 11/11: Apples-to-apples On-only baseline (SRKL, b10)
-            FIXED_MODE="on_policy" MODE_SCHEDULE="" RANDOM_MODE=0 UNIFORM_MIX=0 HARD_SWITCH=0 DISABLE_BRIDGE_GATE=0 \
-                INSTANCE_DISABLE_PRIVILEGED=0 INSTANCE_KEEP_STUDENT_ROLLOUT=0 INSTANCE_ALLOW_PRIV_SFT_FALLBACK=0 \
-                DISTILL_LOSS_TYPE="srkl" SELF_DISTILL_LOSS_TYPE="srkl" \
-                BLOCK_SIZE="${BLOCK_SIZE}" EVAL_INTERVAL="${EVAL_INTERVAL}" \
-                run_method "11/11 [Gemma3-1B-it] Baseline: On-only (SRKL, b${BLOCK_SIZE})" \
-                "$TEACHER_GEMMA3_NAME" "$TEACHER_GEMMA3" "$CKPT_NAME_GEMMA3_1B" "$CKPT_GEMMA3_1B" "$DATA_DIR_GEMMA3_1B" \
-                "$SCRIPT_GEMMA3" "$BASE_PATH/results/rivad-3/${CKPT_NAME_GEMMA3_1B}/ablation_on_only_b${BLOCK_SIZE}_${RUN_TAG}" "$EVAL_TASK" "$@"
-        fi
+        run_contrastive_suite "[Gemma3-1B-it]" "$TEACHER_GEMMA3_NAME" "$TEACHER_GEMMA3" "$CKPT_NAME_GEMMA3_1B" "$CKPT_GEMMA3_1B" "$DATA_DIR_GEMMA3_1B" "$SCRIPT_GEMMA3"
     else
         printf '\n=== [SKIP gemma3] Missing %s (download google/gemma-3-1b-it via download.txt) ===\n' "$CKPT_GEMMA3_1B"
     fi
